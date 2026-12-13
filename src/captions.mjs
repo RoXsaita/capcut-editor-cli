@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { CapcutError, allSegments, loadPreset, seededId, localizeMedia, principalEndUs, resolveMediaPath, removeUnreferencedMaterials } from './core.mjs';
-import { principalTrack } from './polish.mjs';
+import { keyframeValue } from './easing.mjs';
+import { coveringLayout, principalTrack } from './polish.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (code, message) => { throw new CapcutError(`${code}: ${message}`, {code}); };
@@ -261,6 +262,61 @@ function layoutStraddle(context, segment) {
   return null;
 }
 
+/**
+ * The face inside a circle that moves, as shares of the canvas width at clip scale 1, from the
+ * clip's centre. Measured on two real exports: the detected face box was 427-513 px wide and
+ * sat about 84 px above the centre (1080 px canvas).
+ */
+const MOVING_FACE = { half: 0.24, up: 0.315, down: 0.16 };
+const FRAME_S = 1 / 30;
+const MOVE_KEEP_SHARE = 0.5;
+const MOVE_KEEP_MIN_S = 0.12;
+
+/** Half the width and height of a caption word: the house style, about 48 px a letter. */
+function wordHalf(doc, segment) {
+  const material = (doc.materials?.texts || []).find(m => m.id === segment.material_id);
+  let text = '';
+  try { text = JSON.parse(material?.content || '{}').text || ''; } catch { /* plain content */ }
+  const scale = segment.clip?.scale?.x ?? 1;
+  return { w: Math.max(70, [...text].length * 24) * scale, h: 65 * scale };
+}
+
+/**
+ * The time a circle face that shrinks or grows on keyframes passes over a caption word, or null.
+ * The resting circle is clear of the captions; the path between a split face and the circle is
+ * not (two real exports, 2026-12-12 and 13: the word sat on the mouth for about 0.2 s).
+ * `face` is null between faces. Returns timeline seconds, frame by frame.
+ */
+export function circleMoveOverWord(doc, segment, context = captionContext(doc)) {
+  if (!context) return null;
+  const W = Number(doc.canvas_config?.width) || 1080, H = Number(doc.canvas_config?.height) || 1920;
+  const a = startS(segment), b = endS(segment);
+  const word = wordHalf(doc, segment);
+  const x = W / 2 + (segment.clip?.transform?.x ?? 0) * W / 2, y = H / 2 - (segment.clip?.transform?.y ?? 0) * H / 2;
+  let from = null, to = null;
+  for (const face of context.faces) {
+    const fa = startS(face), fb = endS(face);
+    if (fb <= a || fa >= b) continue;
+    const keys = property => (face.common_keyframes || []).find(k => k.property_type === property)?.keyframe_list;
+    const tracks = [['KFTypeScaleX', face.clip?.scale?.x ?? 1], ['KFTypePositionX', face.clip?.transform?.x ?? 0], ['KFTypePositionY', face.clip?.transform?.y ?? 0]]
+      .map(([property, rest]) => [[...(keys(property) || [])].sort((p, q) => p.time_offset - q.time_offset), rest]);
+    if (!tracks.some(([k]) => new Set(k.map(p => p.values?.[0])).size > 1)) continue;
+    if (coveringLayout(doc, (fa + fb) / 2, { track: { segments: [face] } }) !== 'circle') continue;
+    const source = face.source_timerange?.start || 0, speed = Number(face.speed) || 1;
+    for (let n = Math.ceil(Math.max(a, fa) / FRAME_S - 1e-3); n * FRAME_S < Math.min(b, fb) - 1e-3; n++) {
+      const t = n * FRAME_S;
+      if (context.covered(t)) continue;
+      const [scale, tx, ty] = tracks.map(([k, rest]) => keyframeValue(k, source + (t - fa) * speed * 1e6, rest));
+      const cx = W / 2 + tx * W / 2, cy = H / 2 - ty * H / 2, unit = W * scale;
+      if (Math.abs(cx - x) >= word.w + MOVING_FACE.half * unit) continue;
+      if (y + word.h <= cy - MOVING_FACE.up * unit || y - word.h >= cy + MOVING_FACE.down * unit) continue;
+      from ??= t; to = t + FRAME_S;
+    }
+  }
+  // One frame of contact cannot be seen, and the face box is an estimate.
+  return from == null || to - from < 1.5 * FRAME_S ? null : { from: Math.max(a, from), to: Math.min(b, to) };
+}
+
 const CLAMP_SHARE = 0.7;
 const CLAMP_MIN_S = 0.08;
 
@@ -270,12 +326,24 @@ const CLAMP_MIN_S = 0.08;
  * position in 5–19 that clears a punched-in face). Words with position keyframes and words
  * under a full-frame scene are left alone. `clamp` trims a word that straddles a layout cut
  * to the side that holds ≥70% of it, when ≥80ms remain; without it the word is reported.
+ * `clamp` also shows a word only before or after a moving circle face passes over it, when at
+ * least half of the word and 120ms remain. A shorter word goes to the other house line (50 or 20)
+ * when that line is clear, else it is reported.
  */
 export function opCaptionsReposition(doc, op = {}, context = {}) {
   const ctx = captionContext(doc);
   const tracks = (doc.tracks || []).filter(t => t.type === 'text' && (t.name || '').startsWith('captions:'));
   if (!tracks.length) fail('CAPTION_NONE', 'No captions:* track to reposition.');
-  const moved = [], unresolved = [], straddling = [], trimmed = [], keyframed = [];
+  const moved = [], unresolved = [], straddling = [], trimmed = [], keyframed = [], underMove = [];
+  const settle = segment => {
+    const place = captionPlacement(doc, segment, ctx);
+    if (!place || place.covered || !place.onFace) return;
+    const position = clearPosition(place);
+    if (position == null) { unresolved.push({ t: r2(place.t), layout: place.layout, scale: place.scale }); return; }
+    segment.clip ||= {};
+    segment.clip.transform = { ...(segment.clip.transform || { x: 0 }), y: yOf(position) };
+    moved.push({ t: r2(startS(segment)), layout: place.layout, from: r2(place.y), to: yOf(position), position });
+  };
   for (const track of tracks) {
     const marker = stampState(doc, track);
     for (const segment of track.segments || []) {
@@ -298,18 +366,34 @@ export function opCaptionsReposition(doc, op = {}, context = {}) {
           } else straddling.push({ ...row, clampable: keepBefore || keepAfter });
         }
       }
-      const place = captionPlacement(doc, segment, ctx);
-      if (!place || place.covered || !place.onFace) continue;
-      const position = clearPosition(place);
-      if (position == null) { unresolved.push({ t: r2(place.t), layout: place.layout, scale: place.scale }); continue; }
-      segment.clip ||= {};
-      segment.clip.transform = { ...(segment.clip.transform || { x: 0 }), y: yOf(position) };
-      moved.push({ t: r2(startS(segment)), layout: place.layout, from: r2(place.y), to: yOf(position), position });
+      settle(segment);
+      const pass = circleMoveOverWord(doc, segment, ctx);
+      if (!pass) continue;
+      const tt = segment.target_timerange, a = startS(segment), b = endS(segment);
+      const before = pass.from - a, after = b - pass.to, kept = Math.max(before, after);
+      const row = { t: r2(a), from: r2(pass.from), to: r2(pass.to) };
+      if (op.clamp && kept >= MOVE_KEEP_MIN_S && kept / (b - a) >= MOVE_KEEP_SHARE) {
+        const endUs = tt.start + tt.duration;
+        if (after >= before) tt.start = Math.round(pass.to * 1e6);
+        tt.duration = (after >= before ? endUs : Math.round(pass.from * 1e6)) - tt.start;
+        trimmed.push({ ...row, kept: after >= before ? 'after' : 'before', circleMove: true });
+        continue;
+      }
+      // Too short to trim: the other house line (the seam or the bottom band), when that is clear.
+      const y = segment.clip?.transform?.y ?? 0;
+      const other = [50, 20].find(position => {
+        const trial = { ...segment, clip: { ...segment.clip, transform: { x: 0, ...segment.clip?.transform, y: yOf(position) } } };
+        return yOf(position) !== y && !circleMoveOverWord(doc, trial, ctx) && !captionPlacement(doc, trial, ctx)?.onFace;
+      });
+      if (op.clamp && other != null) {
+        segment.clip = { ...segment.clip, transform: { x: 0, ...segment.clip?.transform, y: yOf(other) } };
+        moved.push({ t: r2(a), layout: 'circle-move', from: r2(y), to: yOf(other), position: other });
+      } else underMove.push({ ...row, clampable: other != null || (kept >= MOVE_KEEP_MIN_S && kept / (b - a) >= MOVE_KEEP_SHARE) });
     }
     if (marker) restamp(doc, track, marker);
   }
-  return { changed: moved.length + trimmed.length, moved, unresolved, straddling, trimmed, keyframed,
-    ...(straddling.length && !op.clamp ? { hint: 'words straddle a layout cut; --clamp trims them to one side' } : {}) };
+  return { changed: moved.length + trimmed.length, moved, unresolved, straddling, trimmed, keyframed, underMove,
+    ...((straddling.length || underMove.length) && !op.clamp ? { hint: 'words straddle a layout cut or sit under a moving circle face; --clamp trims them to one side' } : {}) };
 }
 
 /** The generation marker on a still-untouched captions track: `NAME:fingerprint:digest`. */

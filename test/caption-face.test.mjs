@@ -105,3 +105,57 @@ test('a per-frame ramp is one move; a snap followed by dense drift is still a sn
   assert.equal(openingSnaps(shot(drift)).length, 1);
   assert.equal(cameraMoves(shot(drift)).length, 2);
 });
+
+import { opCaptionsReposition } from '../src/captions.mjs';
+
+// A split face that shrinks to the corner circle in 0.4s and grows back, as two real edits do it.
+function morph(caps, { sourceStart = 20_000_000 } = {}) {
+  const key = (t, v) => ({ time_offset: sourceStart + t, values: [v], curveType: 'Line' });
+  const path = (split, circle) => [key(0, split), key(400_000, circle), key(3_600_000, circle), key(4_000_000, split)];
+  return {
+    materials: { videos: [{ id: 'FACE', type: 'video', width: 1080, height: 1920 }],
+      common_mask: [{ id: 'MASK', type: 'mask', name: 'Circle', resource_type: 'circle', config: { width: 1.0032, height: 0.5618 } }],
+      texts: caps.map(c => ({ id: c.material_id, content: JSON.stringify({ text: 'كلمة' }) })) },
+    tracks: [
+      { type: 'video', flag: 0, segments: [] },
+      { type: 'video', flag: 2, name: 'content', segments: [{ ...face(0, 4_000_000, 0.669), extra_material_refs: ['MASK'],
+        source_timerange: { start: sourceStart, duration: 4_000_000 },
+        clip: { scale: { x: 0.19, y: 0.19 }, transform: { x: -0.556, y: 0.669 } },
+        common_keyframes: [['KFTypeScaleX', 1, 0.19], ['KFTypeScaleY', 1, 0.19], ['KFTypePositionX', 0, -0.556], ['KFTypePositionY', -0.521, 0.669]]
+          .map(([property_type, a, b]) => ({ property_type, keyframe_list: path(a, b) })) }] },
+      { type: 'text', name: 'captions:x', segments: caps },
+    ],
+  };
+}
+const word = (start, duration, y = 0) => ({ ...cap(start, y), material_id: `W${start}`, target_timerange: { start, duration } });
+
+test('caption-face sees a circle face shrink and grow over a word', () => {
+  const hits = captionsOnFace(morph([word(0, 800_000), word(1_500_000, 500_000), word(3_300_000, 700_000)]));
+  assert.deepEqual(hits.map(h => h.layout), ['circle-move', 'circle-move'], 'the word under the resting circle is clear');
+  assert.ok(hits[0].t >= 0.03 && hits[0].until <= 0.3, JSON.stringify(hits[0]));
+  assert.ok(hits[1].t >= 3.7 && hits[1].until <= 4, JSON.stringify(hits[1]));
+});
+
+test('captions reposition --clamp shows the word after the circle shrinks and before it grows', () => {
+  const d = morph([word(0, 800_000), word(3_300_000, 700_000)]);
+  const reported = opCaptionsReposition(structuredClone(d));
+  assert.equal(reported.changed, 0);
+  assert.deepEqual(reported.underMove.map(x => x.clampable), [true, true]);
+  const out = opCaptionsReposition(d, { clamp: true });
+  assert.deepEqual(out.trimmed.map(x => x.kept), ['after', 'before']);
+  const [first, last] = d.tracks[2].segments.map(x => x.target_timerange);
+  assert.equal(first.start + first.duration, 800_000, 'the end stays');
+  assert.equal(last.start, 3_300_000, 'the start stays');
+  assert.deepEqual(captionsOnFace(d), []);
+});
+
+test('captions reposition --clamp moves a word too short to trim to the other line, or reports it', () => {
+  const d = morph([word(33_333, 250_000)]);
+  const out = opCaptionsReposition(d, { clamp: true });
+  assert.deepEqual(out.moved.map(x => [x.layout, x.position]), [['circle-move', 20]]);
+  assert.deepEqual(captionsOnFace(d), []);
+  const stuck = morph([{ ...word(0, 130_000, -0.6), clip: { scale: { x: 3, y: 3 }, transform: { x: 0, y: -0.6 } } }]);
+  const left = opCaptionsReposition(stuck, { clamp: true });
+  assert.equal(left.changed, 0);
+  assert.equal(left.underMove[0].clampable, false);
+});

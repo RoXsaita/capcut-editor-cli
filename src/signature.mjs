@@ -389,6 +389,26 @@ function ensureSfx(doc, which, atSeconds, key, unavailable, projectDir) {
   return { materialId: mat.id, at: atSeconds, key, duration: Math.min(S(tpl.duration || US(0.5)), 1.2) };
 }
 
+/** The end card's estimated ink box in px at a clip scale: about 64 px a letter at scale 2.4. */
+export function endcardBox(text, scale, transform = {}, canvas = { width: 1080, height: 1920 }) {
+  const k = scale / 2.4, w = [...String(text).replace(/\s/g, '')].length * 64 * k, h = 120 * k;
+  const cx = canvas.width / 2 * (1 + (transform.x ?? 0)), cy = canvas.height / 2 * (1 - (transform.y ?? 0));
+  return { x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w: Math.round(w), h: Math.round(h) };
+}
+
+/**
+ * Where the end card goes. The template height sits just under the platform's top bar, where
+ * dark books stand right of the middle (`wall`: the free stretch, px). The word moves left as
+ * little as it needs to clear them, and a word wider than the wall shrinks to it.
+ */
+export function endcardSpot(text, scale, transform, { wall } = {}) {
+  const box = endcardBox(text, scale, transform);
+  if (!wall || (box.x >= wall[0] && box.x + box.w <= wall[1])) return { scale, transform };
+  const fit = Math.min(1, (wall[1] - wall[0]) / box.w), half = box.w * fit / 2;
+  const cx = Math.max(wall[0] + half, Math.min(wall[1] - half, box.x + box.w / 2));
+  return { scale: Math.floor(scale * fit * 100) / 100, transform: { ...transform, x: Math.round((cx / 540 - 1) * 1e4) / 1e4 } };
+}
+
 /**
  * Remove every segment tagged with one of `tags`, the `sig-` tracks that leaves empty, and the
  * materials only those segments used. Dropping the segments alone is not enough: a stale logo
@@ -605,7 +625,9 @@ export function opSignature(doc, op, context = {}) {
     seg.target_timerange = { start: US(at), duration: US(hold) };
     seg.clip = clone(seg.clip);
     seg.clip.scale = { x: rules.endcard.from, y: rules.endcard.from };
-    seg.common_keyframes = popKeyframes(rules.endcard.from, e.scale ?? rules.endcard.to,
+    const spot = endcardSpot(style.text, e.scale ?? rules.endcard.to, seg.clip.transform, rules.endcard);
+    seg.clip.transform = spot.transform;
+    seg.common_keyframes = popKeyframes(rules.endcard.from, spot.scale,
                                         e.ramp ?? rules.endcard.rampSeconds, key);
     seg.desc = 'sig:endcard';
     const track = addTrack(doc, p.textTrackTemplate, 'sig-endcard');
@@ -614,7 +636,7 @@ export function opSignature(doc, op, context = {}) {
       const cue = ensureSfx(doc, rules.endcardSfx, at - rules.endcardSfxLeadSeconds, key, unavailable, context.projectDir);
       if (cue) { cue.owner = 'endcard'; cue.duration = Math.min(cue.duration, S(durUs) - cue.at); pending.push(cue); }
     }
-    result.endcard = { text: style.text, at, hold };
+    result.endcard = { text: style.text, at, hold, scale: spot.scale };
   }
 
   /* ---- face push-ins ---- */

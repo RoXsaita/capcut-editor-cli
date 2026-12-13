@@ -314,7 +314,10 @@ Usage:
                                 face move (split → the seam, 50; full face → 20, or the highest of 5–19 that
                                 clears a punched-in face); keyframed words and words under a scene stay.
                                 --clamp also trims a word that straddles a layout cut to the side holding
-                                ≥70% of it (≥80ms left); without it such words are reported
+                                ≥70% of it (≥80ms left), and shows a word only before or after a circle
+                                face that shrinks or grows passes over it (at least half the word stays;
+                                a shorter word moves to the other house line, 50 or 20);
+                                without it such words are reported
   capcutctl motion list         list native recipes, accepted inputs, and limitations; no project needed
   capcutctl motion [RECIPE]    --project NAME_OR_PATH --text TEXT|--asset FILE|--logo FILE [--name ID]
                                 [--at S] [--duration S] [--scale N] [--x N] [--y N] [--color HEX] [--accent HEX]
