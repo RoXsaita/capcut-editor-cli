@@ -303,6 +303,32 @@ function makeTransition(doc, name, durationS, key) {
 }
 
 /**
+ * `transition.place`: one chosen transition on the boundary after a clip, for an edit that wants
+ * a few by hand instead of polish's palette. The template is a material harvested from a real
+ * draft; its effect file must be on this machine. Not marked as polish's, so a polish keeps it.
+ */
+export function opTransitionPlace(doc, op) {
+  const hit = allSegments(doc).find(({ segment }) => segment.id === op.segment);
+  if (!hit) throw new CapcutError(`no segment ${op.segment}`, { code: 'SELECTOR_EMPTY', exitCode: 2 });
+  const end = hit.segment.target_timerange.start + hit.segment.target_timerange.duration;
+  const next = (hit.track.segments || []).some(s => Math.abs(s.target_timerange.start - end) < 20000);
+  if (!next) throw new CapcutError(`no clip after ${op.segment}: CapCut drops a transition with nothing after it`, { code: 'TRANSITION_NO_NEXT', exitCode: 2 });
+  if (!op.template?.name || !templateIsAvailable(op.template)) {
+    throw new CapcutError(`transition "${op.template?.name}" is not cached on this machine`, { code: 'TRANSITION_UNAVAILABLE', exitCode: 2 });
+  }
+  // A removed clip's transition stays behind in materials: clear those so ids never drift.
+  const used = new Set(allSegments(doc).flatMap(({ segment }) => segment.extra_material_refs || []));
+  doc.materials.transitions = (doc.materials.transitions || []).filter(t => used.has(t.id));
+  const m = clone(op.template);
+  m.id = seededId(op.segment, 'transition');  // same id in the root draft and the timeline
+  m.duration = US(op.duration ?? op.template.duration / 1e6);
+  delete m.capcutctl_polish;
+  arr(doc, 'transitions').push(m);
+  hit.segment.extra_material_refs = [...(hit.segment.extra_material_refs || []), m.id];
+  return { transition: m.name, at: end / 1e6, duration: m.duration / 1e6 };
+}
+
+/**
  * Take back the transitions an earlier polish placed, and only those: marked
  * capcutctl_polish, or recorded so in the meta ledger (a CapCut save strips the mark).
  * A transition the user added by hand stays where it is.

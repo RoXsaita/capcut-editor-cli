@@ -32,6 +32,15 @@ const CASES = {
   'style-stinger': { params: { count: 4, word: 'إيقاع' }, beats: 2, handoff: { in: 'cut', out: 'cut' } },
   'dot-signature': { params: { name: 'سهيل', role: 'صانع محتوى', footer: 'made in code' }, beats: 5, handoff: { in: 'ink', out: 'ink' } },
   'format-morph': { params: { labels: ['فيديو', 'تطبيق', 'موقع'], actions: ['اختار', 'ابني', 'شارك'], hero: ['فكرتك', 'جاهزة'] }, beats: 6, handoff: { in: 'seam', out: 'seam' } },
+  'device-send': { params: {}, beats: 8.5, handoff: { in: 'footage', out: 'cut' }, sfxPlaced: true },
+  'card-drop': { params: { hold: 2 }, beats: 4.5, handoff: { in: 'cut', out: 'cut' }, sfxPlaced: true },
+  'claude-prompt': { params: { text: 'Replace the background with this image.', hold: 0.5 }, beats: 5.5, handoff: { in: 'footage', out: 'cut' }, sfxPlaced: true },
+  'window-swap': { params: { frames: [{ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', tag: 'A' }, { image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', tag: 'B' }], swaps: [1], dur: 2 }, beats: 4, handoff: { in: 'footage', out: 'cut' }, sfxPlaced: true },
+  'before-after': { params: { before: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', after: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', dur: 2 }, beats: 4, handoff: { in: 'cut', out: 'cut' } },
+  'url-type': { params: { text: 'gemini.google.com', fromImage: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', fromBox: [0, 0, 1, 1] }, beats: 9, handoff: { in: 'footage', out: 'footage' } },
+  'dictate-prompt': { params: { text: 'one two three', fromImage: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', fromBox: [0, 0, 1, 1] }, beats: 8.5, handoff: { in: 'footage', out: 'footage' } },
+  'doc-thread': { params: { oldLine: 'Ship on Monday', newLine: 'Ship on Friday', comment: { name: 'Alex', time: '10:00', body: 'Friday is safer' }, reply: { name: 'Claude', time: '10:01', body: 'Done' }, swapAt: 2, dur: 4 }, beats: 8, handoff: { in: 'cut', out: 'cut' }, sfxPlaced: true },
+  'phone-on-mac': { params: { mac: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', phone: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', box: [0, 0, 1, 1] }, beats: 8.5, handoff: { in: 'cut', out: 'cut' } },
   'claude-brief': { params: { text: 'زيّه', then: 'بس عنّي' }, beats: 5, handoff: { in: 'seam', out: 'seam' } },
   'seam-wipe': { params: { text: 'الحل' }, beats: 3, handoff: { in: 'seam', out: 'seam' } },
   'frame-travel': { params: { keys: [{ at: 0, to: 'seam' }, { at: 0, to: [40, 480, 1000, 903] }, { at: 0.8, to: 'full' }, { at: 1.2, to: [40, 480, 1000, 903] }], beats: 3 }, beats: 3, handoff: { in: 'footage', out: 'footage' } },
@@ -98,7 +107,8 @@ test('the catalog lists every scene with its documentation', () => {
 test('scenes carry no literal colours, fonts, wall clock or unseeded randomness', () => {
   for (const { id } of listScenes()) {
     const src = fs.readFileSync(path.join(SCENE_DIR, `${id}.js`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    assert.doesNotMatch(src, /#[0-9a-f]{3,8}\b/i, `${id}: colours come from K.color(role)`);
+    // these copy the tones of a real app or device so they can cut against a recording; they are not the brand's
+    if (!['claude-prompt', 'url-type', 'dictate-prompt', 'device-send', 'card-drop', 'doc-thread', 'phone-on-mac'].includes(id)) assert.doesNotMatch(src, /#[0-9a-f]{3,8}\b/i, `${id}: colours come from K.color(role)`);
     assert.doesNotMatch(src, /\b(rgb|hsl)a?\(\s*\d/i, `${id}: no literal rgb()`);
     assert.doesNotMatch(src, /Math\.random|Date\.now|performance\.now|requestAnimationFrame|setTimeout/, `${id}: deterministic`);
     assert.doesNotMatch(src, /px\s+["']?(Inter|Arial|Helvetica|IBM Plex|JetBrains)/i, `${id}: fonts come from K.font`);
@@ -135,7 +145,7 @@ for (const [id, c] of Object.entries(CASES)) {
       assert.ok(Math.abs(meta.duration - c.beats * BEAT) < 1e-9);
       assert.equal(meta.frames, Math.round(meta.duration * profile.canvas.fps));
       assert.deepEqual(meta.handoff, c.handoff);
-      assert.ok(meta.cues.length > 0, 'every scene has sound');
+      if (!c.sfxPlaced) assert.ok(meta.cues.length > 0, 'every scene has sound');   // sfxPlaced: his real library sounds, placed with capcutctl sfx
       for (const cue of meta.cues) {
         assert.ok(CUE_KINDS.includes(cue.kind), `${id}: cue kind ${cue.kind}`);
         assert.ok(cue.at >= 0 && cue.at < meta.duration, `${id}: cue at ${cue.at}`);

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import {
   opLayoutApply, opLayoutBackground, opLayoutBroll, opLayoutScreen, SCREEN_LAYOUT_OPERATION, renumberTracks
 } from './layouts.mjs';
-import { opPolish, opCalloutSfx, opInteractions, opSfxPlace, opClipSplit, principalTrack } from './polish.mjs';
+import { opPolish, opTransitionPlace, opCalloutSfx, opInteractions, opSfxPlace, opClipSplit, principalTrack } from './polish.mjs';
 import { opGradeApply, opGradeReset, opGradeLayer } from './grade.mjs';
 import { opPace } from './pace.mjs';
 import { opRipple } from './ripple.mjs';
@@ -3399,6 +3399,7 @@ export function applyOperations(doc, operations, context) {
     else if (op.op === SCREEN_LAYOUT_OPERATION) result = opLayoutScreen(doc, op, context);
     else if (op.op === 'cut.recut') result = opCutRecut(doc, op, context);
     else if (op.op === 'polish') result = opPolish(doc, op, context);
+    else if (op.op === 'transition.place') result = opTransitionPlace(doc, op);
     else if (op.op === 'polish.callouts') result = opCalloutSfx(doc, op);
     else if (op.op === 'polish.interactions') result = opInteractions(doc, op, context);
     else if (op.op === 'sfx.place') result = opSfxPlace(doc, op, context);
