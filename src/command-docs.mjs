@@ -20,7 +20,7 @@ export const GROUPS = Object.freeze([
   ['sound', 'Seams, music and mix'],
   ['check', 'Check and review'],
   ['safety', 'Snapshots and repair'],
-  ['export', 'Export (explicit request only)'],
+  ['export', 'Export'],
   ['dev', 'Development'],
 ]);
 
@@ -109,7 +109,7 @@ export const COMMAND_DOCS = Object.freeze({
   'init-spec': doc('safety', 'A blank v1 spec to fill in.', 'capcutctl init-spec --output spec.json'),
   rm: doc('safety', 'Move a project to the recycle bin (recoverable).', 'capcutctl rm --project NAME --dry-run', true),
 
-  export: doc('export', 'Native CapCut export through the macOS bridge; explicit request only.', 'capcutctl export --project NAME --out final.mp4 --grid grid.png'),
+  export: doc('export', 'Native CapCut export: checks first, takes its turn, opens CapCut and closes the one it opened.', 'capcutctl export --project NAME --out final.mp4 --review-copy'),
   'check-export': doc('check', 'QA the rendered file: black, flash frames, freezes, dead air, loudness, true peak, canvas and length.', 'capcutctl check-export --media final.mp4 --project NAME'),
   reference: doc('check', 'Measure a reference reel\'s pacing in the gate\'s terms; --profile-out writes the density override.', 'capcutctl reference --media reel.mp4 --project NAME --sheet shots.png'),
   'export-grid': doc('export', 'Labelled frame grid from an existing video.', 'capcutctl export-grid --media final.mp4 --out grid.png --times 0,8,15'),

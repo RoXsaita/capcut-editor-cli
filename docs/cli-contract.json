@@ -320,8 +320,8 @@
     },
     "export": {
       "group": "export",
-      "summary": "Native CapCut export through the macOS bridge; explicit request only.",
-      "example": "capcutctl export --project NAME --out final.mp4 --grid grid.png",
+      "summary": "Native CapCut export: checks first, takes its turn, opens CapCut and closes the one it opened.",
+      "example": "capcutctl export --project NAME --out final.mp4 --review-copy",
       "options": [
         "--grid",
         "--no-gate",
@@ -331,10 +331,12 @@
         "--pause",
         "--profile",
         "--project",
+        "--review-copy",
         "--review-model",
         "--script",
         "--style",
         "--times",
+        "--wait",
         "--xray"
       ],
       "transactional": false

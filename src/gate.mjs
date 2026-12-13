@@ -23,6 +23,7 @@ import { safeZoneViolations } from './mograph-geometry.mjs';
 import { loadProfile } from './profile.mjs';
 import { findCircleScenes, splitGaps } from './layouts.mjs';
 import { isLayoutPlateDesc } from './repair.mjs';
+import { seamWords } from './seam-words.mjs';
 import { SEAM_HEAD_MAX_S, SEAM_TOTAL_MAX_S, headSilence, loadEnergy10, tailSilence } from './stress.mjs';
 
 const S = us => (us || 0) / 1e6;
@@ -389,7 +390,7 @@ export function draftTailSeconds(doc) {
   return S(Math.max(maxSegmentEndUs(doc), Number.isFinite(doc?.duration) ? doc.duration : 0));
 }
 
-export function gateReport(doc, { projectDir = null, profile = loadProfile(), pauses = [], energyFor = null } = {}) {
+export function gateReport(doc, { projectDir = null, profile = loadProfile(), pauses = [], energyFor = null, seamAudio = null } = {}) {
   const d = profile.density;
   const fps = profile.canvas.fps;
   const end = S(contentEndUs(doc, projectDir));
@@ -551,6 +552,17 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
   } else {
     add('seam-silence', 'FAIL', true, silent.seams ? `no dead air at ${silent.seams} seam(s)` : 'no seams');
   }
+
+  // Words cut open or said twice at those seams. A WARN: a loud cut can still sound clean, so listen.
+  const wordCuts = seamWords(doc, { projectDir, ...(seamAudio || {}) });
+  const clippedAt = wordCuts.clipped.filter(c => c.t < end), repeatedAt = wordCuts.repeated.filter(c => c.t < end);
+  const gaps = [wordCuts.unchecked.length ? `sound not checked: ${wordCuts.unchecked.join(', ')}` : '',
+    wordCuts.noWords.length ? `repeated words not checked (no transcript): ${wordCuts.noWords.join(', ')}` : ''].filter(Boolean).join('; ');
+  const heard = [...clippedAt.map(c => `${c.t}s ${c.side === 'out' ? 'ends' : 'starts'} inside a sound`),
+    ...repeatedAt.map(c => `${c.t}s says "${c.word}" again`)];
+  add('seam-words', 'WARN', !heard.length && !gaps, (heard.length
+    ? `${heard.length} cut(s) may clip or repeat a word: ${heard.join('; ')}. Listen to 1s each side, then move the cut into the nearest quiet frame`
+    : wordCuts.seams ? `no clipped or repeated word found at ${wordCuts.seams} cut(s)` : 'no cuts') + (gaps ? `; ${gaps}` : ''));
 
   // Alpha overlays must be premultiplied: CapCut adds a straight file's hidden colour to the frame.
   // The row is always there: an overlay the gate could not read is named, never passed.

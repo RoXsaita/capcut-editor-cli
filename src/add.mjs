@@ -99,7 +99,16 @@ function setSpeedMaterial(doc, segment, speed) {
     for (const m of records) { m.speed = speed; m.mode = 0; m.curve_speed = null; }
     return records[0] || null;
   }
-  return null;
+  if (speed === 1) return null;
+  // A blank project's template carries no speed material, and CapCut 9.4.0 resets a
+  // segment-only speed to 1x when it opens the draft (same rule as pace.mjs setSpeed).
+  const id = seededId(segment.id, 'speed');
+  doc.materials.speeds ||= [];
+  let made = doc.materials.speeds.find(m => m.id === id);
+  if (!made) { made = { id, type: 'speed' }; doc.materials.speeds.push(made); }
+  segment.extra_material_refs = [...(segment.extra_material_refs || []), id];
+  made.speed = speed; made.mode = 0; made.curve_speed = null;
+  return made;
 }
 
 function overlaps(a0, a1, b0, b1) {
@@ -554,6 +563,8 @@ export function opReplaceMedia(doc, op, context = {}) {
   }
   material.path = dest;
   material.material_name = path.basename(dest);
+  // CapCut opens a video typed `photo` as a still and stops the export on "Link media" (-326).
+  if (material.type === 'photo' && /\.(mp4|mov|m4v|mkv|webm|avi)$/i.test(dest)) material.type = 'video';
   if ('media_path' in material) material.media_path = '';
   if (op.width) material.width = op.width;
   if (op.height) material.height = op.height;
@@ -796,7 +807,9 @@ export function opScaleKeyframe(doc, op) {
   if (!segment) throw new CapcutError('keyframe: no segment matched.', { code: 'SELECTOR_EMPTY', exitCode: 2 });
   if (entry.track.type !== 'video') throw new CapcutError('Camera keyframes require a video overlay.', { code: 'NOT_VIDEO', exitCode: 2 });
   if (op.path) {
-    if (segment.reverse || (doc.materials.common_mask||[]).some(m=>(segment.extra_material_refs||[]).includes(m.id))
+    // rigid: move the whole clip, mask included (a circle face flying into its corner). CapCut and qa
+    // both keep a mask in clip space, so the border travels with the clip instead of cropping anew.
+    if (segment.reverse || (!op.rigid && (doc.materials.common_mask||[]).some(m=>(segment.extra_material_refs||[]).includes(m.id)))
       || (doc.materials.speeds||[]).some(m=>(segment.extra_material_refs||[]).includes(m.id)&&m.curve_speed)) {
       throw new CapcutError('Sampled camera paths require an unmasked forward constant-speed clip.', {code:'MOTION_MASK_UNSUPPORTED',exitCode:2});
     }
