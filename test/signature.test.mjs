@@ -1,4 +1,5 @@
 import './helpers/sfx-fixture.mjs';   // use synthetic audio, independent of CapCut's local cache
+import { gateReport } from '../src/gate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -179,6 +180,17 @@ test('the endcard pops from 0.01 and carries the text it was given', () => {
   assert.equal(seg.clip.scale.x, 0.01);
   assert.equal(seg.common_keyframes[0].keyframe_list[0].values[0], 0.01);
   assert.equal(JSON.parse(d.materials.texts[0].content).text, 'اشترك');
+});
+
+test('an end card as written passes the safe-zones row, and fails once it is lifted', () => {
+  const d = doc();
+  opSignature(d, { endcard: { text: 'جيميناي', scale: 3 }, noSfx: true });
+  const row = () => gateReport(d).checks.find(c => c.id === 'safe-zones');
+  assert.equal(row().ok, true, row().message);
+  const segment = d.tracks.at(-1).segments[0];
+  segment.clip.transform = { x: 0, y: 0.79375 };
+  assert.equal(row().ok, false);
+  assert.match(row().message, /endcard .* top-bar/);
 });
 
 test('endcard styles[].range is UTF-16 code units, not bytes', () => {

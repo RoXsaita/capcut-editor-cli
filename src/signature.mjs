@@ -627,7 +627,7 @@ export function opSignature(doc, op, context = {}) {
     seg.clip.scale = { x: rules.endcard.from, y: rules.endcard.from };
     const spot = endcardSpot(style.text, e.scale ?? rules.endcard.to, seg.clip.transform, rules.endcard);
     seg.clip.transform = spot.transform;
-    seg.common_keyframes = popKeyframes(rules.endcard.from, e.scale ?? spot.scale,
+    seg.common_keyframes = popKeyframes(rules.endcard.from, spot.scale,
                                         e.ramp ?? rules.endcard.rampSeconds, key);
     seg.desc = 'sig:endcard';
     const track = addTrack(doc, p.textTrackTemplate, 'sig-endcard');
@@ -636,7 +636,7 @@ export function opSignature(doc, op, context = {}) {
       const cue = ensureSfx(doc, rules.endcardSfx, at - rules.endcardSfxLeadSeconds, key, unavailable, context.projectDir);
       if (cue) { cue.owner = 'endcard'; cue.duration = Math.min(cue.duration, S(durUs) - cue.at); pending.push(cue); }
     }
-    result.endcard = { text: style.text, at, hold };
+    result.endcard = { text: style.text, at, hold, scale: spot.scale };
   }
 
   /* ---- face push-ins ---- */
