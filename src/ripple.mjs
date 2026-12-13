@@ -1,5 +1,5 @@
 import {
-  CapcutError, clone, cloneExtraRefs, ledgerContentEndUs, materialIndex, privateMaterial, recutFilterRebaseKeyframes,
+  CapcutError, clone, cloneExtraRefs, ledgerContentEndUs, materialIndex, principalEndUs, privateMaterial, recutFilterRebaseKeyframes,
   removeUnreferencedMaterials, seededId,
 } from './core.mjs';
 import { renumberTracks } from './layouts.mjs';
@@ -48,7 +48,7 @@ export function opRipple(doc, op, context = {}) {
   const d = b - a;
   // From the ledger: a saved draft forgets which clip is the follow ender, and it would stay behind.
   const contentEnd = ledgerContentEndUs(doc, context.projectDir);
-  if (b > contentEnd) throw new CapcutError('ripple range runs past the end of the content.', { code: 'BAD_TIME', exitCode: 2 });
+  if (b > principalEndUs(doc, context.projectDir)) throw new CapcutError('ripple range runs past the end of the edit (the follow ender is not cut).', { code: 'BAD_TIME', exitCode: 2 });
   // Not op.__seed: applySpec gives this op a fresh uuid per run, and the same ripple on the
   // same draft must mint the same tail ids. Every mirror shares doc.id, so they stay in step.
   const seed = `ripple|${doc.id || ''}|${a}|${b}`;

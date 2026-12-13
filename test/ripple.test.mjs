@@ -210,6 +210,7 @@ test('the follow ender moves up with the edit, also when a CapCut save stripped 
   d.duration = 23_000_000;
   fs.mkdirSync(path.join(dir, '.capcutctl'));
   fs.writeFileSync(path.join(dir, LEDGER_RELATIVE), JSON.stringify(metaRecord([d])));
+  assert.throws(() => opRipple(structuredClone(d), { from: 20.5, to: 21 }, { projectDir: dir }), /follow ender is not cut/);
   delete d.materials.videos[0].capcutctl_mograph;
   opRipple(d, { from: 9.6, to: 10.4 }, { projectDir: dir });
   assert.equal(d.tracks.at(-1).segments[0].target_timerange.start, 19_200_000);
