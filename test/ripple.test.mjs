@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
+import { LEDGER_RELATIVE, metaRecord } from '../src/repair.mjs';
 import { opRipple } from '../src/ripple.mjs';
 
 const seg = (id, start, dur, src = null, extra = {}) => ({
@@ -187,4 +191,27 @@ test('ripple split moves the end transition to the tail: no transition at the mi
   // The head's original transition is pruned once nothing points at it; the speed stays private.
   assert.deepEqual(d.materials.transitions.map(m => m.id), tailTransitions);
   assert.notEqual(speedOf(d, tail).id, speedOf(d, head).id);
+});
+
+test('a range a microsecond off a clip edge takes the edge: no sliver clip', () => {
+  const d = doc();
+  opRipple(d, { from: 10.000001, to: 10.4 });
+  assert.deepEqual(d.tracks[0].segments.map(s => s.target_timerange),
+    [{ start: 0, duration: 10_000_000 }, { start: 10_000_000, duration: 9_600_000 }]);
+  assert.ok(d.tracks.flatMap(t => t.segments).every(s => s.target_timerange.duration > 1000));
+});
+
+test('the follow ender moves up with the edit, also when a CapCut save stripped its marker', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-ripple-'));
+  const d = doc();
+  const marker = { template: 'scene:follow-ending', id: 'follow-ender' };
+  d.materials.videos.push({ id: 'M-ENDER', path: '/x/ending.mov', capcutctl_mograph: marker });
+  d.tracks.push({ type: 'video', name: 'mograph-1', segments: [seg('ENDER', 20_000_000, 3_000_000, 0, { desc: 'mograph:follow-ender' })] });
+  d.duration = 23_000_000;
+  fs.mkdirSync(path.join(dir, '.capcutctl'));
+  fs.writeFileSync(path.join(dir, LEDGER_RELATIVE), JSON.stringify(metaRecord([d])));
+  delete d.materials.videos[0].capcutctl_mograph;
+  opRipple(d, { from: 9.6, to: 10.4 }, { projectDir: dir });
+  assert.equal(d.tracks.at(-1).segments[0].target_timerange.start, 19_200_000);
+  assert.equal(d.duration, 22_200_000);
 });
