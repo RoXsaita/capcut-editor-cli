@@ -17,7 +17,8 @@ import { allSegments, contentEndUs, maxSegmentEndUs, resolveMediaPath } from './
 import { projectAlphaLeaks } from './alpha.mjs';
 import { blurredBackgrounds, captionStyleDrift } from './house-rules.mjs';
 import { coldOpen, coveringLayout, cutPoints, pictureChanges, principalTrack } from './polish.mjs';
-import { captionContext, captionPlacement, isCaptionTrack } from './captions.mjs';
+import { captionContext, captionPlacement, circleMoveOverWord, isCaptionTrack } from './captions.mjs';
+import { endcardBox } from './signature.mjs';
 import { firstPictureProof, finishScorecard } from './finish.mjs';
 import { safeZoneViolations } from './mograph-geometry.mjs';
 import { loadProfile } from './profile.mjs';
@@ -171,6 +172,18 @@ export function gapsOver(times, from, to, limit) {
 /** The white ring sits this much wider than the circle mask it frames (presets/layouts.json). */
 const RING_PAD = 1.25;
 
+/** The estimated ink box of the native end card word, at the largest scale it reaches. */
+function nativeEndcardBox(doc, event) {
+  const hit = allSegments(doc).find(({ segment }) => segment.desc === event.desc && r2(startOf(segment)) === event.t);
+  const material = (doc.materials?.texts || []).find(m => m.id === hit?.segment.material_id);
+  let text = '';
+  try { text = JSON.parse(material?.content || '{}').text || ''; } catch { /* plain content */ }
+  if (!text) return null;
+  const keys = (hit.segment.common_keyframes || []).find(k => k.property_type === 'KFTypeScaleX')?.keyframe_list || [];
+  const scale = Math.max(hit.segment.clip?.scale?.x ?? 1, ...keys.map(k => Number(k.values?.[0]) || 0));
+  return endcardBox(text, scale, hit.segment.clip?.transform, doc.canvas_config);
+}
+
 /**
  * The avatar of a circle face on the canvas, in px from the top-left: centre from the clip's
  * transform, radius from the circle mask's width × the clip scale, padded out to the white ring.
@@ -195,7 +208,7 @@ export function circleBox(doc, face) {
  * watch in CapCut shows them; this is the geometric version. Full face: the head fills about
  * 10–75% of the clip height, so a caption belongs in the bottom band (position ≤ ~22). Split
  * with the face below the seam: the caption rides the seam, never inside the face half. Circle:
- * the caption keeps clear of the avatar and its ring. Every caption layer counts, whoever wrote it.
+ * the caption keeps clear of the avatar and its ring, also while the circle shrinks or grows. Every caption layer counts, whoever wrote it.
  */
 export function captionsOnFace(doc) {
   const context = captionContext(doc);
@@ -207,6 +220,8 @@ export function captionsOnFace(doc) {
   for (const track of doc.tracks || []) {
     if (!isCaptionTrack(doc, track)) continue;
     for (const segment of track.segments || []) {
+      const pass = circleMoveOverWord(doc, segment, context);
+      if (pass) { out.push({ t: r2(pass.from), y: segment.clip?.transform?.y ?? 0, layout: 'circle-move', until: r2(pass.to) }); continue; }
       const place = captionPlacement(doc, segment, context);
       if (!place || place.covered) continue;
       if (coveringLayout(doc, place.t, principal) === 'circle') {
@@ -469,19 +484,22 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
   // Placement and pairing.
   // A scene is the whole frame by design; its readable text was proven clear of the UI when it
   // rendered (mograph scene-render refuses otherwise), and its sound is inside the clip.
+  for (const g of graphics.filter(x => x.kind === 'endcard')) g.box ??= nativeEndcardBox(doc, g);
   const unsafe = graphics.filter(g => g.box && !g.scene).map(g => ({ g, zones: safeZoneViolations(g.box, profile) })).filter(x => x.zones.length);
-  add('safe-zones', 'FAIL', !unsafe.length, unsafe.length ? unsafe.map(x => `${x.g.template || x.g.kind} at ${x.g.t}s in ${x.zones.join('+')}`).join('; ') : 'graphics clear of platform UI');
+  add('safe-zones', 'FAIL', !unsafe.length, unsafe.length ? unsafe.map(x => `${x.g.template || x.g.kind} at ${x.g.t}s in ${x.zones.join('+')}`).join('; ') + (unsafe.some(x => x.g.kind === 'endcard') ? ' (end card: keep the height capcutctl gives it; remove any later patch of its transform)' : '') : 'graphics clear of platform UI');
   const win = profile.sound.graphicSfxWindowSeconds;
   const unpaired = graphics.filter(g => g.kind !== 'text' && !g.scene && !sfx.some(s => Math.abs(s.t - g.t) <= win + 0.15));
   add('graphic-sfx', 'FAIL', !unpaired.length, unpaired.length ? `graphics without a sound: ${unpaired.map(g => `${g.template || g.kind}@${g.t}s`).join(', ')}` : 'every graphic has a sound');
   const logos = graphics.filter(g => g.kind === 'logo').map(g => g.t);
   const chipClash = graphics.filter(g => g.template === 'brand-chip' && logos.some(t => Math.abs(t - g.t) <= d.brandChipLogoGap));
   const onFace = captionsOnFace(doc).filter(c => c.t < end);
-  const faceFix = onFace.some(c => c.layout !== 'circle')
+  const faceFix = onFace.some(c => !c.layout.startsWith('circle'))
     ? 'full face → position 20, split → the seam (50) — capcutctl captions --reposition --project NAME' : '';
   const circleFix = onFace.some(c => c.layout === 'circle') ? 'circle → keep clear of the avatar' : '';
+  const moveFix = onFace.some(c => c.layout === 'circle-move')
+    ? 'circle that shrinks or grows → show the word before or after it passes — capcutctl captions --reposition --clamp --project NAME' : '';
   add('caption-face', 'FAIL', !onFace.length, onFace.length
-    ? `${onFace.length} caption(s) on the face, first at ${onFace.slice(0, 4).map(c => `${c.t}s (${c.layout}, y=${c.y})`).join(', ')}: ${[circleFix, faceFix].filter(Boolean).join('; ')}`
+    ? `${onFace.length} caption(s) on the face, first at ${onFace.slice(0, 4).map(c => `${c.t}s (${c.layout}, y=${c.y})`).join(', ')}: ${[circleFix, moveFix, faceFix].filter(Boolean).join('; ')}`
     : 'captions clear of the face');
   const snaps = openingSnaps(doc).filter(x => x.t < end);
   add('opening-snap', 'FAIL', !snaps.length, snaps.length

@@ -15,6 +15,7 @@
   "logoSfx": "pop",
   "logoSfxLeadSeconds": 0.1,
   "endcard": {
+   "wall": [240, 620],
    "atFractionOfDuration": 0.96,
    "rampSeconds": 0.17,
    "from": 0.01,
