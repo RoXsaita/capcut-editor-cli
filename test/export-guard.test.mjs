@@ -121,12 +121,12 @@ test('localize repairs the media panel: relink to the project copy, drop the unu
   assert.equal(fs.readFileSync(`${meta}.bak_capcutctl`, 'utf8'), before);
 });
 
-test('a lost focus is tried once more under a new name; anything after the confirm is not', () => {
+test('a lost focus or a stuck Home is tried once more under a new name; anything after the confirm is not', () => {
   const names = [];
   const drive = errors => (name, stage) => { names.push(stage); if (errors.length) throw new Error(errors.shift()); return `/out/${stage}.mp4`; };
-  assert.equal(stageNative('P', { drive: drive(['EXPORT_FOCUS_LOST']) }).staged, `/out/${names[1]}.mp4`);
+  assert.equal(stageNative('P', { drive: drive(['EXPORT_HOME_SCROLL_STUCK']), wait() {} }).staged, `/out/${names[1]}.mp4`);
   assert.notEqual(names[0], names[1]);
-  assert.throws(() => stageNative('P', { drive: drive(['EXPORT_FOCUS_LOST', 'EXPORT_FOCUS_LOST']) }), /FOCUS_LOST/);
+  assert.throws(() => stageNative('P', { drive: drive(['EXPORT_FOCUS_LOST', 'EXPORT_FOCUS_LOST']), wait() {} }), /FOCUS_LOST/);
   names.length = 0;
   assert.throws(() => stageNative('P', { drive: drive(['EXPORT_CONFIRM_FAILED']) }), /CONFIRM_FAILED/);
   assert.equal(names.length, 1);

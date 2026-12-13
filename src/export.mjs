@@ -122,9 +122,10 @@ export function exportXray(video, projectDir, outDir, { speech = false } = {}) {
     fail: count('FAIL'), unknown: count('UNKNOWN'), note: count('NOTE'), notChecked: count('NOT CHECKED'), pass: count('PASS') };
 }
 // Every one of these stops before the export is confirmed, so a second try cannot export twice.
-const RETRY = /EXPORT_(FOCUS_LOST|HOME_UNAVAILABLE|CONTROL_MISSING)/;
+const RETRY = /EXPORT_(FOCUS_LOST|HOME_UNAVAILABLE|HOME_SCROLL_STUCK|CONTROL_MISSING)/;
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
 /** Drive CapCut's own export to a uniquely named staged file; one retry when the screen got in the way. */
-export function stageNative(project, { drive = (name, stage) => run('swift', [path.join(HERE, 'native', 'export.swift'), name, stage], 300000) } = {}) {
+export function stageNative(project, { drive = (name, stage) => run('swift', [path.join(HERE, 'native', 'export.swift'), name, stage], 300000), wait = pause } = {}) {
   for (let attempt = 1; ; attempt++) {
     const stageName = `capcutctl-${randomUUID()}`;
     try {
@@ -135,6 +136,7 @@ export function stageNative(project, { drive = (name, stage) => run('swift', [pa
     } catch (error) {
       if (attempt > 1 || !RETRY.test(error.message)) throw error;
       process.stderr.write(`${error.message.trim()} (trying once more)\n`);
+      wait();
     }
   }
 }
