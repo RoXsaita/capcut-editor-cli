@@ -1,5 +1,5 @@
 import {
-  CapcutError, clone, cloneExtraRefs, contentEndUs, materialIndex, privateMaterial, recutFilterRebaseKeyframes,
+  CapcutError, clone, cloneExtraRefs, ledgerContentEndUs, materialIndex, principalEndUs, privateMaterial, recutFilterRebaseKeyframes,
   removeUnreferencedMaterials, seededId,
 } from './core.mjs';
 import { renumberTracks } from './layouts.mjs';
@@ -7,11 +7,18 @@ import { renumberTracks } from './layouts.mjs';
 const US = s => Math.round(Number(s) * 1_000_000);
 const S = us => us / 1_000_000;
 const r3 = n => Math.round(n * 1000) / 1000;
+const SNAP_US = 1000;   // typed seconds are rounded to a millisecond
 const ONE_SHOT_US = 1_500_000;
 const BED = /music|bed/i;
 
 const isOneShot = (track, seg) => track.type === 'audio' && seg.target_timerange.duration <= ONE_SHOT_US;
 const isBed = (track, seg) => BED.test(track.name || '') || BED.test(seg.desc || '');
+
+/** A time a rounding away from a clip edge means that edge; taken as typed it leaves a sliver clip. */
+function snap(us, edges) {
+  const near = edges.reduce((best, e) => (Math.abs(e - us) < Math.abs(best - us) ? e : best), Infinity);
+  return Math.abs(near - us) <= SNAP_US ? near : us;
+}
 
 /**
  * Ripple-delete a timeline range on EVERY track: the dead air between two words, with
@@ -32,13 +39,16 @@ const isBed = (track, seg) => BED.test(track.name || '') || BED.test(seg.desc ||
  * content end are not content and stay where they are.
  */
 export function opRipple(doc, op, context = {}) {
-  const a = US(op.from), b = US(op.to);
+  const edges = (doc.tracks || []).filter(t => t.type === 'video').flatMap(t => (t.segments || [])
+    .flatMap(({ target_timerange: r }) => [r.start, r.start + r.duration]));
+  const a = snap(US(op.from), edges), b = snap(US(op.to), edges);
   if (!Number.isFinite(a) || !Number.isFinite(b) || !(b > a) || a < 0) {
     throw new CapcutError('ripple needs --from S --to S with to > from >= 0.', { code: 'BAD_TIME', exitCode: 2 });
   }
   const d = b - a;
-  const contentEnd = contentEndUs(doc, context.projectDir);
-  if (b > contentEnd) throw new CapcutError('ripple range runs past the end of the content.', { code: 'BAD_TIME', exitCode: 2 });
+  // From the ledger: a saved draft forgets which clip is the follow ender, and it would stay behind.
+  const contentEnd = ledgerContentEndUs(doc, context.projectDir);
+  if (b > principalEndUs(doc, context.projectDir)) throw new CapcutError('ripple range runs past the end of the edit (the follow ender is not cut).', { code: 'BAD_TIME', exitCode: 2 });
   // Not op.__seed: applySpec gives this op a fresh uuid per run, and the same ripple on the
   // same draft must mint the same tail ids. Every mirror shares doc.id, so they stay in step.
   const seed = `ripple|${doc.id || ''}|${a}|${b}`;

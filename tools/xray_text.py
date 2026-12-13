@@ -40,10 +40,14 @@ TEXT_POLICY = {
     "contrast_fail": 3.0,
     "contrast_warn": 4.5,
     "zone_overlap_fail": 0.10,   # share of the caption box inside a platform-UI zone
+    "house_caption_y": 1536,     # centre of a caption at the house position (20% up), 1920 scale
+    "house_caption_tol": 40,
+    "placed_frac": 0.05,         # how far from its authored height a caption line may be read
     "edge_px": 5,
     "face_warn": 0.10,           # share of a face box covered by a caption
     "face_fail": 0.30,
     "hidden_overlap": 0.30,      # share of a screen-text line under a caption box
+    "hidden_digit_h_frac": 0.015,  # a covered number shorter than this was too small to read on a phone anyway
     "draft_match": 0.6,
     "speech_match": 0.6,
 }
@@ -290,6 +294,12 @@ def _atomic_json(path, data):
     os.replace(tmp, path)
 
 
+def _placed(authored, cy, H):
+    """The line sits where the draft put that text; a title or app text saying the same word does not."""
+    pos = authored.get("pos")
+    return pos is None or abs(cy / H - (1 - pos[1]) / 2) <= TEXT_POLICY["placed_frac"]
+
+
 def _classify(samples, authored, W, H):
     P = TEXT_POLICY
     _, bands = load_profile_zones()
@@ -304,7 +314,7 @@ def _classify(samples, authored, W, H):
             match = max((similar(ln["text"], a["text"]) for a in active), default=0.0)
             ln["authored"] = round(match, 2) if active else None
             if authored is not None:
-                ln["caption"] = bool(horizontal and big and any(matches(ln["text"], a["text"]) for a in active))
+                ln["caption"] = bool(horizontal and big and any(matches(ln["text"], a["text"]) and _placed(a, y + h / 2, H) for a in active))
                 # Read on a neighbouring frame, a caption word is still a caption, not screen text.
                 piece = norm(ln["text"])
                 ln["authored_nearby"] = bool(piece) and any(
@@ -347,6 +357,9 @@ def _caption_states(samples, ledger, t_of, stride):
             "dwell_s": [round(frames_seen / fps, 3), round((frames_seen + 2 * (stride - 1)) / fps, 3)],
             "height_px": round(max(ln["box"][3] for ln in caps), 1),
             "box": _union([ln["box"] for ln in caps]),
+            # Each piece of text on its own: a title at the top and a caption at the bottom read as
+            # one state, and the box around both covers the face between them.
+            "boxes": [ln["box"] for ln in caps],
             "contrast": min((ln.get("contrast", 99) for ln in caps), default=None),
             "words": len(norm(best["text"]).split()),
             "faces": [f for s in st["samples"] for f in s["faces"]],
@@ -384,22 +397,24 @@ def _judge(states, samples, authored, speech, forbidden, W, H):
         c = st["contrast"]
         if c is not None and c < P["contrast_warn"]:
             issues["contrast"].append((st, "FAIL" if c < P["contrast_fail"] else "UNKNOWN", f"{c}:1"))
-        box = st["box"]
-        area = max(1.0, box[2] * box[3])
+        boxes = st["boxes"]
         if nine_sixteen:
             for name, z in zones:
-                share = inter(box, z) / area
+                # The house caption line dips into the bottom UI by design; the draft gate holds it there.
+                share = max((inter(b, z) / max(1.0, b[2] * b[3]) for b in boxes
+                             if not (name == "bottom-ui" and abs((b[1] + b[3] / 2) / sy - P["house_caption_y"]) <= P["house_caption_tol"])),
+                            default=0.0)
                 if share >= P["zone_overlap_fail"]:
                     issues["zone"].append((st, "FAIL", f"{share:.0%} in {name}"))
-        if box[0] <= P["edge_px"] or box[0] + box[2] >= W - P["edge_px"]:
+        if any(b[0] <= P["edge_px"] or b[0] + b[2] >= W - P["edge_px"] for b in boxes):
             issues["edge"].append((st, "FAIL", "touches the frame edge"))
-        cover = max((inter(box, f) / max(1.0, f[2] * f[3]) for f in st["faces"]), default=0.0)
+        cover = max((inter(b, f) / max(1.0, f[2] * f[3]) for b in boxes for f in st["faces"]), default=0.0)
         st["face_cover"] = round(cover, 3)
         if cover >= P["face_warn"]:
             issues["face"].append((st, "FAIL" if cover >= P["face_fail"] else "UNKNOWN", f"covers {cover:.0%} of a face"))
         # Screen text the caption sits on, in the same frame or just before/after it.
         t0, t1 = st["t"]
-        hidden = set()
+        hidden, digits = set(), False
         for s in samples:
             if not (t0 - 0.4 <= s["t"] <= t1 + 0.4):
                 continue
@@ -413,10 +428,10 @@ def _judge(states, samples, authored, speech, forbidden, W, H):
                 if ln["box"][3] >= P["caption_min_h_frac"] * H:
                     continue
                 b = ln["box"]
-                if inter(box, b) >= P["hidden_overlap"] * max(1.0, b[2] * b[3]):
+                if any(inter(c, b) >= P["hidden_overlap"] * max(1.0, b[2] * b[3]) for c in boxes):
                     hidden.add(ln["text"])
+                    digits = digits or bool(DIGIT.search(ln["text"]) and b[3] >= P["hidden_digit_h_frac"] * H)
         if hidden:
-            digits = [t for t in hidden if DIGIT.search(t)]
             issues["hidden"].append((st, "FAIL" if digits else "UNKNOWN",
                                      "sits on screen text " + ", ".join(f'"{t[:30]}"' for t in sorted(hidden)[:4])))
         if authored:

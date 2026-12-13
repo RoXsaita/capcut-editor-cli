@@ -998,7 +998,7 @@ def text_pass(args, video, ledger, info, out, draft):
     import xray_text as xt
     authored = None
     if draft is not None:
-        authored = [{"t0": e["t0"], "t1": e["t1"], "text": e["text"], "track": e["track"]}
+        authored = [{"t0": e["t0"], "t1": e["t1"], "text": e["text"], "track": e["track"], "pos": e.get("pos")}
                     for e in draft["events"] if e["type"] == "text" and e.get("text")]
     if getattr(args, "no_text", False):
         # --no-text skips the frame OCR only; --speech still transcribes (the gate's speech and
@@ -1662,6 +1662,29 @@ def _selftest_text(check):
     check("a one-letter misread is not the same caption", not xt.matches("حظ", "حط"))
     check("a short word is not 'inside' a URL", not xt.matches("chatgpt.com/c/6ac108a1q", "ChatGPT"))
     check("a close misread of a caption still matches", xt.matches("وعفل", "وعمل"))
+    said = [{"t0": 0, "t1": 1, "text": "كلود", "pos": [0, -0.6]}]   # the house caption line, 20% up
+    title = {"text": "كلود", "conf": 1.0, "box": [400, 150, 260, 110]}
+    caption = {"text": "كلود", "conf": 1.0, "box": [420, 1480, 240, 125]}
+    sample = {"frame": 0, "t": 0.5, "lines": [title, caption], "faces": [[270, 780, 510, 510]]}
+    xt._classify([sample], said, 1080, 1920)
+    check("the same word in a title is not the caption", not title["caption"] and caption["caption"])
+
+    def judged(*boxes):
+        state = {"text": "كلود", "t": [0.5, 0.7], "frames": [15, 21], "dwell_s": [0.2, 0.4], "height_px": 125, "words": 1,
+                 "contrast": 9, "box": xt._union(boxes), "boxes": list(boxes), "faces": sample["faces"]}
+        zones = [{"name": "bottom-ui", "x": 0, "y": 1500, "w": 1080, "h": 420}]
+        return {v["property"]: v["verdict"] for v in xt._judge([state], [], None, None, zones, 1080, 1920)["verdicts"]}
+    def over(height):
+        price = {"text": "20 JOD", "conf": 1.0, "caption": False, "box": [450, 1500, 180, height]}
+        state = {"text": "كلود", "t": [0.5, 0.7], "frames": [15, 21], "dwell_s": [0.2, 0.4], "height_px": 125, "words": 1,
+                 "contrast": 9, "box": caption["box"], "boxes": [caption["box"]], "faces": []}
+        got = xt._judge([state], [{"frame": 15, "t": 0.5, "lines": [price], "faces": []}], None, None, [], 1080, 1920)
+        return {v["property"]: v["verdict"] for v in got["verdicts"]}["layout.caption_over_text"]
+    check("covering a readable number fails, a tiny one asks for a look", (over(38), over(24)) == ("FAIL", "UNKNOWN"))
+    check("text above and below a face does not cover it", judged(title["box"], caption["box"])["layout.caption_over_face"] == "PASS")
+    check("a caption on the face still fails", judged([300, 900, 480, 260])["layout.caption_over_face"] == "FAIL")
+    check("the house caption line is allowed in the bottom UI", judged(caption["box"])["layout.safe_zones"] == "PASS")
+    check("a caption lower than that still fails", judged([420, 1640, 240, 125])["layout.safe_zones"] == "FAIL")
     if sys.platform != "darwin" or not shutil.which("swiftc"):
         check("Vision read (skipped: needs macOS and swiftc)", True)
         return
