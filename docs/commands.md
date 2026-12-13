@@ -129,11 +129,11 @@ refuse while CapCut is open, and take `--dry-run` (resolve, validate, report, wr
 | `stage` commit\|discard\|start\|status **T** | Stage-and-swap: edit a copy outside CapCut's folder with CapCut open; commit is the one closed-CapCut step. | `capcutctl stage start --project NAME` |
 | `sync` **T** | Repair mirror drift and duplicate material ids. | `capcutctl sync --project NAME --dry-run` |
 
-## Export (explicit request only)
+## Export
 
 | Command | What it is for | Example |
 |---|---|---|
-| `export` | Native CapCut export through the macOS bridge; explicit request only. | `capcutctl export --project NAME --out final.mp4 --grid grid.png` |
+| `export` | Native CapCut export: checks first, takes its turn, opens CapCut and closes the one it opened. | `capcutctl export --project NAME --out final.mp4 --review-copy` |
 | `export-grid` | Labelled frame grid from an existing video. | `capcutctl export-grid --media final.mp4 --out grid.png --times 0,8,15` |
 
 ## Development
@@ -164,7 +164,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `doctor`: `--dry-run` `--fix` `--force-running` `--json` `--no-backup` `--project` `--root`
 - `endcard`: `--at` `--dry-run` `--hold` `--no-sfx` `--project` `--scale` `--text`
 - `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--profile` `--project`
-- `export`: `--grid` `--no-gate` `--no-review` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-model` `--script` `--style` `--times` `--xray`
+- `export`: `--grid` `--no-gate` `--no-review` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--script` `--style` `--times` `--wait` `--xray`
 - `export-grid`: `--media` `--out` `--times`
 - `fade`: `--at` `--dry-run` `--in` `--out` `--plan` `--project` `--segments` `--track`
 - `find`: `--boxes` `--context` `--focus` `--kind` `--media` `--min-score` `--moments` `--refresh` `--region` `--says` `--settle` `--shows` `--strip`

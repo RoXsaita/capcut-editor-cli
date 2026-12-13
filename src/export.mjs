@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { CapcutError, BUILD_STATE_RELATIVE, allSegments, capcutStatus, loadWorkingDoc } from './core.mjs';
 import { reviewContentRange } from './review.mjs';
 import { pythonForTool } from './python.mjs';
+import { closeOwnCapcut, exportProblems, openCapcut, screenLocked, withExportTurn } from './export-guard.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const fail = (message) => { throw new CapcutError(message, { exitCode: 2 }); };
 /** The code leads the message too, so a caller matching the text keeps working. */
@@ -120,26 +121,72 @@ export function exportXray(video, projectDir, outDir, { speech = false } = {}) {
   return { dir: report.out, score: report.score, sheets: report.sheets,
     fail: count('FAIL'), unknown: count('UNKNOWN'), note: count('NOTE'), notChecked: count('NOT CHECKED'), pass: count('PASS') };
 }
+// Every one of these stops before the export is confirmed, so a second try cannot export twice.
+const RETRY = /EXPORT_(FOCUS_LOST|HOME_UNAVAILABLE|HOME_SCROLL_STUCK|CONTROL_MISSING)/;
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+/** Drive CapCut's own export to a uniquely named staged file; one retry when the screen got in the way. */
+export function stageNative(project, { drive = (name, stage) => run('swift', [path.join(HERE, 'native', 'export.swift'), name, stage], 300000), wait = pause } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const stageName = `capcutctl-${randomUUID()}`;
+    try {
+      // Finding an older project scrolls CapCut Home step by step, so allow more than a minute.
+      const staged = drive(project, stageName);
+      if (path.basename(staged) !== `${stageName}.mp4` || !path.isAbsolute(staged)) fail('EXPORT_BAD_STAGE_PATH');
+      return { stageName, staged };
+    } catch (error) {
+      if (attempt > 1 || !RETRY.test(error.message)) throw error;
+      process.stderr.write(`${error.message.trim()} (trying once more)\n`);
+      wait();
+    }
+  }
+}
+/** A 720-wide copy under 18 MB next to the export, small enough to send for review. */
+export function reviewCopy(video, duration) {
+  const out = video.replace(/\.mp4$/i, '-720p.mp4');
+  const rate = Math.max(200, Math.min(2500, Math.floor(18 * 8000 / Math.max(1, duration)) - 128));
+  run('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vf', 'scale=720:-2', '-c:v', 'libx264', '-preset', 'fast', '-b:v', `${rate}k`,
+    '-maxrate', `${rate}k`, '-bufsize', `${rate}k`, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], 600000);
+  return out;
+}
 export async function exportProject(projectDir, args) {
   if (process.platform !== 'darwin') fail('EXPORT_MACOS_ONLY');
   if (!args.out || path.extname(args.out).toLowerCase() !== '.mp4') fail('export requires --out FILE.mp4');
   const out = path.resolve(args.out);
   if (fs.existsSync(out) && !args.overwrite) fail('EXPORT_EXISTS: use --overwrite to replace the requested output');
-  const state = capcutStatus();
-  if (state.unknown) fail('EXPORT_APP_STATE_UNKNOWN');
-  if (state.openDraft && !state.openDraft.startsWith(projectDir + path.sep)) fail('EXPORT_WRONG_PROJECT: another project is open');
-  // The ledger-restored copy: a CapCut save strips the follow ender's identity, and the edit's
-  // end (what the export must match) would then stop 3s short of the ender.
-  const { doc, restored } = loadWorkingDoc(projectDir);
-  const expected = reviewContentRange(doc, projectDir).end;
-  assertNoTailPastContent(doc, expected);
+  const wait = args.wait == null ? 900 : Number(args.wait);
+  if (!Number.isFinite(wait) || wait < 0) fail('export --wait takes seconds, 0 or more');
+  // Checked before queueing so a broken draft fails at once, and again at our turn: another
+  // session may have written to the project while this one waited.
+  const prepare = () => {
+    // The ledger-restored copy: a CapCut save strips the follow ender's identity, and the edit's
+    // end (what the export must match) would then stop 3s short of the ender.
+    const { doc, restored } = loadWorkingDoc(projectDir);
+    const expected = reviewContentRange(doc, projectDir).end;
+    assertNoTailPastContent(doc, expected);
+    const problems = exportProblems(doc, projectDir, { out });
+    if (problems.length) failCode(problems[0].code, problems.map(p => p.message).join(' '), { problems });
+    return { doc, restored, expected };
+  };
+  prepare();
   fs.mkdirSync(path.dirname(out), { recursive: true });
   // ponytail: CapCut has no public headless renderer; a bounded native UI bridge uses its real engine.
-  const stageName = `capcutctl-${randomUUID()}`;
-  // Finding an older project scrolls CapCut Home step by step, so allow more than a minute.
-  const staged = run('swift', [path.join(HERE, 'native', 'export.swift'), path.basename(projectDir), stageName], 300000);
-  if (path.basename(staged) !== `${stageName}.mp4` || !path.isAbsolute(staged)) fail('EXPORT_BAD_STAGE_PATH');
-  const probe = await waitForStagedExport(staged, expected);
+  let closed = null;
+  const { doc, restored, stageName, staged, probe } = await withExportTurn(path.basename(projectDir), async () => {
+    const ready = prepare();
+    if (screenLocked()) fail('EXPORT_SESSION_LOCKED: unlock the Mac before native export');
+    closeOwnCapcut();          // one an interrupted export left open
+    const state = capcutStatus();
+    if (state.unknown) fail('EXPORT_APP_STATE_UNKNOWN');
+    if (state.openDraft && !state.openDraft.startsWith(projectDir + path.sep)) fail('EXPORT_WRONG_PROJECT: another project is open');
+    openCapcut(projectDir);
+    try {
+      const { stageName, staged } = stageNative(path.basename(projectDir));
+      return { ...ready, stageName, staged, probe: await waitForStagedExport(staged, ready.expected) };
+    } finally {
+      closed = closeOwnCapcut();
+      if (closed.ours && !closed.closed) process.stderr.write(`warning: CapCut (pid ${closed.pid}) did not close after the export\n`);
+    }
+  }, { waitSeconds: wait });
   run('ffmpeg', ['-v', 'error', '-i', staged, '-f', 'null', '-'], 180000);
   const grid = args.grid ? exportGrid(staged, typeof args.grid === 'string' ? args.grid : `${out}.grid.png`, args.times) : null;
   const temp = path.join(path.dirname(out), `.${stageName}.mp4`);
@@ -152,7 +199,8 @@ export async function exportProject(projectDir, args) {
   }
   fs.unlinkSync(staged);
   const result = { video: out, duration: Number(probe.format.duration), grid: grid?.grid || null, xray: null,
-    renderer: 'CapCut native', uiBridge: true };
+    renderer: 'CapCut native', uiBridge: true, capcutClosed: closed?.closed ?? null,
+    reviewCopy: args.reviewCopy ? reviewCopy(out, Number(probe.format.duration)) : null };
   if (args.noGate) {
     result.xray = args.xray ? exportXray(out, projectDir, args.xray) : null;
     result.gate = { skipped: '--no-gate: not a final export' };

@@ -82,13 +82,17 @@ Usage:
   capcutctl preflight [--root PATH] [--json]   — will this work on this machine? deps, assets, tools, disk
   capcutctl projects [--root PATH] [--json]
   capcutctl rm --project NAME [--dry-run] [--force-running]   — to .recycle_bin, registry entry dropped
-  capcutctl close [--timeout MS] [--json]      — quit CapCut and wait for it to exit
+  capcutctl close [--timeout MS] [--json]      — quit CapCut and wait for it to exit. A CapCut that an interrupted
+                                export started is ended even when it refuses; one you opened is only asked.
   capcutctl status [--json] [--wait-for-close [--timeout MS]]
                                 report CapCut state; optionally request quit and return a branchable close result
   capcutctl export --project NAME --out FILE.mp4 [--overwrite] [--grid FILE.png] [--times 3,9,15] [--xray DIR]
                    [--pause SECONDS] [--script FILE] [--review-model sonnet] [--no-review] [--no-gate]
-                   [--profile FILE] [--style NAME]
-                      — explicitly requested native macOS export, verified before replacing output, then the
+                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy]
+                      — native macOS export. Checks the media, media panel and disk first; waits its turn when
+                        another export runs (--wait, default 900); starts CapCut when it is closed and then
+                        closes the one it started, never yours; tries once more when the screen got in the way.
+                        --review-copy adds FILE-720p.mp4, under 18 MB. Verified before replacing output, then the
                         final gates: X-ray with the export's transcript (into --xray DIR, default FILE.xray),
                         gate + X-ray, and — only if that passes — the Gemini watch-review (review-video).
                         Exit 1 when the gates fail; the export stays. --pause allows a deliberate pause;
@@ -350,7 +354,8 @@ Usage:
   capcutctl gate                --project NAME [--profile FILE] [--style NAME] [--record] [--json] [--xray DIR]
                                 [--pause SECONDS] [--review REVIEW.json]
                       — the blocking ready-to-post check: hook, proof, longest static stretch,
-                        crowding, template repeats, safe zones, graphics without a sound, seams.
+                        crowding, template repeats, safe zones, graphics without a sound, seams. seam-words warns
+                        when a cut runs through a sound or the next clip repeats the last word: listen there.
                         Thresholds come from the profile; --style NAME applies that style's pace (build
                         passes edit.json's "style"). Exit 1 on FAIL; WARNs go in the hand-off.
                         Also: captions present on one layer, the follow ender on the last frame, length (warn).
@@ -517,7 +522,7 @@ export const BOOLEAN_FLAGS = Object.freeze(new Set([
   'glow', 'plain', 'clear', 'reset', 'overwrite', 'ease', 'noEase', 'easePosition', 'stress', 'allowBoost', 'peakOnly', 'values',
   'faceDetail', 'replaceExisting', 'replace', 'record', 'allowUnsafe', 'markdown', 'brief', 'check', 'restyle',
   'reposition', 'clamp',
-  'resetRounds', 'noReview', 'noGate', 'fix', 'all',
+  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'fix', 'all',
 ]));
 
 /** Value flags that may repeat; each occurrence is kept, in order. */
@@ -1390,7 +1395,15 @@ export async function main(argv, dependencies = {}) {
                    brands: rows }, true);
   }
   if (command === 'close') {
+    const { assertNoExportRunning, closeOwnCapcut } = await import('./export-guard.mjs');
+    assertNoExportRunning();
     try {
+      // A CapCut that an export started and left behind is ours to end; any other only gets a quit request.
+      const own = closeOwnCapcut();
+      if (own.ours) {
+        if (!own.closed) process.exitCode = 2;
+        return print({ wasRunning: true, closed: own.closed, reason: own.closed ? 'closed' : 'timeout', startedByExport: true }, true);
+      }
       return print(closeCapcut({ timeoutMs: args.timeout ? Number(args.timeout) : 25000 }), true);
     } catch (error) {
       if (!args.json) throw error;
@@ -1418,6 +1431,8 @@ export async function main(argv, dependencies = {}) {
     let close = null;
     let failure = null;
     if (args.waitForClose) {
+      const { assertNoExportRunning } = await import('./export-guard.mjs');
+      assertNoExportRunning();
       try {
         close = closeCapcut({ timeoutMs });
       } catch (error) {
@@ -2698,7 +2713,9 @@ export async function main(argv, dependencies = {}) {
     return print(applySpec(projectDir, { version: 1, name: 'sfx', operations: [op] }, { ...options, dryRun: Boolean(args.dryRun) }), true);
   }
   if (command === 'localize') {
-    return print(applySpec(projectDir, { version: 1, name: 'localize', operations: [{ op: 'media.localize' }] }, options), true);
+    const result = applySpec(projectDir, { version: 1, name: 'localize', operations: [{ op: 'media.localize' }] }, options);
+    const { repairMediaPanel } = await import('./export-guard.mjs');
+    return print({ ...result, mediaPanel: repairMediaPanel(projectDir, { dryRun: options.dryRun }) }, true);
   }
   if (command === 'trim' || command === 'shift' || command === 'split' || command === 'remove' || command === 'volume' || command === 'keyframe' || command === 'fade' || command === 'animate') {
     const { resolveClip } = await import('./add.mjs');

@@ -22,6 +22,15 @@ its params changed.
 | Reference-to-personal-result brief | `claude-brief` | footage revealed through its centre seam aperture, or `presentation: "overlay"` |
 | Chapter change between two shots | `seam-wipe` | the seam on both sides: a split-screen divider or a hard cut under the open band |
 | The layout frame travelling between boxed shots | `frame-travel` | a `layout:` overlay under the graphics: seam strip → card → gone on full-screen shots → back, keyed on the cuts |
+| He asked Claude something: the prompt typed, Enter | `claude-prompt` | the real recording (`fromImage` opens on it), a hard cut after |
+| One app, its interface changed: real frames dealt like a deck, on the spoken words | `window-swap` | the real recording, a hard cut after |
+| One photo or file, fixed: before and after on one slider, the hook frame; `fillAt` pushes into the result until it fills the frame | `before-after` | a hard cut on either side |
+| He opened a site: the real page punches into its address bar, the URL is typed large, Enter zooms through to the next frame | `url-type` | the real recording on both sides (`fromImage`, `toImage`) |
+| He talks to the app instead of typing: punch into the real prompt box, mic pulse and waveform, his words land one by one, send zooms through | `dictate-prompt` | the real recording on both sides (`fromImage`, `toImage`) |
+| Files travel from one device to another; it ends while they wait, so an error or a success can follow | `device-send` | a hard cut after |
+| An error or a refusal someone has to read, landing hard | `card-drop` | a hard cut on either side |
+| A comment on a shared page, the line changing, the reply | `doc-thread` | a hard cut against the real recording of the page |
+| A real message on a phone beside the computer, pushed into until it can be read | `phone-on-mac` | a hard cut on either side |
 | Sign-off | `dot-signature` | the end of the video |
 
 Both scenes accept `presentation: "overlay"` for transparent graphics bounded to x70–930/y230–600. Their default `full` presentation keeps the centre-seam aperture. `format-morph` also accepts an optional `imageData` PNG/JPEG base64 data URI: the captured result reflows continuously through its video, phone and browser viewports. The image is decoded during setup and travels with the params in the editable scene sidecar, with no external asset path required.

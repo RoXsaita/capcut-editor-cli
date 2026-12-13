@@ -148,7 +148,7 @@ Motion graphics need Playwright's Chromium, and transcription for `cut` is a sep
 | [Seams, music and mix](docs/commands.md#seams-music-and-mix) | `denoise` **T**, `finish` **T**, `loudness` **T**, `music` **T**, `polish` **T** |
 | [Check and review](docs/commands.md#check-and-review) | `alpha`, `check-export`, `diff`, `doctor`, `gate`, `preview`, `qa`, `reference`, `review`, `review-video`, `xray` |
 | [Snapshots and repair](docs/commands.md#snapshots-and-repair) | `apply` **T**, `history`, `init-spec`, `notes`, `restore` **T**, `rm` **T**, `snapshot`, `stage` **T**, `sync` **T** |
-| [Export (explicit request only)](docs/commands.md#export-explicit-request-only) | `export`, `export-grid` |
+| [Export](docs/commands.md#export) | `export`, `export-grid` |
 | [Development](docs/commands.md#development) | `harvest`, `oracle` |
 
 Every command with its purpose, an example and every option: [docs/commands.md](docs/commands.md).

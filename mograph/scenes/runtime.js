@@ -31,6 +31,7 @@
  *   cues?(params, K) -> [{ at, kind, …}]  // the paired sound (sound.mjs), times in seconds
  *   still?(params, K) -> seconds          // the representative frame for previews
  *   grain?: false                         // no film grain (a layout frame that must match native artwork)
+ *   vignette?: false                      // no darkened corners (a page that must match a recording)
  * }
  *
  * The kit K (also passed to setup/draw/cues) — everything a scene needs, so scenes never
@@ -371,7 +372,7 @@
     if (!acc) {
       acc = new Float32Array(N * 4);
       vig = new Float32Array(N);
-      const k = ST.vignette == null ? 0.3 : ST.vignette;
+      const k = spec.vignette === false ? 0 : ST.vignette == null ? 0.3 : ST.vignette;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const dx = (x - CX) / CX, dy = (y - CY) / CY, d = dx * dx * 0.7 + dy * dy * 0.7;
         vig[y * W + x] = 1 - k * Math.min(1, d) ** 1.6;

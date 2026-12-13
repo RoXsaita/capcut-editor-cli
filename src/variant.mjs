@@ -149,7 +149,9 @@ export function opVariantHook(doc, op, context = {}) {
       const start = tt.start, end = tt.start + tt.duration;
       const label = `${track.name || track.type}:${String(seg.id).slice(0, 8)}`;
       if (start >= contentEnd) { keep.push(seg); continue; }                 // parked parts bin
-      if (start >= seam - FRAME_US) { setStart(seg, start + delta); rows.body++; keep.push(seg); continue; }
+      // A caption mostly past the seam is the body's first word (contiguous times start it early).
+      const bodyCaption = captions && end - seam > seam - start;
+      if (start >= seam - FRAME_US || bodyCaption) { setStart(seg, start + delta); rows.body++; keep.push(seg); continue; }
       if (index === pi) { keep.push(seg); continue; }
       if (captions) {
         captionTemplate ||= { seg, track };
@@ -190,8 +192,9 @@ export function opVariantHook(doc, op, context = {}) {
     const times = words.map(w => ({ text: captionDisplayText(String(w.text ?? w.word ?? '').trim(), op.language || 'ar'),
       start: Math.max(0, US(w.start - hook.in)), end: Math.min(H, US((w.end ?? w.start) - hook.in)) }));
     const added = [];
+    const bodyStart = Math.min(H, ...fallback.track.segments.map(s => s.target_timerange.start));
     for (const [i, w] of times.entries()) {
-      const end = Math.min(w.end, i + 1 < times.length ? times[i + 1].start - 1000 : H);
+      const end = Math.min(w.end, i + 1 < times.length ? times[i + 1].start - 1000 : bodyStart);
       if (!w.text || end <= w.start || !textTemplate) continue;
       const material = withCaptionText(textTemplate, w.text);
       material.id = mint(`caption:text:${i}`);

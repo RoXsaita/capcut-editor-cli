@@ -16,7 +16,7 @@
 <script>
 /*
  * callout-box — a rounded stroke that draws itself around a target on a screen recording, with one ping and an optional label chip.
- * params: { box: [x, y, w, h] canvas px (the target; the stroke's inner edge sits exactly on it), label?, color?: accent|brand (indigo is accepted as brand), gap?: px (default 0), hold?: seconds }
+ * params: { box: [x, y, w, h] canvas px (the target; the stroke's inner edge sits exactly on it), text?, textSize?, label?, color?: accent|brand (indigo is accepted as brand), gap?: px (default 0), hold?: seconds }
  * Timing (frames @30): the stroke draws from the top centre around both sides at once and closes
  * at the bottom over 8f (enter ease); a ghost ring pings outward once (14f) as it closes; the
  * label chip pops from its anchor corner at 6f with the 6% overshoot (8f). Hold 46f by default;
@@ -81,6 +81,18 @@ MG.define({
     const main = [path(right, mg.color(tone), sw), path(left, mg.color(tone), sw)];
     svg.style.filter = `drop-shadow(0 0 10px ${mg.rgba(tone, 0.35)})`;
 
+    // params.text: the target's own words, re-set dark on a paper fill inside the stroke, for faded UI text.
+    let plate = null;
+    if (params.text) {
+      plate = document.createElement('div');
+      Object.assign(plate.style, { position: 'absolute', left: `${bx}px`, top: `${by}px`, width: `${bw}px`, height: `${bh}px`,
+        display: 'flex', alignItems: 'center', justifyContent: 'center', whiteSpace: 'nowrap', fontWeight: 600,
+        fontSize: `${Number(params.textSize || Math.round(bh * 0.66))}px`, background: mg.color('text'), color: mg.color('ink'),
+        borderRadius: `${tokens.radius.box}px` });
+      plate.textContent = String(params.text);
+      root.appendChild(plate);
+    }
+
     let chip = null;
     let spans = [];
     if (params.label) {
@@ -104,7 +116,7 @@ MG.define({
       Object.assign(chip.style, { left: `${left}px`, top: `${top}px`,
         transformOrigin: `${rtl ? 'right' : 'left'} ${above ? 'bottom' : 'top'}` });
     }
-    return { svg, ring, under, main, chip, spans, box: { x0, y0, w, h }, sw,
+    return { svg, ring, under, main, chip, plate, spans, box: { x0, y0, w, h }, sw,
       total: (DRAW + hold(params, mg) + OUT) / mg.fps };
   },
   duration(params, tokens, mg) {
@@ -132,6 +144,7 @@ MG.define({
     s.ring.setAttribute('height', String(h + 2 * grow));
     s.ring.setAttribute('stroke-opacity', String(g > 0 && g < 1 ? 0.55 * Math.min(1, g * 4) * (1 - g) ** 2 : 0));
     s.svg.style.visibility = len > 0.002 ? 'visible' : 'hidden';
+    if (s.plate) mg.show(s.plate, d * (1 - q));
     if (s.chip) {
       const c = win(t, F(6), F(8));
       const k = 0.55 + 0.45 * ease.pop(c);

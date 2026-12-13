@@ -68,8 +68,10 @@ MG.define({
     const bar = document.createElement('div');
     bar.className = 'bar';
     const thick = Math.max(6, Math.round(px * 0.11));
+    // Arabic: the dots of a final ي hang ~0.45em under the baseline; the underline goes below them.
+    const ar = mg.isArabic(params.text);
     Object.assign(bar.style, { left: `${k.left + k.width * 0.06}px`, width: `${k.width * 0.88}px`,
-      top: `${baseline + px * 0.2}px`, height: `${thick}px` });
+      top: `${baseline + px * (ar ? 0.5 : 0.2)}px`, height: `${thick}px` });
     root.insertBefore(bar, line);
     // Optional ink plate: white type vanishes on a pale wall or a light photo.
     let slab = null;
@@ -79,7 +81,7 @@ MG.define({
       slab = document.createElement('div');
       slab.className = 'slab';
       Object.assign(slab.style, { left: `${r.left - padX}px`, top: `${r.top - padY}px`,
-        width: `${r.width + padX * 2}px`, height: `${r.height + padY * 2 + thick}px` });
+        width: `${r.width + padX * 2}px`, height: `${r.height + padY * 2 + thick + (ar ? px * 0.2 : 0)}px` });
       root.insertBefore(slab, bar);
     }
     const f = tokens.frames;
@@ -101,6 +103,8 @@ MG.define({
       const p = ease.enter(win(t, F(i * s.f.stagger), F(IN)));
       mg.show(span, Math.min(1, p * 1.6) * (1 - q));
       span.style.transform = `translateY(${((1 - p) * RISE - q * 0.12) * s.px}px)`;
+      // Arabic dots below the baseline (final ي) sit under the slot: open the bottom clip as the word settles.
+      span.parentElement.style.clipPath = `inset(-0.6em -0.5em ${-0.6 * p * p * p}em -0.5em)`;
     });
     if (s.slab) {
       const a = ease.enter(win(t, 0, F(IN)));
