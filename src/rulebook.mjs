@@ -1,0 +1,190 @@
+/**
+ * The rulebook — the creator's own corrections, made into checks.
+ *
+ * A creator gives the same note more than once when it lives only as text in a chat. The
+ * rulebook turns each note into one of three things the gate can act on:
+ *
+ *   - `forbiddenText`: words that must never be on screen (a private email, a phone number, a
+ *     family name). Every text in the draft is matched; an X-rayed export also has its
+ *     transcript matched. A hit is a FAIL.
+ *   - `checks`: commands the creator already trusts (a spelling gate, an every-frame OCR scan).
+ *     Each runs at `draft` (every `gate`) or `export` (only when an exported video is known) and
+ *     FAILs (or WARNs) on a non-zero exit. A command that cannot run FAILs too: a check that did
+ *     not run is never a pass.
+ *   - `checklist`: the notes code cannot judge ("the twin's outfit matches the real clips").
+ *     The gate prints them as `eye` lines for the hand-off; they never block.
+ *
+ * The file is `<user dir>/rulebook.json` (see profile.mjs userDir), or `$CAPCUTCTL_RULEBOOK`,
+ * or `--rulebook FILE`. It is personal and never part of the repo; the shape is in
+ * presets/rulebook.template.json. No file means no rulebook checks, and the gate says so.
+ *
+ * In a check's `run`, `{video}` is the exported file, `{project}` the project folder and
+ * `{captions}` a temp file holding the caption text in time order (also sent on stdin).
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { userDir } from './profile.mjs';
+import { isCaptionTrack } from './captions.mjs';
+
+const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+
+class RulebookError extends Error {
+  constructor(message) { super(message); this.name = 'CapcutError'; this.code = 'RULEBOOK_INVALID'; this.exitCode = 2; }
+}
+
+export const rulebookPath = (file = null) => path.resolve(file
+  || String(process.env.CAPCUTCTL_RULEBOOK || '').trim()
+  || path.join(userDir(), 'rulebook.json'));
+
+/** Read and check the rulebook. Returns null when there is none. A broken file throws. */
+export function loadRulebook({ file = null } = {}) {
+  const where = rulebookPath(file);
+  if (!fs.existsSync(where)) {
+    if (file) throw new RulebookError(`no rulebook at ${where}`);
+    return null;
+  }
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(where, 'utf8')); }
+  catch (error) { throw new RulebookError(`could not read rulebook ${where}: ${error.message}`); }
+  if (!isObject(raw)) throw new RulebookError(`rulebook ${where} must be a JSON object`);
+  const list = key => {
+    const v = raw[key] ?? [];
+    if (!Array.isArray(v)) throw new RulebookError(`rulebook ${key} must be a list`);
+    return v;
+  };
+  const forbiddenText = list('forbiddenText').map(t => (typeof t === 'string' ? { text: t } : t));
+  for (const t of forbiddenText) {
+    if (!isObject(t) || typeof t.text !== 'string' || !t.text.trim()) throw new RulebookError('every forbiddenText entry needs a text');
+  }
+  const checks = list('checks');
+  const ids = new Set();
+  for (const c of checks) {
+    if (!isObject(c) || !c.id || !Array.isArray(c.run) || !c.run.length) throw new RulebookError('every check needs an id and a run list');
+    if (ids.has(c.id)) throw new RulebookError(`check id ${c.id} is used twice`);
+    ids.add(c.id);
+    c.on ??= 'draft';
+    c.level ??= 'FAIL';
+    if (!['draft', 'export'].includes(c.on)) throw new RulebookError(`check ${c.id}: on must be draft or export`);
+    if (!['FAIL', 'WARN'].includes(c.level)) throw new RulebookError(`check ${c.id}: level must be FAIL or WARN`);
+  }
+  const checklist = list('checklist').map(x => (typeof x === 'string' ? { text: x } : x));
+  return { file: where, forbiddenText, checks, checklist };
+}
+
+const DIGITS = { '٠': 0, '١': 1, '٢': 2, '٣': 3, '٤': 4, '٥': 5, '٦': 6, '٧': 7, '٨': 8, '٩': 9,
+  '۰': 0, '۱': 1, '۲': 2, '۳': 3, '۴': 4, '۵': 5, '۶': 6, '۷': 7, '۸': 8, '۹': 9 };
+
+/** Lower case, NFKC, Eastern digits as ASCII, no Arabic marks or tatweel, single spaces. */
+export function normText(s) {
+  return String(s || '').normalize('NFKC').replace(/[٠-٩۰-۹]/g, d => DIGITS[d])
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Forbidden terms found in a list of texts. A term of 6+ digits (a phone number) matches the
+ * digits of the text with spaces, dashes, dots and brackets removed, so "+00 600-1…" is found
+ * however it is written; any other term matches as a normalized substring.
+ */
+export function forbiddenHits(texts, terms) {
+  const out = [];
+  for (const term of terms) {
+    const want = normText(term.text);
+    const digits = want.replace(/[\s().+-]/g, '');
+    const phone = /^\d{6,}$/.test(digits);
+    for (const item of texts) {
+      const have = normText(item.text);
+      const hit = phone ? have.replace(/[\s().+-]/g, '').includes(digits) : have.includes(want);
+      if (hit) out.push({ term: term.label || term.text, text: item.text, t: item.t ?? null, where: item.where || null });
+    }
+  }
+  return out;
+}
+
+const S = us => Math.round((us || 0) / 1e4) / 100;
+
+function materialText(m) {
+  try { return JSON.parse(m.content || '{}').text || ''; } catch { return m.content || ''; }
+}
+
+const safeIsCaption = (doc, track) => { try { return Boolean(isCaptionTrack(doc, track)); } catch { return false; } };
+
+/** Every text in the draft with its first time on the timeline. */
+export function draftTexts(doc) {
+  const byId = new Map((doc.materials?.texts || []).map(m => [m.id, m]));
+  const seen = new Set();
+  const out = [];
+  for (const track of doc.tracks || []) {
+    for (const s of track.segments || []) {
+      const m = byId.get(s.material_id);
+      if (!m) continue;
+      seen.add(m.id);
+      out.push({ t: S(s.target_timerange?.start), text: materialText(m), where: `text on track "${track.name || track.type}"`, caption: safeIsCaption(doc, track) });
+    }
+  }
+  for (const m of byId.values()) if (!seen.has(m.id)) out.push({ t: null, text: materialText(m), where: 'unused text material' });
+  return out.sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9));
+}
+
+const fill = (arg, vars) => String(arg).replace(/\{(video|project|captions)\}/g, (_, k) => vars[k] ?? '');
+const tail = (s, n = 400) => { const t = String(s || '').trim(); return t.length > n ? `…${t.slice(-n)}` : t; };
+
+/** Run one check. Pure in its inputs; `spawn` is injectable for tests. */
+export function runCheck(check, vars, { stdin = '', spawn = spawnSync } = {}) {
+  const needsVideo = check.run.some(a => String(a).includes('{video}'));
+  if (needsVideo && !vars.video) return { ok: false, message: 'needs the exported video, none is known here (run after export, or gate --xray)' };
+  const [cmd, ...args] = check.run.map(a => fill(a, vars));
+  const r = spawn(cmd, args, { input: stdin, encoding: 'utf8', timeout: (check.timeoutSeconds || 900) * 1000, maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) return { ok: false, message: `could not run ${cmd}: ${r.error.code || r.error.message} (a check that did not run is not a pass)` };
+  const said = tail(r.stderr || r.stdout);
+  return r.status === 0
+    ? { ok: true, message: said ? tail(said, 160) : 'passed' }
+    : { ok: false, message: `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said || 'no output'}` };
+}
+
+/**
+ * Add the rulebook's checks to a gate report (call finaliseReport after). `video` is the
+ * exported file when one is known; export-stage checks are listed as not run without it.
+ * `speech` is the export transcript ({ words: [{ word, start }] }) when the X-ray has one.
+ */
+export function applyRulebook(report, { doc, projectDir = null, rulebook = undefined, video = null, speech = null, spawn = spawnSync, stage = video ? 'export' : 'draft' } = {}) {
+  const book = rulebook === undefined ? loadRulebook() : rulebook;
+  const add = (id, level, ok, message) => report.checks.push({ id, level, ok, message, value: null, target: null });
+  if (!book) {
+    // Not a check: a creator without a rulebook has nothing to be told off for. The scope line says it.
+    report.rulebook = { file: null, note: `no rulebook at ${rulebookPath()}: your own corrections are not checked (presets/rulebook.template.json shows the shape)` };
+    return report;
+  }
+  report.rulebook = { file: book.file, stage };
+  const texts = draftTexts(doc);
+  if (book.forbiddenText.length) {
+    const spoken = (speech?.words || []).map(w => ({ t: w.start ?? null, text: w.word, where: 'spoken in the export' }));
+    const spokenText = spoken.length ? [{ t: spoken[0].t, text: spoken.map(w => w.text).join(' '), where: 'spoken in the export' }] : [];
+    const hits = forbiddenHits([...texts, ...spokenText], book.forbiddenText);
+    add('rule:forbidden-text', 'FAIL', !hits.length, hits.length
+      ? `${hits.length} forbidden term(s): ${hits.slice(0, 4).map(h => `"${h.term}" in ${h.where}${h.t != null ? ` at ${h.t}s` : ''}`).join('; ')} — remove it from the draft or re-cut the footage`
+      : `none of ${book.forbiddenText.length} forbidden term(s) in ${texts.length} draft text(s)${spoken.length ? ' or the export transcript' : ''}`);
+  }
+  const captions = texts.filter(x => x.caption && x.t != null).map(x => x.text).join(' ').trim()
+    || texts.filter(x => x.t != null).map(x => x.text).join(' ').trim();
+  let captionsFile = null;
+  const vars = { video: video ? path.resolve(video) : '', project: projectDir ? path.resolve(projectDir) : '' };
+  for (const check of book.checks) {
+    if (check.on === 'export' && !video) {
+      add(`rule:${check.id}`, 'NOTE', false, 'export check, not run on a draft-only gate (it runs on export or gate --xray)');
+      continue;
+    }
+    if (!captionsFile && check.run.some(a => String(a).includes('{captions}'))) {
+      captionsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-rulebook-')), 'captions.txt');
+      fs.writeFileSync(captionsFile, `${captions}\n`);
+    }
+    const r = runCheck(check, { ...vars, captions: captionsFile || '' }, { stdin: captions, spawn });
+    add(`rule:${check.id}`, check.level, r.ok, `${check.why ? `${check.why} — ` : ''}${r.message}`);
+  }
+  if (captionsFile) fs.rmSync(path.dirname(captionsFile), { recursive: true, force: true });
+  for (const [i, item] of book.checklist.entries()) {
+    report.checks.push({ id: `eye:${item?.id || i + 1}`, level: 'CHECK', ok: false, message: typeof item === 'string' ? item : item.text, value: null, target: null });
+  }
+  return report;
+}

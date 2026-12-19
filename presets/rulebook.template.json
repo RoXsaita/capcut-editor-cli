@@ -1,0 +1,26 @@
+{
+  "_about": "Your corrections, made into checks. Copy to ~/.config/capcutctl/rulebook.json (never commit yours). gate and export read it; a check that cannot run FAILs. See src/rulebook.mjs.",
+  "forbiddenText": [
+    { "text": "jane.doe@example.com", "label": "private email" },
+    { "text": "+00 600 000 000", "label": "private phone" },
+    { "text": "Example Corp", "label": "day-job employer" }
+  ],
+  "checks": [
+    {
+      "id": "spelling",
+      "why": "words the voice got wrong once must use your fixed spelling",
+      "on": "draft",
+      "run": ["python3", "/path/to/your/spell-check.py", "--gate", "-f", "{captions}"]
+    },
+    {
+      "id": "private-frames",
+      "why": "no private detail on any frame of the export",
+      "on": "export",
+      "run": ["python3", "/path/to/your/frame-scan.py", "{video}"]
+    }
+  ],
+  "checklist": [
+    "Nothing covers the face (overlays too; the gate checks captions only).",
+    "Every word you corrected before was played to you as a sample before the final render."
+  ]
+}

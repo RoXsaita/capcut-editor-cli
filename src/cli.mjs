@@ -355,7 +355,7 @@ Usage:
                         Loudness holds the mix true peak at or under profile sound.peak by
                         lowering levels (never raising music); stages.peakLimit lists the changes.
   capcutctl gate                --project NAME [--profile FILE] [--style NAME] [--record] [--json] [--xray DIR]
-                                [--pause SECONDS] [--review REVIEW.json]
+                                [--pause SECONDS] [--review REVIEW.json] [--rulebook FILE] [--no-rulebook]
                       — the blocking ready-to-post check: hook, proof, longest static stretch,
                         crowding, template repeats, safe zones, graphics without a sound, seams. seam-words warns
                         when a cut runs through a sound or the next clip repeats the last word: listen there.
@@ -367,6 +367,13 @@ Usage:
                         gates run on it: first word by 0.5s, no gap over 0.7s (--pause allows one), last word
                         not clipped, 1080x1920@30 with sound to the ender, -14 LUFS with no sudden steps.
                         --review folds a review-video log in: undecided or accepted Gemini blockers block.
+                        The rulebook (your corrections, ~/.config/capcutctl/rulebook.json or --rulebook) adds
+                        forbidden on-screen text, your own check commands (draft, or export with --xray) and
+                        an "eye" checklist for what code cannot judge. A check that cannot run FAILs.
+  capcutctl evals               [--cases FILE] [--record] [--json]
+                      — score the pipeline on your past corrections: each case runs a command on a known
+                        input and compares the result with the one you expect (cases: ~/.config/capcutctl/
+                        evals/cases.json). --record appends the score to evals/history.jsonl. Exit 1 on a miss.
   capcutctl profile show        [--profile FILE] [--json]   — the effective style profile (tokens, brand, styles, camera, sound, density, grammar);
                         bare "capcutctl profile" is the same
   capcutctl profile where       [--profile FILE]   — each layer in merge order (bundled → yours → --profile) and whether it exists
@@ -525,7 +532,7 @@ export const BOOLEAN_FLAGS = Object.freeze(new Set([
   'glow', 'plain', 'clear', 'reset', 'overwrite', 'ease', 'noEase', 'easePosition', 'stress', 'allowBoost', 'peakOnly', 'values',
   'faceDetail', 'replaceExisting', 'replace', 'record', 'allowUnsafe', 'markdown', 'brief', 'check', 'restyle',
   'reposition', 'clamp',
-  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'fix', 'all',
+  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'fix', 'all', 'noRulebook',
 ]));
 
 /** Value flags that may repeat; each occurrence is kept, in order. */
@@ -1253,6 +1260,13 @@ export async function main(argv, dependencies = {}) {
   await validateOptions(command, args);
   const root = args.root ? path.resolve(args.root) : DEFAULT_ROOT;
 
+  if (command === 'evals') {
+    const { runEvals, recordEvals, evalsText } = await import('./evals.mjs');
+    const report = runEvals({ file: args.cases || null });
+    if (args.record) report.recorded = recordEvals(report);
+    if (report.passed !== report.total) process.exitCode = 1;
+    return args.json ? print(report, true) : print(evalsText(report));
+  }
   if (command === 'profile') {
     const { loadProfile, profileLayers, initUserProfile, userDir } = await import('./profile.mjs');
     const sub = args._[1] || 'show';
@@ -2244,8 +2258,14 @@ export async function main(argv, dependencies = {}) {
     if (args.review) {
       const { foldReview } = await import('./review-video.mjs');
       foldReview(report, path.resolve(args.review));
-      finaliseReport(report);
     }
+    if (!args.noRulebook) {
+      const { applyRulebook, loadRulebook } = await import('./rulebook.mjs');
+      const speechFile = args.xray ? path.join(path.resolve(args.xray), 'speech.json') : null;
+      const speech = speechFile && fs.existsSync(speechFile) ? JSON.parse(fs.readFileSync(speechFile, 'utf8')) : null;
+      applyRulebook(report, { doc, projectDir, rulebook: loadRulebook({ file: args.rulebook || null }), video: report.xray?.export || null, speech });
+    }
+    finaliseReport(report);
     noteRestoredMeta(report, restored);
     if (args.record) report.recorded = writeGateRecord(projectDir, report);
     if (report.verdict === 'FAIL') process.exitCode = 1;

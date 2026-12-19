@@ -91,6 +91,7 @@ export const COMMAND_DOCS = Object.freeze({
   finish: doc('sound', 'Scorecard + ASCII (read-only), or --music / --polish writes.', 'capcutctl finish --project NAME', true),
 
   gate: doc('check', 'Blocking ready-to-post check from the profile\'s motion grammar.', 'capcutctl gate --project NAME'),
+  evals: doc('check', 'Score the pipeline on your own past corrections (known input, expected result), with a history.', 'capcutctl evals --record'),
   doctor: doc('check', 'Structural integrity; must be error-free before hand-off. --fix repairs a CapCut resave first.', 'capcutctl doctor --project NAME --fix --dry-run'),
   qa: doc('check', 'Composite real frames (incl. keyframes, grades, mograph clips); --expect gates text.', 'capcutctl qa --project NAME --times 3,9,15 --sheet'),
   xray: doc('check', 'Every frame and sample of a real export measured; exact-frame queries; honest verdicts.', 'capcutctl xray scan export.mp4 --project NAME'),

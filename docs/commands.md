@@ -107,6 +107,7 @@ refuse while CapCut is open, and take `--dry-run` (resolve, validate, report, wr
 | `check-export` | QA the rendered file: black, flash frames, freezes, dead air, loudness, true peak, canvas and length. | `capcutctl check-export --media final.mp4 --project NAME` |
 | `diff` | What changed since a snapshot or another project; --allow proves a scoped edit stayed in scope. | `capcutctl diff --project NAME --snapshot NAME --allow SEGMENT-ID,track:broll` |
 | `doctor` | Structural integrity; must be error-free before hand-off. --fix repairs a CapCut resave first. | `capcutctl doctor --project NAME --fix --dry-run` |
+| `evals` | Score the pipeline on your own past corrections (known input, expected result), with a history. | `capcutctl evals --record` |
 | `gate` | Blocking ready-to-post check from the profile's motion grammar. | `capcutctl gate --project NAME` |
 | `preview` | Lightweight proxy with audio. | `capcutctl preview --project NAME --out preview.mp4` |
 | `qa` | Composite real frames (incl. keyframes, grades, mograph clips); --expect gates text. | `capcutctl qa --project NAME --times 3,9,15 --sheet` |
@@ -164,12 +165,13 @@ Every option each command accepts, from `capcutctl contract`.
 - `doctor`: `--dry-run` `--fix` `--force-running` `--json` `--no-backup` `--project` `--root`
 - `endcard`: `--at` `--dry-run` `--hold` `--no-sfx` `--project` `--scale` `--text`
 - `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--profile` `--project`
+- `evals`: `--cases` `--json` `--record`
 - `export`: `--grid` `--no-gate` `--no-review` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--script` `--style` `--times` `--wait` `--xray`
 - `export-grid`: `--media` `--out` `--times`
 - `fade`: `--at` `--dry-run` `--in` `--out` `--plan` `--project` `--segments` `--track`
 - `find`: `--boxes` `--context` `--focus` `--kind` `--media` `--min-score` `--moments` `--refresh` `--region` `--says` `--settle` `--shows` `--strip`
 - `finish`: `--dry-run` `--file` `--hits` `--json` `--music` `--offset` `--plan` `--polish` `--project` `--prompt` `--regen` `--track` `--volume` `--width`
-- `gate`: `--json` `--pause` `--profile` `--project` `--record` `--review` `--style` `--xray`
+- `gate`: `--json` `--no-rulebook` `--pause` `--profile` `--project` `--record` `--review` `--rulebook` `--style` `--xray`
 - `grade`: `--apply` `--clarity` `--dry-run` `--face-detail` `--from` `--layer` `--measure` `--plan` `--project` `--reference` `--reference-at` `--reset` `--samples` `--set` `--sharpen` `--source` `--strength` `--target` `--to` `--vignette`
 - `harvest`: `--out` `--plan` `--profile` `--projects` `--root`
 - `history`: `--project`
