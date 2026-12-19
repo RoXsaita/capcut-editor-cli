@@ -873,7 +873,7 @@ export function finaliseReport(report) {
 }
 
 export function gateText(report) {
-  const mark = c => (c.ok ? 'ok  ' : c.level === 'FAIL' ? 'FAIL' : c.level === 'NOTE' ? 'note' : 'warn');
+  const mark = c => (c.ok ? 'ok  ' : c.level === 'FAIL' ? 'FAIL' : c.level === 'NOTE' ? 'note' : c.level === 'CHECK' ? 'eye ' : 'warn');
   const profile = report.profile && typeof report.profile === 'object'
     ? `${report.profile.name}${report.profile.style ? `, style ${report.profile.style}` : ''}` : report.profile;
   const lines = [`gate: ${report.verdict}  (profile ${profile}, ${report.duration}s)`];
@@ -881,6 +881,7 @@ export function gateText(report) {
   const m = report.metrics;
   lines.push(`  events ${m.visualEvents} (${m.eventsPer10s}/10s) · cuts ${m.cuts} · moves ${m.cameraMoves} · graphics ${m.graphics} · sfx ${m.sfx} · transitions ${m.transitions}`);
   lines.push(`  ${report.scope}`);
+  if (report.rulebook) lines.push(`  ${report.rulebook.file ? `rulebook: ${report.rulebook.file} (${report.rulebook.stage})` : report.rulebook.note}`);
   return lines.join('\n');
 }
 

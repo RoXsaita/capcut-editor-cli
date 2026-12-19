@@ -88,7 +88,7 @@ Usage:
                                 report CapCut state; optionally request quit and return a branchable close result
   capcutctl export --project NAME --out FILE.mp4 [--overwrite] [--grid FILE.png] [--times 3,9,15] [--xray DIR]
                    [--pause SECONDS] [--script FILE] [--review-model sonnet] [--no-review] [--no-gate]
-                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy]
+                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy] [--rulebook FILE] [--no-rulebook]
                       — native macOS export. Checks the media, media panel and disk first; waits its turn when
                         another export runs (--wait, default 900); starts CapCut when it is closed and then
                         closes the one it started, never yours; tries once more when the screen got in the way.
@@ -98,7 +98,8 @@ Usage:
                         Exit 1 when the gates fail; the export stays. --pause allows a deliberate pause;
                         --no-gate is for a render that is not a final (no X-ray unless --xray). The gate uses
                         the profile/style build recorded; --profile/--style override it. Refuses
-                        (EXPORT_TAIL_PAST_CONTENT) a draft that runs past the edit's end.
+                        (EXPORT_TAIL_PAST_CONTENT) a draft that runs past the edit's end. The final gates fold
+                        in your rulebook (see gate); --rulebook FILE picks another, --no-rulebook skips it.
   capcutctl export-grid --media FILE --out GRID.png [--times 3,9,15]
                       — fast labelled grid from an existing exported video; no CapCut UI.
   capcutctl check-export --media FILE.mp4 [--project NAME] [--target -14] [--peak -1] [--sheet FILE.png] [--json]
@@ -355,7 +356,7 @@ Usage:
                         Loudness holds the mix true peak at or under profile sound.peak by
                         lowering levels (never raising music); stages.peakLimit lists the changes.
   capcutctl gate                --project NAME [--profile FILE] [--style NAME] [--record] [--json] [--xray DIR]
-                                [--pause SECONDS] [--review REVIEW.json]
+                                [--pause SECONDS] [--review REVIEW.json] [--rulebook FILE] [--no-rulebook]
                       — the blocking ready-to-post check: hook, proof, longest static stretch,
                         crowding, template repeats, safe zones, graphics without a sound, seams. seam-words warns
                         when a cut runs through a sound or the next clip repeats the last word: listen there.
@@ -367,6 +368,13 @@ Usage:
                         gates run on it: first word by 0.5s, no gap over 0.7s (--pause allows one), last word
                         not clipped, 1080x1920@30 with sound to the ender, -14 LUFS with no sudden steps.
                         --review folds a review-video log in: undecided or accepted Gemini blockers block.
+                        The rulebook (your corrections, ~/.config/capcutctl/rulebook.json or --rulebook) adds
+                        forbidden on-screen text, your own check commands (draft, or export with --xray) and
+                        an "eye" checklist for what code cannot judge. A check that cannot run FAILs.
+  capcutctl evals               [--cases FILE] [--record] [--json]
+                      — score the pipeline on your past corrections: each case runs a command on a known
+                        input and compares the result with the one you expect (cases: ~/.config/capcutctl/
+                        evals/cases.json). --record appends the score to evals/history.jsonl. Exit 1 on a miss.
   capcutctl profile show        [--profile FILE] [--json]   — the effective style profile (tokens, brand, styles, camera, sound, density, grammar);
                         bare "capcutctl profile" is the same
   capcutctl profile where       [--profile FILE]   — each layer in merge order (bundled → yours → --profile) and whether it exists
@@ -525,7 +533,7 @@ export const BOOLEAN_FLAGS = Object.freeze(new Set([
   'glow', 'plain', 'clear', 'reset', 'overwrite', 'ease', 'noEase', 'easePosition', 'stress', 'allowBoost', 'peakOnly', 'values',
   'faceDetail', 'replaceExisting', 'replace', 'record', 'allowUnsafe', 'markdown', 'brief', 'check', 'restyle',
   'reposition', 'clamp',
-  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'fix', 'all',
+  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'fix', 'all', 'noRulebook',
 ]));
 
 /** Value flags that may repeat; each occurrence is kept, in order. */
@@ -1253,6 +1261,13 @@ export async function main(argv, dependencies = {}) {
   await validateOptions(command, args);
   const root = args.root ? path.resolve(args.root) : DEFAULT_ROOT;
 
+  if (command === 'evals') {
+    const { runEvals, recordEvals, evalsText } = await import('./evals.mjs');
+    const report = runEvals({ file: args.cases || null });
+    if (args.record) report.recorded = recordEvals(report);
+    if (report.passed !== report.total) process.exitCode = 1;
+    return args.json ? print(report, true) : print(evalsText(report));
+  }
   if (command === 'profile') {
     const { loadProfile, profileLayers, initUserProfile, userDir } = await import('./profile.mjs');
     const sub = args._[1] || 'show';
@@ -2244,8 +2259,13 @@ export async function main(argv, dependencies = {}) {
     if (args.review) {
       const { foldReview } = await import('./review-video.mjs');
       foldReview(report, path.resolve(args.review));
-      finaliseReport(report);
     }
+    if (!args.noRulebook) {
+      const { applyRulebook, readSpeech } = await import('./rulebook.mjs');
+      const speech = args.xray ? readSpeech(path.join(path.resolve(args.xray), 'speech.json')) : null;
+      applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: report.xray?.export || null, speech });
+    }
+    finaliseReport(report);
     noteRestoredMeta(report, restored);
     if (args.record) report.recorded = writeGateRecord(projectDir, report);
     if (report.verdict === 'FAIL') process.exitCode = 1;

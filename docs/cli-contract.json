@@ -318,6 +318,17 @@
       ],
       "transactional": true
     },
+    "evals": {
+      "group": "check",
+      "summary": "Score the pipeline on your own past corrections (known input, expected result), with a history.",
+      "example": "capcutctl evals --record",
+      "options": [
+        "--cases",
+        "--json",
+        "--record"
+      ],
+      "transactional": false
+    },
     "export": {
       "group": "export",
       "summary": "Native CapCut export: checks first, takes its turn, opens CapCut and closes the one it opened.",
@@ -326,6 +337,7 @@
         "--grid",
         "--no-gate",
         "--no-review",
+        "--no-rulebook",
         "--out",
         "--overwrite",
         "--pause",
@@ -333,6 +345,7 @@
         "--project",
         "--review-copy",
         "--review-model",
+        "--rulebook",
         "--script",
         "--style",
         "--times",
@@ -417,11 +430,13 @@
       "example": "capcutctl gate --project NAME",
       "options": [
         "--json",
+        "--no-rulebook",
         "--pause",
         "--profile",
         "--project",
         "--record",
         "--review",
+        "--rulebook",
         "--style",
         "--xray"
       ],

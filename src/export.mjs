@@ -261,6 +261,11 @@ export async function finalGates(result, { projectDir, doc, args, xray = exportX
     : foldXray(gateReport(doc, { projectDir, profile, pauses }), xrayDir, projectDir, { profile, draft: doc, pauses });
   report.profile = { name: profile.name, file: profileFile, style };
   if (warning) report.checks.push({ id: 'gate-profile', level: 'WARN', ok: false, message: warning, value: null, target: null });
+  if (!args.noRulebook) {
+    // The creator's own corrections (rulebook.mjs): forbidden text, their check commands, the eye checklist.
+    const { applyRulebook, readSpeech } = await import('./rulebook.mjs');
+    applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: result.video, speech: readSpeech(path.join(xrayDir, 'speech.json')) });
+  }
   noteRestoredMeta(report, metaRestored);
   finaliseReport(report);
   if (report.verdict !== 'FAIL' && !args.noReview) {
