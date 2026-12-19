@@ -166,7 +166,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `endcard`: `--at` `--dry-run` `--hold` `--no-sfx` `--project` `--scale` `--text`
 - `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--profile` `--project`
 - `evals`: `--cases` `--json` `--record`
-- `export`: `--grid` `--no-gate` `--no-review` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--script` `--style` `--times` `--wait` `--xray`
+- `export`: `--grid` `--no-gate` `--no-review` `--no-rulebook` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--rulebook` `--script` `--style` `--times` `--wait` `--xray`
 - `export-grid`: `--media` `--out` `--times`
 - `fade`: `--at` `--dry-run` `--in` `--out` `--plan` `--project` `--segments` `--track`
 - `find`: `--boxes` `--context` `--focus` `--kind` `--media` `--min-score` `--moments` `--refresh` `--region` `--says` `--settle` `--shows` `--strip`

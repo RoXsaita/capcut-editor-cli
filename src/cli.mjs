@@ -88,7 +88,7 @@ Usage:
                                 report CapCut state; optionally request quit and return a branchable close result
   capcutctl export --project NAME --out FILE.mp4 [--overwrite] [--grid FILE.png] [--times 3,9,15] [--xray DIR]
                    [--pause SECONDS] [--script FILE] [--review-model sonnet] [--no-review] [--no-gate]
-                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy]
+                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy] [--rulebook FILE] [--no-rulebook]
                       — native macOS export. Checks the media, media panel and disk first; waits its turn when
                         another export runs (--wait, default 900); starts CapCut when it is closed and then
                         closes the one it started, never yours; tries once more when the screen got in the way.
@@ -98,7 +98,8 @@ Usage:
                         Exit 1 when the gates fail; the export stays. --pause allows a deliberate pause;
                         --no-gate is for a render that is not a final (no X-ray unless --xray). The gate uses
                         the profile/style build recorded; --profile/--style override it. Refuses
-                        (EXPORT_TAIL_PAST_CONTENT) a draft that runs past the edit's end.
+                        (EXPORT_TAIL_PAST_CONTENT) a draft that runs past the edit's end. The final gates fold
+                        in your rulebook (see gate); --rulebook FILE picks another, --no-rulebook skips it.
   capcutctl export-grid --media FILE --out GRID.png [--times 3,9,15]
                       — fast labelled grid from an existing exported video; no CapCut UI.
   capcutctl check-export --media FILE.mp4 [--project NAME] [--target -14] [--peak -1] [--sheet FILE.png] [--json]
@@ -2260,10 +2261,9 @@ export async function main(argv, dependencies = {}) {
       foldReview(report, path.resolve(args.review));
     }
     if (!args.noRulebook) {
-      const { applyRulebook, loadRulebook } = await import('./rulebook.mjs');
-      const speechFile = args.xray ? path.join(path.resolve(args.xray), 'speech.json') : null;
-      const speech = speechFile && fs.existsSync(speechFile) ? JSON.parse(fs.readFileSync(speechFile, 'utf8')) : null;
-      applyRulebook(report, { doc, projectDir, rulebook: loadRulebook({ file: args.rulebook || null }), video: report.xray?.export || null, speech });
+      const { applyRulebook, readSpeech } = await import('./rulebook.mjs');
+      const speech = args.xray ? readSpeech(path.join(path.resolve(args.xray), 'speech.json')) : null;
+      applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: report.xray?.export || null, speech });
     }
     finaliseReport(report);
     noteRestoredMeta(report, restored);

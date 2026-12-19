@@ -42,7 +42,8 @@ export const rulebookPath = (file = null) => path.resolve(file
 export function loadRulebook({ file = null } = {}) {
   const where = rulebookPath(file);
   if (!fs.existsSync(where)) {
-    if (file) throw new RulebookError(`no rulebook at ${where}`);
+    // A path someone named (flag or env) that is gone is an error, never "no rulebook".
+    if (file || String(process.env.CAPCUTCTL_RULEBOOK || '').trim()) throw new RulebookError(`no rulebook at ${where}`);
     return null;
   }
   let raw;
@@ -70,6 +71,9 @@ export function loadRulebook({ file = null } = {}) {
     if (!['FAIL', 'WARN'].includes(c.level)) throw new RulebookError(`check ${c.id}: level must be FAIL or WARN`);
   }
   const checklist = list('checklist').map(x => (typeof x === 'string' ? { text: x } : x));
+  for (const x of checklist) {
+    if (!isObject(x) || typeof x.text !== 'string' || !x.text.trim()) throw new RulebookError('every checklist entry needs a text');
+  }
   return { file: where, forbiddenText, checks, checklist };
 }
 
@@ -85,8 +89,17 @@ export function normText(s) {
 /**
  * Forbidden terms found in a list of texts. A term of 6+ digits (a phone number) matches the
  * digits of the text with spaces, dashes, dots and brackets removed, so "+00 600-1…" is found
- * however it is written; any other term matches as a normalized substring.
+ * however it is written. Any other term matches as a whole word (no letter or digit right before
+ * or after it, any script), so "Doe" does not hit "does"; `"match": "substring"` drops that.
  */
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wordRe = w => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(w)}(?![\\p{L}\\p{N}])`, 'u');
+
+/** The X-ray's transcript, or null when it is missing or unreadable (a half-written file must not crash a gate). */
+export function readSpeech(file) {
+  try { return file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null; } catch { return null; }
+}
+
 export function forbiddenHits(texts, terms) {
   const out = [];
   for (const term of terms) {
@@ -95,7 +108,8 @@ export function forbiddenHits(texts, terms) {
     const phone = /^\d{6,}$/.test(digits);
     for (const item of texts) {
       const have = normText(item.text);
-      const hit = phone ? have.replace(/[\s().+-]/g, '').includes(digits) : have.includes(want);
+      const hit = phone ? have.replace(/[\s().+-]/g, '').includes(digits)
+        : term.match === 'substring' ? have.includes(want) : wordRe(want).test(have);
       if (hit) out.push({ term: term.label || term.text, text: item.text, t: item.t ?? null, where: item.where || null });
     }
   }
@@ -148,9 +162,20 @@ export function runCheck(check, vars, { stdin = '', spawn = spawnSync } = {}) {
  * exported file when one is known; export-stage checks are listed as not run without it.
  * `speech` is the export transcript ({ words: [{ word, start }] }) when the X-ray has one.
  */
-export function applyRulebook(report, { doc, projectDir = null, rulebook = undefined, video = null, speech = null, spawn = spawnSync, stage = video ? 'export' : 'draft' } = {}) {
-  const book = rulebook === undefined ? loadRulebook() : rulebook;
+export function applyRulebook(report, { doc, projectDir = null, rulebook = undefined, file = null, video = null, speech = null, spawn = spawnSync } = {}) {
   const add = (id, level, ok, message) => report.checks.push({ id, level, ok, message, value: null, target: null });
+  let book = rulebook;
+  if (book === undefined) {
+    // A broken rulebook FAILs the gate instead of throwing: an export must still get its record.
+    try { book = loadRulebook({ file }); }
+    catch (error) { add('rulebook', 'FAIL', false, `${error.message}: fix the file, or pass --no-rulebook`); return report; }
+  }
+  // Export checks need this project's own export, on disk.
+  const foreign = report.checks.some(c => c.id === 'xray-draft' && !c.ok && c.level === 'FAIL');
+  let videoProblem = null;
+  if (video && foreign) { videoProblem = 'the X-ray is of another project\'s export'; video = null; }
+  else if (video && !fs.existsSync(video)) { videoProblem = `the exported video is not on disk (${video})`; video = null; }
+  const stage = video ? 'export' : 'draft';
   if (!book) {
     // Not a check: a creator without a rulebook has nothing to be told off for. The scope line says it.
     report.rulebook = { file: null, note: `no rulebook at ${rulebookPath()}: your own corrections are not checked (presets/rulebook.template.json shows the shape)` };
@@ -172,7 +197,8 @@ export function applyRulebook(report, { doc, projectDir = null, rulebook = undef
   const vars = { video: video ? path.resolve(video) : '', project: projectDir ? path.resolve(projectDir) : '' };
   for (const check of book.checks) {
     if (check.on === 'export' && !video) {
-      add(`rule:${check.id}`, 'NOTE', false, 'export check, not run on a draft-only gate (it runs on export or gate --xray)');
+      if (videoProblem) add(`rule:${check.id}`, 'FAIL', false, `export check not run: ${videoProblem}`);
+      else add(`rule:${check.id}`, 'NOTE', false, 'export check, not run on a draft-only gate (it runs on export or gate --xray)');
       continue;
     }
     if (!captionsFile && check.run.some(a => String(a).includes('{captions}'))) {
@@ -184,7 +210,7 @@ export function applyRulebook(report, { doc, projectDir = null, rulebook = undef
   }
   if (captionsFile) fs.rmSync(path.dirname(captionsFile), { recursive: true, force: true });
   for (const [i, item] of book.checklist.entries()) {
-    report.checks.push({ id: `eye:${item?.id || i + 1}`, level: 'CHECK', ok: false, message: typeof item === 'string' ? item : item.text, value: null, target: null });
+    report.checks.push({ id: `eye:${item?.id || i + 1}`, level: 'CHECK', ok: false, message: typeof item === 'string' ? item : String(item?.text ?? ''), value: null, target: null });
   }
   return report;
 }

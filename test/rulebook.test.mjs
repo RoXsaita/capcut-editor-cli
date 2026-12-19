@@ -36,7 +36,7 @@ test('a forbidden term in a caption fails the gate; a clean draft passes', () =>
 
 test('the export transcript is matched too', () => {
   const r = finaliseReport(applyRulebook(report(), { doc: doc(['hi']), rulebook: book({ forbiddenText: [{ text: 'Doe' }] }),
-    video: '/x/v.mp4', speech: { words: [{ word: 'my', start: 1 }, { word: 'name', start: 1.2 }, { word: 'doe', start: 1.4 }] } }));
+    speech: { words: [{ word: 'my', start: 1 }, { word: 'name', start: 1.2 }, { word: 'doe', start: 1.4 }] } }));
   assert.equal(r.verdict, 'FAIL');
   assert.match(r.checks[0].message, /spoken in the export/);
 });
@@ -68,9 +68,11 @@ test('a check that cannot run fails closed; an export check waits for the video'
   assert.match(r.checks.find(c => c.id === 'rule:gone').message, /not a pass/);
   assert.equal(r.checks.find(c => c.id === 'rule:frames').level, 'NOTE');
   let seen;
-  applyRulebook(report(), { doc: doc(['x']), rulebook: book({ checks: [checks[1]] }), video: '/v/out.mp4',
+  const video = path.join(tmp(), 'out.mp4');
+  fs.writeFileSync(video, '');
+  applyRulebook(report(), { doc: doc(['x']), rulebook: book({ checks: [checks[1]] }), video,
     spawn: (cmd, args) => { seen = args; return { status: 0, stdout: '', stderr: '' }; } });
-  assert.deepEqual(seen, ['/v/out.mp4']);
+  assert.deepEqual(seen, [video]);
 });
 
 test('checklist items print as eye lines and never block', () => {
@@ -98,4 +100,38 @@ test('no rulebook adds no check; a broken one is refused', () => {
 test('the shipped template loads and names no real person', () => {
   const t = loadRulebook({ file: new URL('../presets/rulebook.template.json', import.meta.url).pathname });
   assert.ok(t.forbiddenText.every(x => /example|\+00/i.test(x.text)));
+});
+
+test('a name matches as a whole word unless the term asks for a substring', () => {
+  const texts = [{ text: 'that does it' }, { text: 'John Doe here' }];
+  assert.deepEqual(forbiddenHits(texts, [{ text: 'Doe' }]).map(h => h.text), ['John Doe here']);
+  assert.equal(forbiddenHits(texts, [{ text: 'doe', match: 'substring' }]).length, 2);
+});
+
+test('a broken rulebook FAILs the gate instead of throwing; a named path that is gone is an error', () => {
+  const dir = tmp();
+  const f = path.join(dir, 'rulebook.json');
+  fs.writeFileSync(f, '{ broken');
+  const r = finaliseReport(applyRulebook(report(), { doc: doc(['x']), file: f }));
+  assert.equal(r.verdict, 'FAIL');
+  assert.match(r.checks[0].message, /could not read rulebook/);
+  fs.writeFileSync(f, JSON.stringify({ checklist: ['ok', null] }));
+  assert.throws(() => loadRulebook({ file: f }), /checklist entry needs a text/);
+  const before = process.env.CAPCUTCTL_RULEBOOK;
+  process.env.CAPCUTCTL_RULEBOOK = path.join(dir, 'moved.json');
+  try { assert.throws(() => loadRulebook(), /no rulebook at/); }
+  finally { if (before === undefined) delete process.env.CAPCUTCTL_RULEBOOK; else process.env.CAPCUTCTL_RULEBOOK = before; }
+});
+
+test('export checks fail when the video is gone or the X-ray is another project\'s', () => {
+  const checks = [{ id: 'frames', run: ['scan', '{video}'], on: 'export', level: 'FAIL' }];
+  const spawn = () => { throw new Error('must not run'); };
+  const gone = finaliseReport(applyRulebook(report(), { doc: doc(['x']), rulebook: book({ checks }), video: '/nowhere/out.mp4', spawn }));
+  assert.match(gone.checks.find(c => c.id === 'rule:frames').message, /not on disk/);
+  assert.equal(gone.verdict, 'FAIL');
+  const video = path.join(tmp(), 'out.mp4');
+  fs.writeFileSync(video, '');
+  const foreign = { checks: [{ id: 'xray-draft', level: 'FAIL', ok: false, message: 'another project' }], metrics: {}, scope: '' };
+  const r = finaliseReport(applyRulebook(foreign, { doc: doc(['x']), rulebook: book({ checks }), video, spawn }));
+  assert.match(r.checks.find(c => c.id === 'rule:frames').message, /another project/);
 });
