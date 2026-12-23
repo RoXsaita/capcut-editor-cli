@@ -2,6 +2,7 @@
  * follow-ending — the captured final frame collapses into an avatar, surrounded by a countdown dial and a follow confirmation.
  * params: { imageData: PNG/JPEG base64 data URI, faceX?: 540, faceY?: 920, faceScale?: 0.46, pill?: 'Next up', headline?: 'Follow', sub?: '', badge?: '2' ('' hides the badge), noSfx?: false }
  * plateData?: PNG/JPEG base64 data URI. With it the card stands in that room: flat slabs, a stamped headline, no glow.
+ * logoData?: PNG/JPEG base64 data URI. With a plate, the logo stands on a paper tile before the sub line.
  * beats: 6 (3.0 s at 120 BPM)
  * handoff: captured frame → follow card
  * use: an ending that continues directly from the supplied final frame; copy and image belong to the caller.
@@ -190,7 +191,19 @@ function followRoom(ctx, f, s, K) {
     slab(s.headline, s.headlineSize, cx, 1180, 'brand', 'text', { scale: K.lerp(2.1, 1, land) - 0.045 * after, rot: K.lerp(-12, -3, land), pad: 0.24 }); ctx.restore();
   }
   const sub = out(K.prog(f, 27, 36));
-  if (s.sub && sub > 0) { ctx.save(); ctx.globalAlpha = sub; slab(s.sub, s.subSize * 70 / 54, cx, 1432 + (1 - sub) * 50, 'ink', 'paper'); ctx.restore(); }
+  if (s.sub && sub > 0) {
+    const size = s.subSize * 70 / 54, y = 1432 + (1 - sub) * 50, tile = s.logo ? size * 1.42 : 0, gap = tile ? 14 : 0;
+    ctx.save(); ctx.globalAlpha = sub;
+    slab(s.sub, size, cx + (tile + gap) / 2, y, 'ink', 'paper');
+    if (tile) {
+      ctx.font = K.font(700, size);
+      const x = cx + (tile + gap) / 2 - (ctx.measureText(s.sub).width + size * 0.6) / 2 - gap - tile / 2;
+      const fit = tile * 0.76 / Math.max(s.logo.naturalWidth, s.logo.naturalHeight), w = s.logo.naturalWidth * fit, h = s.logo.naturalHeight * fit;
+      ctx.save(); shadow(34, 14, 0.38); ctx.fillStyle = K.color('paper'); ctx.beginPath(); ctx.roundRect(x - tile / 2, y - tile / 2, tile, tile, 10); ctx.fill(); ctx.restore();
+      ctx.drawImage(s.logo, x - w / 2, y - h / 2, w, h);
+    }
+    ctx.restore();
+  }
 }
 
 SCENE.define({
@@ -231,13 +244,14 @@ SCENE.define({
       return picture;
     };
     const image = await load('imageData'), plate = p.plateData === undefined ? null : await load('plateData');
+    const logo = p.logoData === undefined ? null : await load('logoData');
     const faceX = p.faceX === undefined ? 540 : p.faceX, faceY = p.faceY === undefined ? 920 : p.faceY;
     const faceScale = p.faceScale === undefined ? 0.46 : p.faceScale;
     if (!Number.isFinite(faceX) || faceX < 0 || faceX > K.W || !Number.isFinite(faceY) || faceY < 0 || faceY > K.H
       || !Number.isFinite(faceScale) || faceScale <= 0 || faceScale > 1) {
       throw new Error('SCENE_PARAM: follow-ending faceX/faceY must be canvas coordinates and faceScale must be in (0, 1]');
     }
-    const s = { image, plate, faceX, faceY, faceScale, io: K.cubicBezier(0.7, 0, 0.18, 1), out: K.cubicBezier(0.16, 1, 0.3, 1) };
+    const s = { image, plate, logo, faceX, faceY, faceScale, io: K.cubicBezier(0.7, 0, 0.18, 1), out: K.cubicBezier(0.16, 1, 0.3, 1) };
     const c = document.createElement('canvas').getContext('2d');
     for (const [name, fallback, weight, size, min, maxWidth] of [
       ['pill', 'Next up', 700, 44, 44, Math.min(660, K.safe.w - 130)],

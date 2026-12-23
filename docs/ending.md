@@ -48,6 +48,8 @@ Set `ending.plate` to a PNG or JPEG of your background (relative to your profile
 stands in that room: solid blocks in your `ink`, `brand` and `paper` colours, a stamped headline and no
 glow. Without it, nothing changes.
 
+With a room, `ending.logo` (PNG or JPEG, transparent works best) puts your logo on a tile before the `sub` line.
+
 ## Private profile
 
 Run `capcutctl profile where` to find your user file (normally

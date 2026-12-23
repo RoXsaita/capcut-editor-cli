@@ -55,6 +55,14 @@ test('ending.plate puts the card in the creator\'s own room; without it nothing 
   assert.throws(() => input(t, { plate: '/missing.png' }), e => e.code === 'ENDING_FRAME');
 });
 
+test('ending.logo stands in the room beside the sub line, and never without a room', t => {
+  const i = input(t);
+  assert.equal('logoData' in input(t, { plate: i.frame }).params, false);
+  assert.ok(input(t, { plate: i.frame, logo: i.frame }).params.logoData.startsWith('data:image/png;base64,'));
+  assert.throws(() => input(t, { logo: i.frame }), e => e.code === 'ENDING_PROFILE');
+  assert.throws(() => input(t, { plate: i.frame, logo: '/missing.png' }), e => e.code === 'ENDING_FRAME');
+});
+
 test('ending refuses unsupported input/config before writing', t => {
   const i = input(t);
   for (const ending of [{ faceScale: 0 }, { faceX: -1 }, { faceY: '920' }, { headline: '' }, { sub: 'two\nlines' }]) {
