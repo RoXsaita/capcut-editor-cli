@@ -122,11 +122,24 @@ export function endingInput({ frame, profileFile = null, noSfx = false, copy = {
     if (error.code === 'ENDING_FRAME') throw error;
     fail('ENDING_FRAME', `could not read ending frame ${file}: ${error.message}`);
   }
-  const type = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png'
-    : data[0] === 255 && data[1] === 216 && data[2] === 255 ? 'jpeg' : null;
-  if (!type) fail('ENDING_FRAME', 'ending frame must be a PNG or JPEG image.');
+  const uri = (bytes, what) => {
+    const type = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png'
+      : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'jpeg' : null;
+    if (!type) fail('ENDING_FRAME', `ending ${what} must be a PNG or JPEG image.`);
+    return `data:image/${type};base64,${bytes.toString('base64')}`;
+  };
+  // ending.plate: the creator's own background picture. The follow card then stands in that room.
+  let plateData;
+  if (config.plate !== undefined) {
+    if (typeof config.plate !== 'string' || !config.plate.trim()) fail('ENDING_PROFILE', 'ending.plate must be a PNG or JPEG path.');
+    const plateFile = path.resolve(userDir(), expandHome(config.plate));
+    try { plateData = uri(fs.readFileSync(plateFile), 'plate'); } catch (error) {
+      if (error.code === 'ENDING_FRAME') throw error;
+      fail('ENDING_FRAME', `could not read ending plate ${plateFile}: ${error.message}`);
+    }
+  }
   const params = {
-    imageData: `data:image/${type};base64,${data.toString('base64')}`,
+    imageData: uri(data, 'frame'), ...(plateData ? { plateData } : {}),
     faceX: config.faceX ?? 540, faceY: config.faceY ?? 920, faceScale: config.faceScale ?? 0.46,
     pill: config.pill ?? 'Next up', headline: config.headline ?? 'Follow',
     sub: config.sub ?? profile.brand?.handle ?? profile.brand?.name ?? '', badge: config.badge ?? '2', noSfx,

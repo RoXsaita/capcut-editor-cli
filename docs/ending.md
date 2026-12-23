@@ -42,6 +42,12 @@ PNG transparency composites over the profile's ink color.
 Face coordinates refer to the resulting 1080×1920 canvas, in pixels. Check a preview when
 using a different crop. `ending` does not export or capture a CapCut project.
 
+## Your own room
+
+Set `ending.plate` to a PNG or JPEG of your background (relative to your profile folder). The card then
+stands in that room: solid blocks in your `ink`, `brand` and `paper` colours, a stamped headline and no
+glow. Without it, nothing changes.
+
 ## Private profile
 
 Run `capcutctl profile where` to find your user file (normally

@@ -46,6 +46,15 @@ test('ending resolves private layer paths and identity, uses role colors, and pi
   assert.throws(() => endingInput({ profileFile: i.profileFile, frame: path.join(i.dir, 'missing.png') }), e => e.code === 'ENDING_FRAME');
 });
 
+test('ending.plate puts the card in the creator\'s own room; without it nothing changes', t => {
+  const i = input(t);
+  assert.equal('plateData' in i.params, false);
+  const room = input(t, { plate: i.frame });
+  assert.ok(room.params.plateData.startsWith('data:image/png;base64,'));
+  assert.throws(() => input(t, { plate: 7 }), e => e.code === 'ENDING_PROFILE');
+  assert.throws(() => input(t, { plate: '/missing.png' }), e => e.code === 'ENDING_FRAME');
+});
+
 test('ending refuses unsupported input/config before writing', t => {
   const i = input(t);
   for (const ending of [{ faceScale: 0 }, { faceX: -1 }, { faceY: '920' }, { headline: '' }, { sub: 'two\nlines' }]) {
