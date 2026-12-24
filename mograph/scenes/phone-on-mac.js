@@ -17,7 +17,7 @@ SCENE.define({
     return { mac: await load(p.mac), phone: await load(p.phone) };
   },
   draw(ctx, t, p, s, K) {
-    const { E, prog, W, lerp } = K, H = p.band === 'full' ? K.H : 960;
+    const { E, prog, W, lerp } = K, H = p.band === 'full' ? K.H : 640;
     const riseAt = Number(p.riseAt ?? 1.05), zoomAt = Number(p.zoomAt ?? 1.7), zoomDur = Number(p.zoomDur ?? 0.55);
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
     ctx.fillStyle = '#0d0d0f'; ctx.fillRect(0, 0, W, H);

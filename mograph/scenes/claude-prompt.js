@@ -1,6 +1,6 @@
 /*
  * claude-prompt — a recreated Claude app prompt: the text typed character by character in a phone-friendly line length, Enter, the message rises; optionally opens on the real recording and moves into the box.
- * params: { text: the prompt, band?: "full" | "top" (default "full"; "top" is the upper half of a split), theme?: "dark" | "light" (default "dark"), title?: session name in the header, model?: "Opus 5.5", effort?: "High", mode?: "Auto", key?: words to highlight once typed, attach?: PNG/JPEG data URI shown as an attachment, attachAt?: seconds, fromImage?: PNG/JPEG data URI of the real frame, fromBox?: [x, y, w, h] of its prompt box in image pixels, moveAt?: seconds the real frame holds still before the move (default 0), moveDur?: 1, typeAt?: seconds, typeDur?: seconds, sendAt?: seconds, hold?: 1, floor?: y of the prompt box's bottom edge (band default), head?: y where sent messages stop (band default; set it below a face circle so the bubble is not under it), history?: earlier messages already sent, as bubbles above }
+ * params: { text: the prompt, band?: "full" | "top" (default "full"; "top" is the upper third of a split, two lines at most), theme?: "dark" | "light" (default "dark"), title?: session name in the header, model?: "Opus 5.5", effort?: "High", mode?: "Auto", key?: words to highlight once typed, attach?: PNG/JPEG data URI shown as an attachment, attachAt?: seconds, fromImage?: PNG/JPEG data URI of the real frame, fromBox?: [x, y, w, h] of its prompt box in image pixels, moveAt?: seconds the real frame holds still before the move (default 0), moveDur?: 1, typeAt?: seconds, typeDur?: seconds, sendAt?: seconds, hold?: 1, floor?: y of the prompt box's bottom edge (band default), head?: y where sent messages stop (band default; set it below a face circle so the bubble is not under it), history?: earlier messages already sent, as bubbles above }
  * beats: from the timing params, rounded up to a quarter second
  * handoff: footage (the first frame equals fromImage) → a hard cut
  * use: whenever he says he asked Claude something. Place the keyboard and Enter sounds with `capcutctl sfx --sound typing|enter`; the scene carries no sound.
@@ -63,12 +63,12 @@
       const weights = [...text].map((ch, i) => (ch === ' ' ? 2.1 : 0.7 + K.hash(i, 7) * 0.8));
       const total = weights.reduce((a, b) => a + b, 0);
       let acc = 0; const clock = weights.map(w => { acc += w; return t.typeAt + t.typeDur * acc / total; });
-      const band = p.band === 'top' ? { y0: 0, y1: 960, floor: 790, head: 262 } : { y0: 0, y1: 1920, floor: 1270, head: 300 };
+      const band = p.band === 'top' ? { y0: 0, y1: 640, floor: 540, head: 300 } : { y0: 0, y1: 1920, floor: 1270, head: 300 };
       if (p.floor) band.floor = Number(p.floor);
       if (p.head) band.head = Number(p.head);
       const keyAt = p.key ? text.indexOf(p.key) : -1;
       if (p.key && keyAt < 0) throw new Error('SCENE_PARAM: claude-prompt key is not in text');
-      if (p.band === 'top' && lines.length > 5) throw new Error('SCENE_PARAM: claude-prompt text is too long for the top band');
+      if (p.band === 'top' && lines.length > 2) throw new Error('SCENE_PARAM: claude-prompt text is too long for the top band');
       return {
         text, rtl, lines, t, clock, band, keyAt, keyEnd: keyAt + (p.key || '').length,
         theme: THEME[p.theme || 'dark'] || THEME.dark,
@@ -207,7 +207,7 @@
       ctx.font = FONT(400, 34); ctx.fillStyle = C.soft;
       K.text(ctx, p.mode || 'Auto', BOX.x + 36, uy, { align: 'left', baseline: 'middle' });
       const effort = p.effort || 'High', model = p.model || 'Opus 5.5';
-      const rx = BOX.x + BOX.w - 55;   // clear of the right rail
+      const rx = BOX.x + BOX.w - 76;   // clear of the right rail
       ctx.beginPath(); ctx.arc(rx - 14, uy, 15, 0, Math.PI * 2); stroke(ctx, C.edge, 5);
       ctx.beginPath(); ctx.arc(rx - 14, uy, 15, -0.2 * Math.PI, 0.9 * Math.PI); stroke(ctx, C.ring, 5);
       ctx.fillStyle = C.dim;

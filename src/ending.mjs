@@ -122,11 +122,26 @@ export function endingInput({ frame, profileFile = null, noSfx = false, copy = {
     if (error.code === 'ENDING_FRAME') throw error;
     fail('ENDING_FRAME', `could not read ending frame ${file}: ${error.message}`);
   }
-  const type = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png'
-    : data[0] === 255 && data[1] === 216 && data[2] === 255 ? 'jpeg' : null;
-  if (!type) fail('ENDING_FRAME', 'ending frame must be a PNG or JPEG image.');
+  const uri = (bytes, what) => {
+    const type = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png'
+      : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'jpeg' : null;
+    if (!type) fail('ENDING_FRAME', `ending ${what} must be a PNG or JPEG image.`);
+    return `data:image/${type};base64,${bytes.toString('base64')}`;
+  };
+  // ending.plate: the creator's own background picture. The follow card then stands in that room.
+  // ending.logo: their logo, on a tile before the sub line. It needs the room.
+  const picture = key => {
+    if (config[key] === undefined) return {};
+    if (typeof config[key] !== 'string' || !config[key].trim()) fail('ENDING_PROFILE', `ending.${key} must be a PNG or JPEG path.`);
+    const pictureFile = path.resolve(userDir(), expandHome(config[key]));
+    try { return { [`${key}Data`]: uri(fs.readFileSync(pictureFile), key) }; } catch (error) {
+      if (error.code === 'ENDING_FRAME') throw error;
+      fail('ENDING_FRAME', `could not read ending ${key} ${pictureFile}: ${error.message}`);
+    }
+  };
+  if (config.logo !== undefined && config.plate === undefined) fail('ENDING_PROFILE', 'ending.logo needs ending.plate.');
   const params = {
-    imageData: `data:image/${type};base64,${data.toString('base64')}`,
+    imageData: uri(data, 'frame'), ...picture('plate'), ...picture('logo'),
     faceX: config.faceX ?? 540, faceY: config.faceY ?? 920, faceScale: config.faceScale ?? 0.46,
     pill: config.pill ?? 'Next up', headline: config.headline ?? 'Follow',
     sub: config.sub ?? profile.brand?.handle ?? profile.brand?.name ?? '', badge: config.badge ?? '2', noSfx,

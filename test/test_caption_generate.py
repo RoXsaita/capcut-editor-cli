@@ -37,7 +37,7 @@ class CaptionGenerationTests(unittest.TestCase):
     def test_actual_timeline_layout_not_recommended_layout_drives_position(self):
         b = self.build(scenes=[{'at':0,'end':.8,'is':'split-screen','want':'full-face'},
                               {'at':.8,'end':1.2,'is':'full-face','want':'split-screen'}])
-        self.assertEqual([c['position'] for c in b['cues']], [50,50,20])
+        self.assertEqual([c['position'] for c in b['cues']], [67,67,27])
 
     def test_precomposed_video_placement_runs_before_text_correction(self):
         def positioner(cues):

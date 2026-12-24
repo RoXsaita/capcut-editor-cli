@@ -14,7 +14,7 @@
  "source": "measured verbatim from grok-build-claude timeline 95243011-29AA-4583-8CCA-851C7A1C8C80",
  "layouts": {
   "split-screen": {
-   "description": "Subject fills the BOTTOM half from y=960; B-roll occupies the top half; indigo bar sits on the seam.",
+   "description": "Subject fills the bottom two thirds from y=640, so the chin stays above the platforms' own text (y=1500); B-roll occupies the top third; the bar sits on the seam and its lower edge stays off the canvas.",
    "subject": {
     "clip": {
      "scale": {
@@ -23,7 +23,7 @@
      },
      "transform": {
       "x": 0.0,
-      "y": -0.5208333333333334
+      "y": -0.1625
      },
      "rotation": 0.0,
      "flip": {
@@ -36,7 +36,7 @@
      "width": 0.28,
      "height": 0.0,
      "centerX": -0.004608294930875577,
-     "centerY": 0.5415114961139896,
+     "centerY": 0.5166666666666667,
      "rotation": 180.0,
      "feather": 0.0,
      "expansion": 0.0,
@@ -61,7 +61,7 @@
       "width": 0.28,
       "height": 0.0,
       "centerX": -0.004608294930875577,
-      "centerY": 0.5415114961139896,
+      "centerY": 0.5166666666666667,
       "rotation": 180.0,
       "feather": 0.0,
       "expansion": 0.0,
@@ -96,11 +96,11 @@
     "clip": {
      "scale": {
       "x": 1.8272246516061672,
-      "y": 0.7521039538453399
+      "y": 0.8630701110
      },
      "transform": {
       "x": 0.0,
-      "y": -0.6036269430051813
+      "y": -0.3593750000
      },
      "rotation": 0.0,
      "flip": {

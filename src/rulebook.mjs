@@ -68,6 +68,10 @@ export function loadRulebook({ file = null } = {}) {
     c.on ??= 'draft';
     c.level ??= 'FAIL';
     if (!['draft', 'export'].includes(c.on)) throw new RulebookError(`check ${c.id}: on must be draft or export`);
+    c.blocks ??= false;
+    if (typeof c.blocks !== 'boolean') throw new RulebookError(`check ${c.id}: blocks must be true or false`);
+    if (c.blocks && c.on !== 'export') throw new RulebookError(`check ${c.id}: only an export check can block an export`);
+    if (c.blocks && (c.run || []).some(a => String(a).includes('{captions}'))) throw new RulebookError(`check ${c.id}: a check that blocks an export reads {video}; {captions} is only known in the gate`);
     if (!['FAIL', 'WARN'].includes(c.level)) throw new RulebookError(`check ${c.id}: level must be FAIL or WARN`);
   }
   const checklist = list('checklist').map(x => (typeof x === 'string' ? { text: x } : x));
@@ -145,16 +149,29 @@ const fill = (arg, vars) => String(arg).replace(/\{(video|project|captions)\}/g,
 const tail = (s, n = 400) => { const t = String(s || '').trim(); return t.length > n ? `…${t.slice(-n)}` : t; };
 
 /** Run one check. Pure in its inputs; `spawn` is injectable for tests. */
-export function runCheck(check, vars, { stdin = '', spawn = spawnSync } = {}) {
+export function runCheck(check, vars, { stdin = '', spawn = spawnSync, env = undefined } = {}) {
   const needsVideo = check.run.some(a => String(a).includes('{video}'));
   if (needsVideo && !vars.video) return { ok: false, message: 'needs the exported video, none is known here (run after export, or gate --xray)' };
   const [cmd, ...args] = check.run.map(a => fill(a, vars));
-  const r = spawn(cmd, args, { input: stdin, encoding: 'utf8', timeout: (check.timeoutSeconds || 900) * 1000, maxBuffer: 64 * 1024 * 1024 });
+  const r = spawn(cmd, args, { input: stdin, encoding: 'utf8', timeout: (check.timeoutSeconds || 900) * 1000, maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
   if (r.error) return { ok: false, message: `could not run ${cmd}: ${r.error.code || r.error.message} (a check that did not run is not a pass)` };
   const said = tail(r.stderr || r.stdout);
   return r.status === 0
     ? { ok: true, message: said ? tail(said, 160) : 'passed' }
     : { ok: false, message: `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said || 'no output'}` };
+}
+
+/**
+ * The checks marked `blocks: true`, run on a finished export before it gets its final name. Unlike the
+ * gate they also run with --no-gate: what they find must never be posted. Returns the failures.
+ * The file still has a temporary name here; `name` is the one it will get, given to the check as
+ * CAPCUTCTL_EXPORT_NAME for its own list of approved exceptions.
+ */
+export function blockingFailures(video, { projectDir = null, file = null, name = null, rulebook = undefined, spawn = spawnSync } = {}) {
+  const env = { ...process.env, CAPCUTCTL_EXPORT_NAME: name || path.basename(video) };
+  const book = rulebook === undefined ? loadRulebook({ file }) : rulebook;
+  const vars = { video: path.resolve(video), project: projectDir ? path.resolve(projectDir) : '', captions: '' };
+  return (book?.checks || []).filter(c => c.blocks).map(c => ({ id: c.id, ...runCheck(c, vars, { spawn, env }) })).filter(r => !r.ok);
 }
 
 /**

@@ -1,6 +1,8 @@
 /*
  * follow-ending — the captured final frame collapses into an avatar, surrounded by a countdown dial and a follow confirmation.
  * params: { imageData: PNG/JPEG base64 data URI, faceX?: 540, faceY?: 920, faceScale?: 0.46, pill?: 'Next up', headline?: 'Follow', sub?: '', badge?: '2' ('' hides the badge), noSfx?: false }
+ * plateData?: PNG/JPEG base64 data URI. With it the card stands in that room: flat slabs, a stamped headline, no glow.
+ * logoData?: PNG/JPEG base64 data URI. With a plate, the logo stands on a paper tile before the sub line.
  * beats: 6 (3.0 s at 120 BPM)
  * handoff: captured frame → follow card
  * use: an ending that continues directly from the supplied final frame; copy and image belong to the caller.
@@ -133,6 +135,77 @@ function followButton(ctx, f, K, out, spring) {
   ctx.restore();
 }
 
+/** The same story on a real background plate: solid blocks of the profile's ink, brand and paper. */
+function followRoom(ctx, f, s, K) {
+  const { io, out } = s, soft = K.cubicBezier(0.4, 0, 0.2, 1), fall = K.cubicBezier(0.6, 0, 0.9, 0.3), cx = 540, cy = 745;
+  const spring = (at, w, z) => K.spring((f - at) / 30, w / K.TAU, z);
+  const shadow = (blur, y, alpha) => { ctx.shadowColor = K.rgba('ink', alpha); ctx.shadowBlur = blur; ctx.shadowOffsetY = y; };
+  const slab = (copy, size, x, y, fill, text, { weight = 700, scale = 1, rot = 0, wipe = 1, pad = 0.3 } = {}) => {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot * Math.PI / 180); ctx.scale(scale, scale); ctx.font = K.font(weight, size);
+    const w = ctx.measureText(copy).width + size * pad * 2, h = size * 1.42;
+    if (wipe < 1) { ctx.beginPath(); ctx.rect(w / 2 - w * wipe - 40, -h, w * wipe + 80, h * 2); ctx.clip(); }
+    ctx.save(); shadow(34, 14, 0.38); ctx.fillStyle = K.color(fill); ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, 10); ctx.fill(); ctx.restore();
+    ctx.fillStyle = K.color(text); K.text(ctx, copy, 0, 0, { align: 'center', baseline: 'middle' }); ctx.restore();
+  };
+  const t = io(K.prog(f, 0, 14));
+  ctx.drawImage(s.plate, s.plateX, s.plateY, s.plateW, s.plateH);
+  ctx.fillStyle = K.rgba('ink', 0.14 * t); ctx.fillRect(0, 0, K.W, K.H);
+
+  // The frame shrinks only as fast as the circle does, so its straight edges never show inside it.
+  const edge = Math.max(1, Math.min(s.faceX, K.W - s.faceX)), radius = K.lerp(2300, 260, Math.pow(t, 0.42)), move = K.clamp((1000 - radius) / 740);
+  const scale = Math.max(Math.min(1, s.faceScale * 260 / 190), Math.min(1, radius / edge)), px = K.lerp(s.faceX, cx, move), py = K.lerp(s.faceY, cy, move);
+  ctx.save(); K.circle(ctx, px, py, radius); ctx.clip();
+  ctx.translate(px - scale * s.faceX, py - scale * s.faceY); ctx.scale(scale, scale);
+  ctx.drawImage(s.image, s.imageX, s.imageY, s.imageW, s.imageH); ctx.restore();
+
+  const ring = spring(10, 14, 0.7), sweep = soft(K.prog(f, 13, 37));
+  if (f > 9) {
+    ctx.save(); ctx.globalAlpha = K.prog(f, 9, 13); ctx.lineWidth = 16; ctx.lineCap = 'round';
+    ctx.strokeStyle = K.color('ink'); K.circle(ctx, cx, cy, 268 * K.lerp(1.5, 1, ring)); ctx.stroke();
+    if (sweep > 0) { ctx.strokeStyle = K.color('brand'); ctx.beginPath(); ctx.arc(cx, cy, 268, -Math.PI / 2, sweep * K.TAU - Math.PI / 2); ctx.stroke(); }
+    ctx.restore();
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate((1 - out(K.prog(f, 9, 39))) * -70 * Math.PI / 180); shadow(6, 3, 0.6); ctx.strokeStyle = K.color('text'); ctx.lineCap = 'round';
+    for (let i = 0; i < 72; i++) {
+      const a = i / 72 * K.TAU, r = 338 - (i % 6 ? 16 : 36);
+      ctx.globalAlpha = K.clamp((f - 10 - i * 0.26) / 2); ctx.lineWidth = i % 6 ? 4 : 8;
+      ctx.beginPath(); ctx.moveTo(Math.sin(a) * 338, -Math.cos(a) * 338); ctx.lineTo(Math.sin(a) * r, -Math.cos(a) * r); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const pop = spring(15, 15, 0.6), done = out(K.prog(f, 41, 49)), check = soft(K.prog(f, 42, 50));
+  const jolt = f > 39 ? 0.16 * Math.exp(-(f - 39) / 4) * Math.cos((f - 39) * 0.9) : 0, pulse = K.clamp((f - 40) / 16);
+  if (f >= 40 && pulse < 1) { ctx.save(); ctx.globalAlpha = 1 - pulse; ctx.lineWidth = 8; ctx.strokeStyle = K.color('brand'); K.circle(ctx, cx, cy + 268, 75 * (1 + out(pulse) * 1.1)); ctx.stroke(); ctx.restore(); }
+  if (pop > 0) {
+    ctx.save(); ctx.translate(cx, cy + 268); ctx.scale(pop * (1 + jolt), pop * (1 + jolt));
+    ctx.save(); shadow(30, 14, 0.4); ctx.fillStyle = K.color('text'); K.circle(ctx, 0, 0, 84); ctx.fill(); ctx.restore();
+    ctx.fillStyle = K.color('ink'); K.circle(ctx, 0, 0, 75); ctx.fill();
+    ctx.strokeStyle = K.color('text'); ctx.lineWidth = 15; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (done < 1) { ctx.save(); ctx.rotate(done * Math.PI / 2); ctx.scale(1 - done, 1 - done); ctx.beginPath(); ctx.moveTo(-32, 0); ctx.lineTo(32, 0); ctx.moveTo(0, -32); ctx.lineTo(0, 32); ctx.stroke(); ctx.restore(); }
+    if (check > 0) { ctx.setLineDash([98 * check, 200]); ctx.beginPath(); ctx.moveTo(-32, 2); ctx.lineTo(-9, 26); ctx.lineTo(34, -22); ctx.stroke(); }
+    ctx.restore();
+  }
+  if (f > 15) slab(s.pill, s.pillSize * 56 / 44, cx, 336, 'paper', 'ink', { wipe: out(K.prog(f, 15, 24)), pad: 0.4 });
+  if (f > 17) {
+    const land = fall(K.prog(f, 17, 22)), after = f > 22 ? Math.exp(-(f - 22) / 2.6) * Math.cos((f - 22) * 1.3) : 0;
+    ctx.save(); ctx.globalAlpha = K.clamp((f - 17) / 2.5);
+    slab(s.headline, s.headlineSize * 0.86, cx, 1215, 'brand', 'text', { scale: K.lerp(2.1, 1, land) - 0.045 * after, rot: K.lerp(-12, -3, land), pad: 0.24 }); ctx.restore();
+  }
+  const sub = out(K.prog(f, 27, 36));
+  if (s.sub && sub > 0) {
+    const size = s.subSize * 70 / 54, y = 1402 + (1 - sub) * 50, tile = s.logo ? size * 1.42 : 0, gap = tile ? 14 : 0;
+    ctx.save(); ctx.globalAlpha = sub;
+    slab(s.sub, size, cx + (tile + gap) / 2, y, 'ink', 'paper');
+    if (tile) {
+      ctx.font = K.font(700, size);
+      const x = cx + (tile + gap) / 2 - (ctx.measureText(s.sub).width + size * 0.6) / 2 - gap - tile / 2;
+      const fit = tile * 0.76 / Math.max(s.logo.naturalWidth, s.logo.naturalHeight), w = s.logo.naturalWidth * fit, h = s.logo.naturalHeight * fit;
+      ctx.save(); shadow(34, 14, 0.38); ctx.fillStyle = K.color('paper'); ctx.beginPath(); ctx.roundRect(x - tile / 2, y - tile / 2, tile, tile, 10); ctx.fill(); ctx.restore();
+      ctx.drawImage(s.logo, x - w / 2, y - h / 2, w, h);
+    }
+    ctx.restore();
+  }
+}
+
 SCENE.define({
   id: 'follow-ending',
   beats: () => 6,
@@ -159,20 +232,26 @@ SCENE.define({
   },
   async setup(p, K) {
     if (K.W !== 1080 || K.H !== 1920) throw new Error('SCENE_PARAM: follow-ending requires a 1080×1920 canvas');
-    if (typeof p.imageData !== 'string'
-      || !/^data:image\/(?:png|jpeg);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(p.imageData)
-      || p.imageData.endsWith(',')) {
-      throw new Error('SCENE_PARAM: follow-ending imageData must be a PNG/JPEG base64 data URI');
-    }
-    const image = new Image(); image.src = p.imageData;
-    try { await image.decode(); } catch { throw new Error('SCENE_PARAM: follow-ending imageData could not decode as a PNG/JPEG image'); }
+    const load = async name => {
+      const uri = p[name];
+      if (typeof uri !== 'string'
+        || !/^data:image\/(?:png|jpeg);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(uri)
+        || uri.endsWith(',')) {
+        throw new Error(`SCENE_PARAM: follow-ending ${name} must be a PNG/JPEG base64 data URI`);
+      }
+      const picture = new Image(); picture.src = uri;
+      try { await picture.decode(); } catch { throw new Error(`SCENE_PARAM: follow-ending ${name} could not decode as a PNG/JPEG image`); }
+      return picture;
+    };
+    const image = await load('imageData'), plate = p.plateData === undefined ? null : await load('plateData');
+    const logo = p.logoData === undefined ? null : await load('logoData');
     const faceX = p.faceX === undefined ? 540 : p.faceX, faceY = p.faceY === undefined ? 920 : p.faceY;
     const faceScale = p.faceScale === undefined ? 0.46 : p.faceScale;
     if (!Number.isFinite(faceX) || faceX < 0 || faceX > K.W || !Number.isFinite(faceY) || faceY < 0 || faceY > K.H
       || !Number.isFinite(faceScale) || faceScale <= 0 || faceScale > 1) {
       throw new Error('SCENE_PARAM: follow-ending faceX/faceY must be canvas coordinates and faceScale must be in (0, 1]');
     }
-    const s = { image, faceX, faceY, faceScale, io: K.cubicBezier(0.7, 0, 0.18, 1), out: K.cubicBezier(0.16, 1, 0.3, 1) };
+    const s = { image, plate, logo, faceX, faceY, faceScale, io: K.cubicBezier(0.7, 0, 0.18, 1), out: K.cubicBezier(0.16, 1, 0.3, 1) };
     const c = document.createElement('canvas').getContext('2d');
     for (const [name, fallback, weight, size, min, maxWidth] of [
       ['pill', 'Next up', 700, 44, 44, Math.min(660, K.safe.w - 130)],
@@ -192,12 +271,18 @@ SCENE.define({
     const cover = Math.max(K.W / image.naturalWidth, K.H / image.naturalHeight);
     s.imageW = image.naturalWidth * cover; s.imageH = image.naturalHeight * cover;
     s.imageX = (K.W - s.imageW) / 2; s.imageY = (K.H - s.imageH) / 2;
+    if (plate) {
+      const fill = Math.max(K.W / plate.naturalWidth, K.H / plate.naturalHeight);
+      s.plateW = plate.naturalWidth * fill; s.plateH = plate.naturalHeight * fill;
+      s.plateX = (K.W - s.plateW) / 2; s.plateY = (K.H - s.plateH) / 2;
+    }
     return s;
   },
   draw(ctx, t, p, s, K) {
     const f = t / K.duration * 90;
     // Preserve the captured seam before any decoration, filtering or camera transform.
     if (f <= 0) { ctx.drawImage(s.image, s.imageX, s.imageY, s.imageW, s.imageH); return; }
+    if (s.plate) { followRoom(ctx, f, s, K); return; }
     const { io, out } = s;
     const spring = (at, damping, stiffness, mass = 1) => K.spring((f - at) / 30, Math.sqrt(stiffness / mass) / K.TAU, damping / (2 * Math.sqrt(stiffness * mass)));
     const progress = io(K.prog(f, 0, 16));

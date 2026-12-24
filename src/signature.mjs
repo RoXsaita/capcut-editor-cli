@@ -219,7 +219,7 @@ export function spreadOverlapping(logos, rules, canvas = { width: 1080, height: 
     group.forEach((l, i) => {
       const w = widths[i] * fit;
       if (fit < 1) l.scale = (l.scale ?? rules.logoDefaultScale) * fit;
-      l.pos = [r3(x + w / 2), rules.logoRowY ?? 0.167];
+      l.pos = [r3(x + w / 2), rules.logoRowY ?? 0.5];
       x += w + gap * fit;
     });
   }
@@ -397,12 +397,16 @@ export function endcardBox(text, scale, transform = {}, canvas = { width: 1080, 
 }
 
 /**
- * Where the end card goes. The template height sits just under the platform's top bar, where
+ * Where the end card goes. It is lowered until its ink clears the platform's top bar (`top`), where
  * dark books stand right of the middle (`wall`: the free stretch, px). The word moves left as
  * little as it needs to clear them, and a word wider than the wall shrinks to it.
  */
-export function endcardSpot(text, scale, transform, { wall } = {}) {
-  const box = endcardBox(text, scale, transform);
+export function endcardSpot(text, scale, transform, { wall, top = 0 } = {}) {
+  let box = endcardBox(text, scale, transform);
+  if (box.y < top) {
+    transform = { ...transform, y: Math.round((1 - (top + box.h / 2) / 960) * 1e4) / 1e4 };
+    box = endcardBox(text, scale, transform);
+  }
   if (!wall || (box.x >= wall[0] && box.x + box.w <= wall[1])) return { scale, transform };
   const fit = Math.min(1, (wall[1] - wall[0]) / box.w), half = box.w * fit / 2;
   const cx = Math.max(wall[0] + half, Math.min(wall[1] - half, box.x + box.w / 2));

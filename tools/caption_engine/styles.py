@@ -69,8 +69,8 @@ def default_style_id() -> str:
 
 
 def default_caption_position() -> int:
-    # 20% from the bottom is the full-screen-face preset.
-    return int(_load().get("defaults", {}).get("captionPosition", 20))
+    # 27% from the bottom is the full-screen-face preset.
+    return int(_load().get("defaults", {}).get("captionPosition", 27))
 
 
 def get_style(style_id: str | None = None) -> CaptionStyle:

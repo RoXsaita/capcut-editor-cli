@@ -40,8 +40,6 @@ TEXT_POLICY = {
     "contrast_fail": 3.0,
     "contrast_warn": 4.5,
     "zone_overlap_fail": 0.10,   # share of the caption box inside a platform-UI zone
-    "house_caption_y": 1536,     # centre of a caption at the house position (20% up), 1920 scale
-    "house_caption_tol": 40,
     "placed_frac": 0.05,         # how far from its authored height a caption line may be read
     "edge_px": 5,
     "face_warn": 0.10,           # share of a face box covered by a caption
@@ -400,10 +398,8 @@ def _judge(states, samples, authored, speech, forbidden, W, H):
         boxes = st["boxes"]
         if nine_sixteen:
             for name, z in zones:
-                # The house caption line dips into the bottom UI by design; the draft gate holds it there.
-                share = max((inter(b, z) / max(1.0, b[2] * b[3]) for b in boxes
-                             if not (name == "bottom-ui" and abs((b[1] + b[3] / 2) / sy - P["house_caption_y"]) <= P["house_caption_tol"])),
-                            default=0.0)
+                # No exception for the caption line: until 24 Dec 2026 it sat at y 1536, under the apps' own text.
+                share = max((inter(b, z) / max(1.0, b[2] * b[3]) for b in boxes), default=0.0)
                 if share >= P["zone_overlap_fail"]:
                     issues["zone"].append((st, "FAIL", f"{share:.0%} in {name}"))
         if any(b[0] <= P["edge_px"] or b[0] + b[2] >= W - P["edge_px"] for b in boxes):

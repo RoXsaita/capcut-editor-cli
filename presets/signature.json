@@ -15,6 +15,7 @@
   "logoSfx": "pop",
   "logoSfxLeadSeconds": 0.1,
   "endcard": {
+   "top": 300,
    "wall": [240, 620],
    "atFractionOfDuration": 0.96,
    "rampSeconds": 0.17,
@@ -129,8 +130,8 @@
     "inY": 0.27
    }
   },
-  "logoRowY": 0.167,
-  "_logoRowYNote": "Shared y for a row of marks that are on screen together. 0.167 half-canvas units = canvas y 800, which on a split-screen beat is inside the screen recording and clear of the seam at y=960. A single logo keeps the house position in logoSegmentTemplate.clip.transform instead."
+  "logoRowY": 0.5,
+  "_logoRowYNote": "Shared y for a row of marks that are on screen together. 0.5 half-canvas units = canvas y 480, which on a split-screen beat is inside the screen recording and clear of the seam at y=640. A single logo keeps the house position in logoSegmentTemplate.clip.transform instead."
  },
  "audioTemplates": {
   "pop": {

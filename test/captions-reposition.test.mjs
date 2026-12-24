@@ -28,31 +28,39 @@ function doc(caps, { faces = [face(0, 5_000_000, 0), face(5_000_000, 5_000_000, 
   return { materials: { videos, texts: [] }, tracks };
 }
 
-test('a centre word on a full face moves to -0.6; a -0.6 word on a split moves to the seam', () => {
+test('a centre word on a full face moves to the house line; a low word on a split moves to the seam', () => {
   const d = doc([cap(1_000_000, 0), cap(6_000_000, -0.6)]);
   assert.equal(captionsOnFace(d).length, 2);
   const out = opCaptionsReposition(d);
   assert.equal(out.moved.length, 2);
-  assert.equal(d.tracks[2].segments[0].clip.transform.y, -0.6);
+  assert.equal(d.tracks[2].segments[0].clip.transform.y, -0.46);
   assert.equal(d.tracks[2].segments[1].clip.transform.y, 0);
   assert.deepEqual(captionsOnFace(d), []);
   assert.equal(opCaptionsReposition(d).moved.length, 0, 'a second run moves nothing');
 });
 
+test('a word under the apps\' own text moves up, over a face, a scene or nothing', () => {
+  const d = doc([cap(1_000_000, -0.6), cap(2_000_000, -0.6)], { scene: [1_900_000, 1_000_000] });
+  assert.deepEqual(opCaptionsReposition(d).moved.map(m => m.position), [27, 27]);
+  const bare = doc([cap(1_000_000, -0.6)], { faces: [face(5_000_000, 1_000_000, 0)] });
+  assert.deepEqual(opCaptionsReposition(bare).moved.map(m => m.position), [27]);
+  const tall = doc([{ ...cap(1_000_000, -0.6), clip: { scale: { x: 2, y: 2 }, transform: { x: 0, y: -0.6 } } }]);
+  assert.equal(opCaptionsReposition(tall).unresolved.length, 1, 'a word too big for the line is reported');
+});
+
 test('a word already clear is left byte-identical', () => {
-  const d = doc([cap(1_000_000, -0.6), cap(6_000_000, 0)]);
+  const d = doc([cap(1_000_000, -0.46), cap(6_000_000, 0)]);
   const before = JSON.stringify(d);
   assert.equal(opCaptionsReposition(d).changed, 0);
   assert.equal(JSON.stringify(d), before);
 });
 
-test('a punched-in full face takes the highest position below 20 that clears it, or is reported', () => {
-  const d = doc([cap(1_000_000, 0)], { faces: [face(0, 10_000_000, 0, 1.3)] });
+test('a punched-in full face takes the lowest line above the platform text, or is reported, never a lower one', () => {
+  const d = doc([cap(1_000_000, 0)], { faces: [face(0, 10_000_000, 0, 1.2)] });
   const out = opCaptionsReposition(d);
-  assert.equal(out.moved[0].position, 17);
-  assert.ok(out.moved[0].position < 20);
+  assert.equal(out.moved[0].position, 26);
   assert.deepEqual(captionsOnFace(d), []);
-  const huge = doc([cap(1_000_000, 0)], { faces: [face(0, 10_000_000, 0, 2.5)] });
+  const huge = doc([cap(1_000_000, 0)], { faces: [face(0, 10_000_000, 0, 1.3)] });
   const stuck = opCaptionsReposition(huge);
   assert.equal(stuck.moved.length, 0);
   assert.equal(stuck.unresolved.length, 1);
@@ -93,7 +101,7 @@ test('reposition re-stamps an untouched track so an identical captions run stays
     const op = { op: 'captions', name: 'suheil', cues };
     applySpec(project, { version: 1, operations: [op] }, { forceRunning: true });
     const out = applySpec(project, { version: 1, operations: [{ op: 'captions-reposition' }] }, { forceRunning: true });
-    assert.equal(out.result[0].operations[0].moved.length, 1);
+    assert.equal(out.result[0].operations[0].moved.length, 2);
     const again = applySpec(project, { version: 1, operations: [op] }, { forceRunning: true });
     assert.equal(again.result[0].operations[0].unchanged, true);
     const d = loadProject(project).groups[0].doc;

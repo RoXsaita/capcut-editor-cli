@@ -100,7 +100,9 @@ MG.define({
       chip.className = 'chip';
       chip.style.fontSize = `${tokens.type.micro}px`;
       chip.style.background = mg.color(tone);
-      chip.style.color = mg.color(tone === 'accent' ? 'ink' : 'text');
+      // Dark words on a light tone, light words on a dark one, whatever the profile's accent is.
+      const lit = name => (mg.rgba(name).match(/\d+/g) || [255, 255, 255]).slice(0, 3).reduce((sum, v, i) => sum + v * [0.299, 0.587, 0.114][i], 0);
+      chip.style.color = mg.color(lit(tone) > 128 === lit('ink') > 128 ? 'text' : 'ink');
       root.appendChild(chip);
       spans = mg.words(chip, String(params.label));
       const cr = chip.getBoundingClientRect();
