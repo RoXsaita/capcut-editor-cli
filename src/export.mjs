@@ -148,6 +148,21 @@ export function reviewCopy(video, duration) {
     '-maxrate', `${rate}k`, '-bufsize', `${rate}k`, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], 600000);
   return out;
 }
+async function blockers(video, projectDir, args, name) {
+  const { blockingFailures } = await import('./rulebook.mjs');
+  try { return blockingFailures(video, { projectDir, name, file: args.rulebook || null }); }
+  catch (error) { return [{ id: 'rulebook', message: error.message }]; }
+}
+
+/** Keep a refused export as NAME.BLOCKED.mp4 to look at, never under the name that was asked for. */
+export function blockExport(temp, out, failures, done = () => {}) {
+  if (!failures.length) return;
+  const blocked = out.replace(/\.mp4$/i, '.BLOCKED.mp4');
+  fs.renameSync(temp, blocked);
+  done();
+  failCode('EXPORT_BLOCKED', `${failures.map(f => `${f.id}: ${f.message}`).join(' | ')} The file is kept as ${blocked}; ${out} was not written.`, { blocked, failures });
+}
+
 export async function exportProject(projectDir, args) {
   if (process.platform !== 'darwin') fail('EXPORT_MACOS_ONLY');
   if (!args.out || path.extname(args.out).toLowerCase() !== '.mp4') fail('export requires --out FILE.mp4');
@@ -191,6 +206,8 @@ export async function exportProject(projectDir, args) {
   const grid = args.grid ? exportGrid(staged, typeof args.grid === 'string' ? args.grid : `${out}.grid.png`, args.times) : null;
   const temp = path.join(path.dirname(out), `.${stageName}.mp4`);
   fs.copyFileSync(staged, temp, fs.constants.COPYFILE_EXCL);
+  // A rulebook check with `blocks: true` stops the file here, with or without the gate.
+  if (!args.noRulebook) blockExport(temp, out, await blockers(temp, projectDir, args, path.basename(out)), () => fs.unlinkSync(staged));
   if (args.overwrite) fs.renameSync(temp, out);
   else {
     try { fs.linkSync(temp, out); }

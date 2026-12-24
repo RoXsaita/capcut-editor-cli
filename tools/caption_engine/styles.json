@@ -71,7 +71,7 @@
   },
   "defaults": {
     "styleId": "suheil",
-    "captionPosition": 20,
+    "captionPosition": 27,
     "maxLines": 2
   }
 }

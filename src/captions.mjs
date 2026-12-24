@@ -112,7 +112,7 @@ export function validateCaptionCues(cues, duration) {
   if (!Array.isArray(cues) || !cues.length || cues.length > 10000) fail('CAPTION_CUES', 'Supply 1–10000 word cues.');
   let previous = -1; const ids = new Set();
   return cues.map((cue, index) => {
-    const {start, end, text} = cue || {}, position = cue?.position ?? 20;
+    const {start, end, text} = cue || {}, position = cue?.position ?? HOUSE_POSITION;
     if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)
         || start < 0 || end <= start || start <= previous || end > duration + .001) {
       fail('CAPTION_TIMING', `Cue ${index + 1} must have finite, ordered, unique times inside the project content.`);
@@ -201,13 +201,31 @@ const yOf = position => (position - 50) / 50;
 const centreOf = y => 960 - y * 960;
 const POSITION_PROPS = new Set(['KFTypePositionX', 'KFTypePositionY']);
 
+/** The bottom line of the caption on a full face: its words end above the platform's own text (y 1500). */
+export const HOUSE_POSITION = 27;
+/** The lowest and highest caption positions that stay out of the platform's bottom text and top bar. */
+export const SAFE_POSITIONS = [26, 81];
+/**
+ * How far down a full-face clip a caption may not start: the chin plus half a caption. Measured on
+ * 14 finished videos (24 Dec 2026): the chin sits at 0.62–0.68 of the clip height.
+ */
+const CHIN = 0.70;
+/** Where the split line runs: a third of the way down since 24 Dec 2026, the middle in older drafts. */
+const splitSeam = ty => (ty <= -0.35 ? 960 : 640);
+const seamPosition = ty => Math.round(100 - splitSeam(ty) / 19.2);
+/** The caption position of the split line under a moment, or null when no face clip is there. */
+export function seamPositionAt(doc, t, context = captionContext(doc)) {
+  const face = context?.faces.find(f => startS(f) <= t && t < endS(f));
+  return face ? seamPosition(face.clip?.transform?.y ?? 0) : null;
+}
+
 function faceLayout(face) {
   const ty = face.clip?.transform?.y ?? 0, sc = face.clip?.scale?.y ?? 1;
-  const layout = ty <= -0.2 ? 'split' : ty >= 0.2 ? 'split-top' : 'full';
+  const layout = ty <= -0.1 ? 'split' : ty >= 0.2 ? 'split-top' : 'full';
   let band;
-  if (layout === 'split') band = [990, 1920];
+  if (layout === 'split') band = [splitSeam(ty) + 30, 1920];
   else if (layout === 'split-top') band = [0, 930];
-  else { const top = 960 - ty * 960 - 960 * sc; band = [top + 0.10 * 1920 * sc, top + 0.75 * 1920 * sc]; }
+  else { const top = 960 - ty * 960 - 960 * sc; band = [top + 0.10 * 1920 * sc, top + CHIN * 1920 * sc]; }
   return { layout, band, scale: sc, key: `${layout}:${Math.round(sc * 100)}:${Math.round(ty * 100)}` };
 }
 
@@ -219,12 +237,13 @@ export function captionContext(doc) {
   const videos = new Map((doc.materials?.videos || []).map(m => [m.id, m]));
   const scenes = allSegments(doc).filter(({ segment }) => videos.get(segment.material_id)?.capcutctl_mograph?.scene)
     .map(({ segment }) => [startS(segment), endS(segment)]);
-  return { faces: principal.track.segments || [], covered: t => scenes.some(([a, b]) => a <= t && t < b) };
+  // A face clip at alpha 0 (picture off under a full-frame shot) shows no face, so no caption can cover it.
+  return { faces: (principal.track.segments || []).filter(s => Number(s.clip?.alpha ?? 1) > 0), covered: t => scenes.some(([a, b]) => a <= t && t < b) };
 }
 
 /**
  * Where a caption word sits against the face under it. Full face: the head fills about
- * 10–75% of the clip height, so a caption belongs in the bottom band (position ≤ ~22). Split
+ * 10–70% of the clip height, so a caption belongs between the chin and y 1500 (position 26-27). Split
  * with the face below the seam: the caption rides the seam, never inside the face half.
  * Null when no face is under the word; `covered` when a full-frame scene hides the face.
  */
@@ -241,9 +260,10 @@ export function captionPlacement(doc, segment, context = captionContext(doc)) {
 }
 
 /** The position a word on this face belongs at, or null when no house position clears it. */
-function clearPosition({ layout, band }) {
+function clearPosition({ layout, band, face }) {
+  if (layout === 'split') return seamPosition(face?.clip?.transform?.y ?? 0);
   if (layout !== 'full') return 50;
-  for (const position of [20, ...Array.from({ length: 15 }, (_, i) => 19 - i)]) {
+  for (const position of [HOUSE_POSITION, SAFE_POSITIONS[0]]) {
     const cy = centreOf(yOf(position));
     if (!(cy > band[0] && cy < band[1])) return position;
   }
@@ -317,17 +337,36 @@ export function circleMoveOverWord(doc, segment, context = captionContext(doc)) 
   return from == null || to - from < 1.5 * FRAME_S ? null : { from: Math.max(a, from), to: Math.min(b, to) };
 }
 
+/**
+ * Caption words the platforms cover: their box reaches under the bottom text or into the top bar.
+ * A word is about 160 px tall at scale 1 with its outline. Every track the gate calls captions counts.
+ */
+export function captionsUnderPlatform(tracks, zones = null) {
+  const top = zones ? Math.max(0, ...zones.filter(z => z.y === 0 && z.w >= 1080).map(z => z.h)) : 290;
+  const bottom = zones ? Math.min(1920, ...zones.filter(z => z.y > 0 && z.y + z.h >= 1920).map(z => z.y)) : 1500;
+  const out = [];
+  for (const track of tracks) {
+    for (const segment of track.segments || []) {
+      const cy = centreOf(segment.clip?.transform?.y ?? 0), half = 80 * (segment.clip?.scale?.y ?? 1);
+      const low = cy + half > bottom + 5;
+      if (low || cy - half < top - 5) out.push({ t: r2(startS(segment)), y: Math.round(cy), where: low ? 'bottom text' : 'top bar' });
+    }
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
 const CLAMP_SHARE = 0.7;
 const CLAMP_MIN_S = 0.08;
 
 /**
- * Re-derive caption positions after the layout changed under them. Only words on the face
- * move: a split face takes the seam (50), a full face the bottom band (20, or the highest
- * position in 5–19 that clears a punched-in face). Words with position keyframes and words
- * under a full-frame scene are left alone. `clamp` trims a word that straddles a layout cut
+ * Re-derive caption positions after the layout changed under them. Only words on the face or under
+ * the platform's own text move: a split face takes the seam, a full face the line under the chin (27, else 26). Lower is
+ * under the platform's own text, so a punched-in face that leaves no room is reported: move the
+ * face up or zoom less. Words with position keyframes, and words over a full-frame scene that the
+ * platforms do not cover, are left alone. `clamp` trims a word that straddles a layout cut
  * to the side that holds ≥70% of it, when ≥80ms remain; without it the word is reported.
  * `clamp` also shows a word only before or after a moving circle face passes over it, when at
- * least half of the word and 120ms remain. A shorter word goes to the other house line (50 or 20)
+ * least half of the word and 120ms remain. A shorter word goes to another house line (67, 50 or 27)
  * when that line is clear, else it is reported.
  */
 export function opCaptionsReposition(doc, op = {}, context = {}) {
@@ -337,12 +376,18 @@ export function opCaptionsReposition(doc, op = {}, context = {}) {
   const moved = [], unresolved = [], straddling = [], trimmed = [], keyframed = [], underMove = [];
   const settle = segment => {
     const place = captionPlacement(doc, segment, ctx);
-    if (!place || place.covered || !place.onFace) return;
-    const position = clearPosition(place);
-    if (position == null) { unresolved.push({ t: r2(place.t), layout: place.layout, scale: place.scale }); return; }
+    const onFace = place && !place.covered && place.onFace;
+    if (!onFace && !captionsUnderPlatform([{ segments: [segment] }]).length) return;
+    const free = !place || place.covered || coveringLayout(doc, place.t, { track: { segments: [place.face] } }) === 'circle';
+    const position = free && !onFace ? HOUSE_POSITION : clearPosition(place);
+    const lands = position != null && { ...segment, clip: { ...segment.clip, transform: { y: yOf(position) } } };
+    if (!lands || captionsUnderPlatform([{ segments: [lands] }]).length) {
+      unresolved.push({ t: r2(place?.t ?? startS(segment)), layout: place?.layout ?? 'none', scale: place?.scale ?? null });
+      return;
+    }
     segment.clip ||= {};
     segment.clip.transform = { ...(segment.clip.transform || { x: 0 }), y: yOf(position) };
-    moved.push({ t: r2(startS(segment)), layout: place.layout, from: r2(place.y), to: yOf(position), position });
+    moved.push({ t: r2(startS(segment)), layout: place?.layout ?? 'none', from: r2(place?.y ?? segment.clip?.transform?.y ?? 0), to: yOf(position), position });
   };
   for (const track of tracks) {
     const marker = stampState(doc, track);
@@ -379,9 +424,9 @@ export function opCaptionsReposition(doc, op = {}, context = {}) {
         trimmed.push({ ...row, kept: after >= before ? 'after' : 'before', circleMove: true });
         continue;
       }
-      // Too short to trim: the other house line (the seam or the bottom band), when that is clear.
+      // Too short to trim: another house line (the new seam, the old seam or the line under the chin), when that is clear.
       const y = segment.clip?.transform?.y ?? 0;
-      const other = [50, 20].find(position => {
+      const other = [67, 50, HOUSE_POSITION].find(position => {
         const trial = { ...segment, clip: { ...segment.clip, transform: { x: 0, ...segment.clip?.transform, y: yOf(position) } } };
         return yOf(position) !== y && !circleMoveOverWord(doc, trial, ctx) && !captionPlacement(doc, trial, ctx)?.onFace;
       });

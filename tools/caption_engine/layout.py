@@ -20,7 +20,8 @@ from typing import Iterable
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 DEFAULT_LAYOUT_POSITION = 34
-ALLOWED_LAYOUT_POSITIONS = (5, 10, 20, 28, 34, 42, 50, 55, 60, 85)
+# 26 is the lowest line that stays above the platforms' own text (y 1500), 81 the highest under the top bar.
+ALLOWED_LAYOUT_POSITIONS = (27, 28, 34, 42, 50, 55, 60, 67, 81)
 MIN_LAYOUT_POSITION = 5
 MAX_LAYOUT_POSITION = 85
 # Vision timestamps are rounded to storyboard labels; allow a 50 ms tolerance
@@ -38,8 +39,8 @@ CAPTION_FACE_GUARD_HEAD_MARGIN = 0.20
 # face geometry. A 20% fixed-frame margin forced otherwise-safe captions into
 # the bottom 5% social-UI zone.
 CAPTION_FACE_GUARD_CHIN_MARGIN = 0.07
-FULL_SCREEN_CAPTION_POSITION = 20
-SPLIT_SCREEN_CAPTION_POSITION = 50
+FULL_SCREEN_CAPTION_POSITION = 27
+SPLIT_SCREEN_CAPTION_POSITION = 67
 SPLIT_SCREEN_FACE_BOTTOM_THRESHOLD = 0.15
 
 

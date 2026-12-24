@@ -137,7 +137,7 @@ function followButton(ctx, f, K, out, spring) {
 
 /** The same story on a real background plate: solid blocks of the profile's ink, brand and paper. */
 function followRoom(ctx, f, s, K) {
-  const { io, out } = s, soft = K.cubicBezier(0.4, 0, 0.2, 1), fall = K.cubicBezier(0.6, 0, 0.9, 0.3), cx = 540, cy = 690;
+  const { io, out } = s, soft = K.cubicBezier(0.4, 0, 0.2, 1), fall = K.cubicBezier(0.6, 0, 0.9, 0.3), cx = 540, cy = 745;
   const spring = (at, w, z) => K.spring((f - at) / 30, w / K.TAU, z);
   const shadow = (blur, y, alpha) => { ctx.shadowColor = K.rgba('ink', alpha); ctx.shadowBlur = blur; ctx.shadowOffsetY = y; };
   const slab = (copy, size, x, y, fill, text, { weight = 700, scale = 1, rot = 0, wipe = 1, pad = 0.3 } = {}) => {
@@ -184,15 +184,15 @@ function followRoom(ctx, f, s, K) {
     if (check > 0) { ctx.setLineDash([98 * check, 200]); ctx.beginPath(); ctx.moveTo(-32, 2); ctx.lineTo(-9, 26); ctx.lineTo(34, -22); ctx.stroke(); }
     ctx.restore();
   }
-  if (f > 15) slab(s.pill, s.pillSize * 56 / 44, cx, 262, 'paper', 'ink', { wipe: out(K.prog(f, 15, 24)), pad: 0.4 });
+  if (f > 15) slab(s.pill, s.pillSize * 56 / 44, cx, 336, 'paper', 'ink', { wipe: out(K.prog(f, 15, 24)), pad: 0.4 });
   if (f > 17) {
     const land = fall(K.prog(f, 17, 22)), after = f > 22 ? Math.exp(-(f - 22) / 2.6) * Math.cos((f - 22) * 1.3) : 0;
     ctx.save(); ctx.globalAlpha = K.clamp((f - 17) / 2.5);
-    slab(s.headline, s.headlineSize, cx, 1180, 'brand', 'text', { scale: K.lerp(2.1, 1, land) - 0.045 * after, rot: K.lerp(-12, -3, land), pad: 0.24 }); ctx.restore();
+    slab(s.headline, s.headlineSize * 0.86, cx, 1215, 'brand', 'text', { scale: K.lerp(2.1, 1, land) - 0.045 * after, rot: K.lerp(-12, -3, land), pad: 0.24 }); ctx.restore();
   }
   const sub = out(K.prog(f, 27, 36));
   if (s.sub && sub > 0) {
-    const size = s.subSize * 70 / 54, y = 1432 + (1 - sub) * 50, tile = s.logo ? size * 1.42 : 0, gap = tile ? 14 : 0;
+    const size = s.subSize * 70 / 54, y = 1402 + (1 - sub) * 50, tile = s.logo ? size * 1.42 : 0, gap = tile ? 14 : 0;
     ctx.save(); ctx.globalAlpha = sub;
     slab(s.sub, size, cx + (tile + gap) / 2, y, 'ink', 'paper');
     if (tile) {

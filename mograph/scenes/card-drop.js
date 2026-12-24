@@ -19,7 +19,7 @@ SCENE.define({
     const im = new Image(); im.src = p.image; await im.decode(); return { im };
   },
   draw(ctx, t, p, s, K) {
-    const { E, prog, W } = K, H = p.band === 'full' ? K.H : 960, d = K.duration;
+    const { E, prog, W } = K, H = p.band === 'full' ? K.H : 640, d = K.duration;
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
     ctx.fillStyle = '#0d0d0f'; ctx.fillRect(0, 0, W, H);
     if (s.im) {

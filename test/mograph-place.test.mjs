@@ -118,14 +118,14 @@ test('safeZoneAdvice gives the overlap in px and the smallest move that clears e
   const advice = safeZoneAdvice(box);
   assert.deepEqual(advice.hits.map(h => h.name), ['top-bar']);
   const top = advice.hits[0];
-  assert.equal(top.overlapY, 120, 'y 100–300 against a 220 px top bar');
+  assert.equal(top.overlapY, 190, 'y 100–300 against a 290 px top bar');
   assert.equal(top.overlapX, 600);
-  assert.deepEqual(top.zone, { x: 0, y: 0, w: 1080, h: 220 });
+  assert.deepEqual(top.zone, { x: 0, y: 0, w: 1080, h: 290 });
   assert.ok(advice.suggestCenter, 'a single move clears it');
   const [cx, cy] = advice.suggestCenter;
   const moved = { x: cx - box.w / 2, y: cy - box.h / 2, w: box.w, h: box.h };
   assert.deepEqual(safeZoneViolations(moved), [], `the suggested centre ${advice.suggestCenter} is clear`);
-  assert.equal(advice.shift.y, 120, 'down by exactly the overlap');
+  assert.equal(advice.shift.y, 190, 'down by exactly the overlap');
   // Nothing to move inside the safe band; nothing a single move can fix for the whole canvas.
   assert.deepEqual(safeZoneAdvice({ x: 100, y: 1180, w: 600, h: 200 }).hits, []);
   assert.equal(safeZoneAdvice({ x: 0, y: 0, w: 1080, h: 1920 }).suggestCenter, null);
@@ -187,7 +187,7 @@ test('a rerender renders to a new fingerprinted file; an unsafe one leaves the p
   // An unsafe box: refused with numbers, before anything is written, and the draft still plays the original.
   await assert.rejects(cli(['mograph', 'rerender', '--project', dir, '--id', 'g1',
     '--params', JSON.stringify({ text: 'two', testBox: [100, 100, 600, 200] })], { mograph }),
-  error => error.code === 'MOGRAPH_SAFE_ZONE' && /top-bar/.test(error.message) && /by 600×120px/.test(error.message)
+  error => error.code === 'MOGRAPH_SAFE_ZONE' && /top-bar/.test(error.message) && /by 600×190px/.test(error.message)
     && /params\.center \[/.test(error.message));
   assert.equal(placedFile(dir, 'g1'), first);
   assert.equal(sha(first), bytes, 'the placed file was not overwritten');

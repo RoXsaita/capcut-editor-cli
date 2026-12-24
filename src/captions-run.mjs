@@ -7,7 +7,7 @@ import { applySpec, assertCapcutClosed, CapcutError, loadProject, principalEndUs
 import { principalTrack } from './polish.mjs';
 import { layoutAudit } from './layouts.mjs';
 import { pythonForTool } from './python.mjs';
-import { isCaptionTrack } from './captions.mjs';
+import { captionContext, isCaptionTrack, seamPositionAt } from './captions.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -60,6 +60,8 @@ export async function runCaptions(projectDir,args,options={}) {
     let scenes=[];
     try {scenes=layoutAudit(doc,doc.tracks[trackIndex].type==='video'?trackIndex:null);}
     catch(error){if(doc.tracks[trackIndex].type==='video')throw error;}
+    const faces=captionContext(doc);
+    scenes=scenes.map(s=>({...s,seam:seamPositionAt(doc,s.at,faces)??67}));
     // A single untouched imported master can already contain a split-screen edit.
     // In that case inspect its actual pixels with Staging's shot/Apple Vision detector.
     const segments=doc.tracks[trackIndex].segments;

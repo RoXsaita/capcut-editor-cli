@@ -28,6 +28,14 @@ test('caption-face passes position 20 on full face and the seam on a split', () 
   assert.deepEqual(captionsOnFace(doc([cap(1_000_000, -0.6), cap(6_000_000, 0)])), []);
 });
 
+test('caption-face skips a face clip at alpha 0: a full-frame shot hides it (Astra Phone Code, 19 Dec 2026)', () => {
+  const d = doc([cap(1_000_000, -0.36)]);
+  d.tracks[1].segments[0].clip.alpha = 0;
+  assert.deepEqual(captionsOnFace(d), []);
+  d.tracks[1].segments[0].clip.alpha = 1;
+  assert.equal(captionsOnFace(d).length, 1);
+});
+
 import { graphicEvents } from '../src/gate.mjs';
 
 // A caption layer nobody named captions:*: CapCut's own auto-captions (subtitle text) or a
@@ -149,11 +157,12 @@ test('captions reposition --clamp shows the word after the circle shrinks and be
   assert.deepEqual(captionsOnFace(d), []);
 });
 
-test('captions reposition --clamp moves a word too short to trim to the other line, or reports it', () => {
+test('captions reposition --clamp reports a word too short to trim when every safe line is under the face', () => {
   const d = morph([word(33_333, 250_000)]);
   const out = opCaptionsReposition(d, { clamp: true });
-  assert.deepEqual(out.moved.map(x => [x.layout, x.position]), [['circle-move', 20]]);
-  assert.deepEqual(captionsOnFace(d), []);
+  // The free line used to be position 20, which is under the platforms' own text.
+  assert.deepEqual(out.moved, []);
+  assert.equal(out.underMove.length, 1);
   const stuck = morph([{ ...word(0, 130_000, -0.6), clip: { scale: { x: 3, y: 3 }, transform: { x: 0, y: -0.6 } } }]);
   const left = opCaptionsReposition(stuck, { clamp: true });
   assert.equal(left.changed, 0);

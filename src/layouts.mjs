@@ -1290,13 +1290,15 @@ function resolveIds(projectDir, opts = {}, required = true) {
  * Turn `layout <name> --segments|--at` into a normal v1 spec, so layouts ride the
  * same transaction, snapshot, mirror-sync and doctor path as every other edit.
  */
+/** The seam runs at 1/3 of the height (y 640): the face under it keeps its chin above y 1500. */
+export const SPLIT_LINE = 3;
 /**
- * Place a B-roll clip in the TOP half of a split screen, framed on a chosen source row.
+ * Place a B-roll clip in the TOP part of a split screen, framed on a chosen source row.
  *
  *   displayed height = 1920 * s / fitK ... in canvas terms the clip is (sw,sh) fitted then
  *   scaled, so a source row R lands at canvas y = clipTop + R*k0*s. Solving for the row to
- *   sit at the centre of the top half (y=480) gives the transform; the mask line that cuts
- *   the clip at y=960 then falls out as centreY = -ty/s.
+ *   sit at the centre of the top part (y=320) gives the transform; the mask line that cuts
+ *   the clip at the seam (y=640) then falls out in half-clip units.
  *
  * The window is clamped inside the frame: a window running off the top or bottom leaves
  * blank canvas behind the B-roll, which is the one thing the look must never have.
@@ -1310,21 +1312,22 @@ export function brollFocus({ sourceWidth, sourceHeight, row, scale, canvas = [10
   if (!Number.isFinite(requestedRow)) {
     throw new CapcutError('layout.broll: --row must be a finite source-pixel row.', { code: 'BAD_ROW', exitCode: 2 });
   }
+  const half = H / SPLIT_LINE;                            // the B-roll's part of the canvas, above the seam
   const k0 = Math.min(W / sw, H / sh);
   const fillScale = (W / sw) / k0;                       // scale at which the clip is exactly canvas-wide
-  const heightScale = (H / 2) / (sh * k0);               // scale at which it is exactly the upper half tall
+  const heightScale = half / (sh * k0);                 // scale at which it is exactly that tall
   const minScale = Math.max(fillScale, heightScale);
   let s = scale == null ? fillScale : Number(scale);
   if (!(s > 0) || !Number.isFinite(s)) {
     throw new CapcutError('layout.broll: --scale must be a finite positive number.', { code: 'BAD_SCALE', exitCode: 2 });
   }
-  // A landscape capture fitted to the canvas width is shorter than the 960px upper half.
+  // A landscape capture fitted to the canvas width is shorter than the upper part of a split.
   // Automatically inventing a crop here is what made `layout broll` silently produce a short
   // floating rectangle, so auto scale refuses and names the scale that fills the half.
-  if (scale == null && sh * k0 * s < H / 2 - 1e-6) {
+  if (scale == null && sh * k0 * s < half - 1e-6) {
     throw new CapcutError(
       `layout broll: a ${sw}x${sh} capture at fill width is ${(sh * k0 * s).toFixed(0)}px tall, short of the `
-      + `${(H / 2).toFixed(0)}px upper half. A landscape capture: pass --row R --scale ${minScale.toFixed(5)} `
+      + `${half.toFixed(0)}px upper part. A landscape capture: pass --row R --scale ${minScale.toFixed(5)} `
       + '(or larger) to crop it natively. A portrait window capture: use layout screen.',
       { code: 'BROLL_NEEDS_SCREEN_LAYOUT', exitCode: 2, details: { minScale } }
     );
@@ -1346,12 +1349,12 @@ export function brollFocus({ sourceWidth, sourceHeight, row, scale, canvas = [10
     if (s > heightScale * 0.99) { s = heightScale; snapped = true; }
     else {
       throw new CapcutError(
-        `scale ${s.toFixed(5)} shows the clip ${(sh * k0 * s).toFixed(0)}px tall in the ${(H / 2).toFixed(0)}px `
-        + `upper half — that is a blank band under it. Minimum is ${minScale.toFixed(5)}.`,
+        `scale ${s.toFixed(5)} shows the clip ${(sh * k0 * s).toFixed(0)}px tall in the ${half.toFixed(0)}px `
+        + `upper part — that is a blank band under it. Minimum is ${minScale.toFixed(5)}.`,
         { code: 'BROLL_TOO_SHORT', exitCode: 2, details: { minScale } });
     }
   }
-  const visibleRows = Math.min(sh, (H / 2) / (k0 * s));
+  const visibleRows = Math.min(sh, half / (k0 * s));
   const clamped = Math.max(visibleRows / 2, Math.min(sh - visibleRows / 2, requestedRow));
   // Half the clip's ON-CANVAS height. This used to be written `(H / 2) * s`, which is the same
   // number ONLY while k0 === H / sh — i.e. only for sources taller than the canvas aspect, which
@@ -1360,9 +1363,9 @@ export function brollFocus({ sourceWidth, sourceHeight, row, scale, canvas = [10
   // half: a 1080x960 B-roll rendered with 480px of black above it and its bottom 480px buried
   // under the talking head. `doctor` cannot see that; only a composited frame shows it.
   const halfDisplayedHeight = (sh / 2) * k0 * s;
-  const ty = ((H / 4) - halfDisplayedHeight + clamped * k0 * s) / (H / 2);
+  const ty = (H / 2 - half / 2 - halfDisplayedHeight + clamped * k0 * s) / (H / 2);
   // Seam offset in half-CLIP units (y up), carrying the same generalisation.
-  const maskCenterY = -(ty * (H / 2)) / halfDisplayedHeight;
+  const maskCenterY = (H / 2 - half - ty * (H / 2)) / halfDisplayedHeight;
   return {
     clip: { scale: { x: s, y: s }, transform: { x: 0, y: round6(ty) }, rotation: 0,
             flip: { horizontal: false, vertical: false }, alpha: 1 },
