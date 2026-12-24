@@ -17,7 +17,7 @@ import { allSegments, contentEndUs, maxSegmentEndUs, resolveMediaPath } from './
 import { projectAlphaLeaks } from './alpha.mjs';
 import { blurredBackgrounds, captionStyleDrift } from './house-rules.mjs';
 import { coldOpen, coveringLayout, cutPoints, pictureChanges, principalTrack } from './polish.mjs';
-import { captionContext, captionPlacement, circleMoveOverWord, isCaptionTrack } from './captions.mjs';
+import { captionContext, captionPlacement, captionsUnderPlatform, circleMoveOverWord, isCaptionTrack } from './captions.mjs';
 import { endcardBox } from './signature.mjs';
 import { firstPictureProof, finishScorecard } from './finish.mjs';
 import { safeZoneViolations } from './mograph-geometry.mjs';
@@ -206,7 +206,7 @@ export function circleBox(doc, face) {
 /**
  * Captions that sit on the face. Captions are native text, so qa cannot draw them and only a
  * watch in CapCut shows them; this is the geometric version. Full face: the head fills about
- * 10–75% of the clip height, so a caption belongs in the bottom band (position ≤ ~22). Split
+ * 10–70% of the clip height, so a caption belongs between the chin and y 1500 (position 26-27). Split
  * with the face below the seam: the caption rides the seam, never inside the face half. Circle:
  * the caption keeps clear of the avatar and its ring, also while the circle shrinks or grows. Every caption layer counts, whoever wrote it.
  */
@@ -494,13 +494,17 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
   const chipClash = graphics.filter(g => g.template === 'brand-chip' && logos.some(t => Math.abs(t - g.t) <= d.brandChipLogoGap));
   const onFace = captionsOnFace(doc).filter(c => c.t < end);
   const faceFix = onFace.some(c => !c.layout.startsWith('circle'))
-    ? 'full face → position 20, split → the seam (50) — capcutctl captions --reposition --project NAME' : '';
+    ? 'full face → position 27, split → the seam (67; 50 in older drafts) — capcutctl captions --reposition --project NAME; no room under the chin → move the face up or zoom less' : '';
   const circleFix = onFace.some(c => c.layout === 'circle') ? 'circle → keep clear of the avatar' : '';
   const moveFix = onFace.some(c => c.layout === 'circle-move')
     ? 'circle that shrinks or grows → show the word before or after it passes — capcutctl captions --reposition --clamp --project NAME' : '';
   add('caption-face', 'FAIL', !onFace.length, onFace.length
     ? `${onFace.length} caption(s) on the face, first at ${onFace.slice(0, 4).map(c => `${c.t}s (${c.layout}, y=${c.y})`).join(', ')}: ${[circleFix, moveFix, faceFix].filter(Boolean).join('; ')}`
     : 'captions clear of the face');
+  const under = captionsUnderPlatform((doc.tracks || []).filter(t => isCaptionTrack(doc, t)), profile.safeZones?.forbidden).filter(c => c.t < end);
+  add('caption-safe', 'FAIL', !under.length, under.length
+    ? `${under.length} caption(s) under the apps' own text, first at ${under.slice(0, 4).map(c => `${c.t}s (centre y ${c.y}, ${c.where})`).join(', ')}: keep positions 26-81, house line 27`
+    : 'captions clear of the platform UI');
   const snaps = openingSnaps(doc).filter(x => x.t < end);
   add('opening-snap', 'FAIL', !snaps.length, snaps.length
     ? `shot re-frames with a snap just after it opens at ${snaps.map(x => `${x.t}s`).join(', ')}: start the shot on its final framing`

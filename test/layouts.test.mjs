@@ -207,18 +207,18 @@ test('split-screen writes the exact measured geometry and a seam bar', () => {
   for (const doc of [activeDoc(f), rootDoc(f)]) {
     const subject = subjectOf(doc);
     assert.deepEqual(subject.clip.scale, want.subject.clip.scale);
-    assert.equal(subject.clip.transform.y, -0.5208333333333334);
+    assert.equal(subject.clip.transform.y, -0.1625);
     assert.equal(subject.enable_video_mask, true);
     const mask = doc.materials.common_mask.find(m => subject.extra_material_refs.includes(m.id));
     assert.equal(mask.resource_type, 'line');
-    assert.equal(mask.config.centerY, 0.5415114961139896);
+    assert.equal(mask.config.centerY, 0.5166666666666667);
     assert.equal(mask.config.rotation, 180);
 
     const bar = doc.tracks.flatMap(t => t.segments).find(s => s.desc === 'layout:seam-bar');
     assert.ok(bar, 'seam bar segment exists');
     assert.deepEqual(bar.target_timerange, subject.target_timerange);
     assert.equal(bar.clip.scale.x, 1.8272246516061672);
-    assert.equal(bar.clip.transform.y, -0.6036269430051813);
+    assert.equal(bar.clip.transform.y, -0.2702936097);
   }
 });
 
@@ -484,7 +484,7 @@ test('layout broll refuses an unframed landscape/window capture and names layout
   assert.throws(
     () => opLayoutBroll(doc, { selector: { id: 'LANDSCAPE-SEGMENT' }, row: 540 }),
     // landscape → the native crop with the scale that fills the half; portrait windows → layout screen
-    error => error.code === 'BROLL_NEEDS_SCREEN_LAYOUT' && /--scale 1\.58/.test(error.message)
+    error => error.code === 'BROLL_NEEDS_SCREEN_LAYOUT' && /--scale 1\.05/.test(error.message)
       && /portrait window capture: use layout screen/.test(error.message)
   );
 });
@@ -1082,15 +1082,15 @@ test('the indigo frame is sized from the recording, and a landscape capture is r
 });
 
 test('layout broll guards an explicit scale against the blank band too', () => {
-  assert.throws(() => brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 1.2 }),
-    error => error.code === 'BROLL_TOO_SHORT' && /1\.62/.test(error.message));
-  const snapped = brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 1.62 });
+  assert.throws(() => brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 1.02 }),
+    error => error.code === 'BROLL_TOO_SHORT' && /1\.08/.test(error.message));
+  const snapped = brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 1.08 });
   assert.equal(snapped.snapped, true);
-  assert.ok(Math.abs(snapped.scale - 1.6254) < 1e-3, `snapped to ${snapped.scale}`);
-  const exact = brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 1.627 });
+  assert.ok(Math.abs(snapped.scale - 1.0836) < 1e-3, `snapped to ${snapped.scale}`);
+  const exact = brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 1.085 });
   assert.ok(exact.window[0] >= 0 && exact.window[1] <= 1050, `window ${exact.window}`);
   assert.throws(() => brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525 }),
-    error => error.code === 'BROLL_NEEDS_SCREEN_LAYOUT' && /--scale 1\.62/.test(error.message));
+    error => error.code === 'BROLL_NEEDS_SCREEN_LAYOUT' && /--scale 1\.08/.test(error.message));
 
   const f = fixture();
   const doc = activeDoc(f);

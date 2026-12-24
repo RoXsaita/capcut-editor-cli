@@ -474,7 +474,7 @@ Usage:
   capcutctl layout list
 
 Layouts are exact, measured geometry (presets/layouts.json) — not judgement:
-  split-screen  subject fills the BOTTOM half from y=960, indigo bar on the seam
+  split-screen  subject fills the bottom two thirds from y=640, indigo bar on the seam
   circle        subject as the upper-left circular avatar, inside the white ring
   full-face     subject at scale 1, no mask — the whole picture
   background    deletes any blurred face copy and puts the clear room plate under every circle scene

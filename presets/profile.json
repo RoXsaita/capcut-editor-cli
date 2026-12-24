@@ -129,16 +129,16 @@
   },
 
   "safeZones": {
-    "_note": "Canvas pixels, y down. Platform UI covers the top bar, the caption/CTA band and the right action rail.",
+    "_note": "Canvas pixels, y down. Platform UI covers the top bar, the caption/CTA band and the right action rail. Measured on a real phone 2026-12-24 (TikTok, Instagram, YouTube), with a margin; the top bar only covers the video on phones shorter than 20:9.",
     "forbidden": [
-      { "name": "top-bar", "x": 0, "y": 0, "w": 1080, "h": 220 },
+      { "name": "top-bar", "x": 0, "y": 0, "w": 1080, "h": 290 },
       { "name": "bottom-ui", "x": 0, "y": 1500, "w": 1080, "h": 420 },
-      { "name": "right-rail", "x": 940, "y": 700, "w": 140, "h": 900 }
+      { "name": "right-rail", "x": 920, "y": 900, "w": 160, "h": 700 }
     ],
     "textBands": {
-      "full-face": { "x": 72, "y": 1150, "w": 848, "h": 300 },
-      "card": { "x": 400, "y": 230, "w": 520, "h": 90 },
-      "split-screen": { "x": 72, "y": 860, "w": 848, "h": 200 }
+      "full-face": { "x": 72, "y": 1190, "w": 848, "h": 300 },
+      "card": { "x": 400, "y": 300, "w": 520, "h": 90 },
+      "split-screen": { "x": 72, "y": 540, "w": 848, "h": 200 }
     }
   },
 

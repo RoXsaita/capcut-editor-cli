@@ -68,6 +68,9 @@ export function loadRulebook({ file = null } = {}) {
     c.on ??= 'draft';
     c.level ??= 'FAIL';
     if (!['draft', 'export'].includes(c.on)) throw new RulebookError(`check ${c.id}: on must be draft or export`);
+    c.blocks ??= false;
+    if (typeof c.blocks !== 'boolean') throw new RulebookError(`check ${c.id}: blocks must be true or false`);
+    if (c.blocks && c.on !== 'export') throw new RulebookError(`check ${c.id}: only an export check can block an export`);
     if (!['FAIL', 'WARN'].includes(c.level)) throw new RulebookError(`check ${c.id}: level must be FAIL or WARN`);
   }
   const checklist = list('checklist').map(x => (typeof x === 'string' ? { text: x } : x));
@@ -155,6 +158,16 @@ export function runCheck(check, vars, { stdin = '', spawn = spawnSync } = {}) {
   return r.status === 0
     ? { ok: true, message: said ? tail(said, 160) : 'passed' }
     : { ok: false, message: `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said || 'no output'}` };
+}
+
+/**
+ * The checks marked `blocks: true`, run on a finished export before it gets its final name. Unlike the
+ * gate they also run with --no-gate: what they find must never be posted. Returns the failures.
+ */
+export function blockingFailures(video, { projectDir = null, file = null, rulebook = undefined, spawn = spawnSync } = {}) {
+  const book = rulebook === undefined ? loadRulebook({ file }) : rulebook;
+  const vars = { video: path.resolve(video), project: projectDir ? path.resolve(projectDir) : '', captions: '' };
+  return (book?.checks || []).filter(c => c.blocks).map(c => ({ id: c.id, ...runCheck(c, vars, { spawn }) })).filter(r => !r.ok);
 }
 
 /**

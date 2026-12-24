@@ -87,7 +87,7 @@ def prepare_captions(transcript, *, duration, scenes=(), script='', run_text=Non
         from audio_index import snap_word_starts
         for seg in filtered['segments']:
             onset_snapped += snap_word_starts(onsets, seg['words'])
-    cues = generate_cues_from_transcript(filtered, mode='single', style_id='suheil', default_position=20)
+    cues = generate_cues_from_transcript(filtered, mode='single', style_id='suheil', default_position=27)
     if not cues:
         raise ValueError('No speech cues detected')
     if len(cues) == 1 and cues[0]['text'].strip('[]() ') in ('موسيقى', 'Music', 'music'):
@@ -96,10 +96,10 @@ def prepare_captions(transcript, *, duration, scenes=(), script='', run_text=Non
     for cue in cues:
         for i, scene in enumerate(scenes):
             if scene['at'] <= cue['start'] < scene['end']:
-                cue.update(position=50 if scene['is'] == 'split-screen' else 20,
+                cue.update(position=scene.get('seam', 67) if scene['is'] == 'split-screen' else 27,
                            scene_id=i, scene_start=scene['at'], scene_end=scene['end'])
                 break
-    placement = {'backend':'native-timeline-layout', 'presets':[20,50]}
+    placement = {'backend':'native-timeline-layout', 'presets':[27,67]}
     if positioner:
         cues, placement = positioner(cues)
     report = {}
@@ -168,8 +168,8 @@ def generate(request):
             from caption_engine.layout import apply_layout_overrides, build_video_face_guard_overrides
             overrides, meta = build_video_face_guard_overrides(
                 video_path=Path(request['visualSource']), duration=request['duration'],
-                allowed_positions=(20, 50), cues=cues)
-            return apply_layout_overrides(cues, overrides, default_position=20), meta
+                allowed_positions=(27, 67), cues=cues)
+            return apply_layout_overrides(cues, overrides, default_position=27), meta
     bundle = prepare_captions(transcript, duration=request['duration'], scenes=request.get('scenes', []),
                               script=request.get('script', ''), run_text=text_callback(), positioner=positioner,
                               onsets=onsets)
