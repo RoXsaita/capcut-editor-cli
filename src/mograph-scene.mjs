@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { CapcutError, requireBinary } from './core.mjs';
 import { PREMULTIPLY_FILTER, PRORES_ALPHA_ARGS } from './alpha.mjs';
 import { loadProfile } from './profile.mjs';
-import { FONT_DIR, MOGRAPH_DIR, launch, loadPlaywright, pngPipeEncoder, writeAtomic } from './mograph.mjs';
+import { FONT_DIR, MOGRAPH_DIR, launch, loadPlaywright, pngPipeEncoder, transparentPage, writeAtomic } from './mograph.mjs';
 
 export const SCENE_DIR = path.join(MOGRAPH_DIR, 'scenes');
 export const SCENE_FORMATS = Object.freeze(['prores', 'mp4']);
@@ -185,10 +185,11 @@ export async function renderScene({ scene, params = {}, out, format = 'prores', 
       const browser = await launch(playwright);
       try {
         const { page } = await openScene(browser, scene, params, { profile, fps });
+        await transparentPage(page);
         const enc = spawnEncoder(format, meta.fps, seg);
         for (let i = from; i < to; i++) {
           await page.evaluate(([i, samples]) => window.__scene.frame(i, samples ? { samples } : undefined), [i, samples]);
-          await enc.write(await page.screenshot({ type: 'png', omitBackground: true }));
+          await enc.write(await page.screenshot({ type: 'png' }));
           done++;
           if (onProgress) onProgress(done, total);
         }

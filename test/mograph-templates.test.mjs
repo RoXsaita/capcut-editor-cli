@@ -168,8 +168,32 @@ test('every template renders deterministically inside the safe zones', { concurr
   })));
 });
 
+test('one frame captured again and again on a busy machine is always the same picture', async t => {
+  const env = await sharedBrowser();
+  if (env.skip) { t.skip(env.skip); return; }
+  // cta-card at frame 2 has a rounded edge that two different repaints antialias differently, so it
+  // shows a capture that raced a repaint (transparentPage in src/mograph.mjs).
+  const { params } = CASES['cta-card'];
+  const runs = await Promise.all(Array.from({ length: 6 }, () => renderFrames({
+    template: 'cta-card', params, times: Array(8).fill(TIMES[0]), profile })));
+  const pictures = new Set(runs.flatMap(r => r.frames).map(f => f.toString('base64')));
+  assert.equal(pictures.size, 1, `${pictures.size} different pictures of one frame`);
+});
+
+test('a frame never depends on the frames shot before it: forward and reversed runs match', async t => {
+  const env = await sharedBrowser();
+  if (env.skip) { t.skip(env.skip); return; }
+  // Consecutive frames, because that is where a partial repaint keeps pixels of the frame before.
+  const { params } = CASES['cta-card'];
+  const times = Array.from({ length: 30 }, (_, i) => i / FPS);
+  const [forward, reversed] = await Promise.all([times, [...times].reverse()].map(list =>
+    renderFrames({ template: 'cta-card', params, times: list, profile })));
+  const differ = times.map((_, i) => i).filter(i => !forward.frames[i].equals(reversed.frames[times.length - 1 - i]));
+  assert.deepEqual(differ, [], 'frames that changed with the order');
+});
+
 // ---- the crop holds everything painted -------------------------------------------------------
-/** RGBA pixels of an 8-bit, non-interlaced PNG (what Chromium screenshots with omitBackground). */
+/** RGBA pixels of an 8-bit, non-interlaced PNG (what Chromium screenshots over a transparent page). */
 function decodePng(buffer) {
   let pos = 8, width = 0, height = 0, type = 0, depth = 0;
   const idat = [];

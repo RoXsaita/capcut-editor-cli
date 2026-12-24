@@ -393,7 +393,7 @@ test('transactions lock before loading and serialize concurrent writers', async 
         // The first writer holds the lock until the parent has watched the second one refuse.
         const release = process.env.RELEASE_FILE;
         const tick = new Int32Array(new SharedArrayBuffer(4));
-        const deadline = Date.now() + 15_000;
+        const deadline = Date.now() + 120_000;   // a bound for a hang, not a pace: a busy machine starts processes slowly
         while (release && !fs.existsSync(release) && Date.now() < deadline) Atomics.wait(tick, 0, 0, 10);
         return { changed: true };
       }, { processProbe: () => ({ running: false, verified: true, pids: [] }), backup: false });
@@ -409,7 +409,7 @@ test('transactions lock before loading and serialize concurrent writers', async 
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const lockFile = path.join(fx.project, '.capcutctl', 'write.lock');
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 60_000;
   while (!fs.existsSync(lockFile) && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }

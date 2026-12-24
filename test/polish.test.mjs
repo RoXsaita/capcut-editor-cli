@@ -758,15 +758,21 @@ test('the planners give the same answers as before they shared one context (snap
   }
 });
 
-test('planning a 240-clip draft stays fast (no per-segment content-end recompute)', () => {
-  const d = syntheticDraft(240, true, 4242);
-  const started = performance.now();
-  pictureChanges(d);
-  cutPoints(d);
-  planPolish(d, { motivated: true });
-  coldOpen(d);
-  const ms = performance.now() - started;
-  assert.ok(ms < 1000, `${Math.round(ms)} ms`);
+test('planning walks the draft as often for 240 clips as for 30 (no per-segment content-end recompute)', () => {
+  // Counts reads instead of milliseconds: a slow machine must not fail this, a recompute must.
+  const walks = n => {
+    let reads = 0;
+    const d = new Proxy(syntheticDraft(n, true, 4242), {
+      get(target, key) { if (key === 'tracks' || key === 'materials') reads++; return target[key]; },
+    });
+    pictureChanges(d);
+    cutPoints(d);
+    planPolish(d, { motivated: true });
+    coldOpen(d);
+    return reads;
+  };
+  assert.ok(walks(30) > 0, 'the count sees the planner');
+  assert.equal(walks(240), walks(30));
 });
 
 test('the meta ledger remembers which transitions polish placed, so a CapCut save cannot orphan them', async () => {

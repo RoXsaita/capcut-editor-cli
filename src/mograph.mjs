@@ -155,9 +155,33 @@ const frameTimes = (duration, fps) => {
   return Array.from({ length: count }, (_, i) => i / fps);
 };
 
+/**
+ * Make a page's own background transparent for as long as it is open; screenshots then keep alpha.
+ * Call it before the first frame, and never pass `omitBackground` to `page.screenshot`: that turns
+ * the background off and on again around every capture, each switch repaints the page, and on a busy
+ * machine the capture can catch either repaint, so one frame gets two different sets of edge pixels.
+ */
+export async function transparentPage(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+}
+
+/**
+ * Put frame `t` on screen, painted from an empty canvas. Chromium repaints only what changed and
+ * keeps edge pixels of the frame before, so the graphic is taken off the page for one painted frame
+ * first: seek(t) resolves once Chrome has painted, hidden and then shown.
+ */
+const paintFrame = (page, t) => page.evaluate(async time => {
+  const { style } = document.getElementById('mg-root');
+  style.display = 'none';
+  await window.__mograph.seek(time);
+  style.display = '';
+  await window.__mograph.seek(time);
+}, t);
+
 async function shoot(page, box, t) {
-  await page.evaluate(time => window.__mograph.seek(time), t);
-  return page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h }, omitBackground: true, type: 'png' });
+  await paintFrame(page, t);
+  return page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h }, type: 'png' });
 }
 
 // The muxer is named, not inferred: the encoder writes `<file>.partial` and renames it.
@@ -309,6 +333,7 @@ export async function renderMograph({ template, params = {}, out, format = 'pror
       fail('MOGRAPH_FORMAT', `${template} animates more than a pop or slide; render it as prores.`);
     }
     if (checkBox) await checkBox(box, meta);
+    await transparentPage(page);
     const rate = meta.fps;
     let file;
     let frames = 1;
@@ -335,6 +360,7 @@ export async function renderFrames({ template, params = {}, times, profile = loa
   const browser = await launch(playwright);
   try {
     const { page, meta, box } = await openTemplate(browser, template, params, { profile, fps });
+    await transparentPage(page);
     const list = times || frameTimes(meta.duration, meta.fps);
     const frames = [];
     for (const t of list) frames.push(await shoot(page, box, t));
@@ -373,7 +399,7 @@ export async function previewSheet({ template, params = {}, times = null, out, b
     const list = times || [0.1, 0.35, 0.6, 0.9].map(f => Math.min(meta.duration - 1 / meta.fps, f * meta.duration));
     const shots = [];
     for (const [i, t] of list.entries()) {
-      await page.evaluate(time => window.__mograph.seek(time), t);
+      await paintFrame(page, t);
       const file = path.join(tmp, `f${String(i).padStart(3, '0')}.png`);
       await page.screenshot({ path: file, type: 'png' });
       shots.push(file);

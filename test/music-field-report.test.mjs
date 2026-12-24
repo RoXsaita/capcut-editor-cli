@@ -42,7 +42,7 @@ test('music request timeout remains active while reading the response body', asy
   });
   t.mock.method(globalThis, 'fetch', async (_url, { signal }) => ({
     text: () => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => resolve('{}'), 100);
+      const timer = setTimeout(() => resolve('{}'), 5_000);   // far past the 10 ms limit, also on a busy machine
       signal.addEventListener('abort', () => {
         clearTimeout(timer);
         reject(new Error('response body timed out'));
