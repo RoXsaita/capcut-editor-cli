@@ -23,6 +23,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
+from path_batch import run_on_paths
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
@@ -82,8 +83,7 @@ def vision_helper():
 
 def run_vision(exe, paths, dual=True, languages="en-US,ar"):
     args = [str(exe), "--languages", languages] + (["--dual"] if dual else [])
-    r = subprocess.run(args, input="\n".join(str(p) for p in paths) + "\n",
-                       capture_output=True, text=True)
+    r = run_on_paths(args, paths)
     if r.returncode:
         raise TextUnavailable(f"the Vision helper failed: {r.stderr.strip()[-300:]}")
     out = {}
