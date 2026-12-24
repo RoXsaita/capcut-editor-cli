@@ -1662,7 +1662,7 @@ def _selftest_text(check):
     check("a one-letter misread is not the same caption", not xt.matches("حظ", "حط"))
     check("a short word is not 'inside' a URL", not xt.matches("chatgpt.com/c/6ac108a1q", "ChatGPT"))
     check("a close misread of a caption still matches", xt.matches("وعفل", "وعمل"))
-    said = [{"t0": 0, "t1": 1, "text": "كلود", "pos": [0, -0.6]}]   # the house caption line, 20% up
+    said = [{"t0": 0, "t1": 1, "text": "كلود", "pos": [0, -0.6]}]   # an old draft's line, 20% up
     title = {"text": "كلود", "conf": 1.0, "box": [400, 150, 260, 110]}
     caption = {"text": "كلود", "conf": 1.0, "box": [420, 1480, 240, 125]}
     sample = {"frame": 0, "t": 0.5, "lines": [title, caption], "faces": [[270, 780, 510, 510]]}
@@ -1683,8 +1683,8 @@ def _selftest_text(check):
     check("covering a readable number fails, a tiny one asks for a look", (over(38), over(24)) == ("FAIL", "UNKNOWN"))
     check("text above and below a face does not cover it", judged(title["box"], caption["box"])["layout.caption_over_face"] == "PASS")
     check("a caption on the face still fails", judged([300, 900, 480, 260])["layout.caption_over_face"] == "FAIL")
-    check("the house caption line is allowed in the bottom UI", judged(caption["box"])["layout.safe_zones"] == "PASS")
-    check("a caption lower than that still fails", judged([420, 1640, 240, 125])["layout.safe_zones"] == "FAIL")
+    check("the house caption line is clear of the bottom UI", judged([420, 1340, 240, 125])["layout.safe_zones"] == "PASS")
+    check("the old line, under the apps' text, fails", judged(caption["box"])["layout.safe_zones"] == "FAIL")
     if sys.platform != "darwin" or not shutil.which("swiftc"):
         check("Vision read (skipped: needs macOS and swiftc)", True)
         return
