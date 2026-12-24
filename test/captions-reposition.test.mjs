@@ -39,8 +39,17 @@ test('a centre word on a full face moves to the house line; a low word on a spli
   assert.equal(opCaptionsReposition(d).moved.length, 0, 'a second run moves nothing');
 });
 
+test('a word under the apps\' own text moves up, over a face, a scene or nothing', () => {
+  const d = doc([cap(1_000_000, -0.6), cap(2_000_000, -0.6)], { scene: [1_900_000, 1_000_000] });
+  assert.deepEqual(opCaptionsReposition(d).moved.map(m => m.position), [27, 27]);
+  const bare = doc([cap(1_000_000, -0.6)], { faces: [face(5_000_000, 1_000_000, 0)] });
+  assert.deepEqual(opCaptionsReposition(bare).moved.map(m => m.position), [27]);
+  const tall = doc([{ ...cap(1_000_000, -0.6), clip: { scale: { x: 2, y: 2 }, transform: { x: 0, y: -0.6 } } }]);
+  assert.equal(opCaptionsReposition(tall).unresolved.length, 1, 'a word too big for the line is reported');
+});
+
 test('a word already clear is left byte-identical', () => {
-  const d = doc([cap(1_000_000, -0.6), cap(6_000_000, 0)]);
+  const d = doc([cap(1_000_000, -0.46), cap(6_000_000, 0)]);
   const before = JSON.stringify(d);
   assert.equal(opCaptionsReposition(d).changed, 0);
   assert.equal(JSON.stringify(d), before);
@@ -92,7 +101,7 @@ test('reposition re-stamps an untouched track so an identical captions run stays
     const op = { op: 'captions', name: 'suheil', cues };
     applySpec(project, { version: 1, operations: [op] }, { forceRunning: true });
     const out = applySpec(project, { version: 1, operations: [{ op: 'captions-reposition' }] }, { forceRunning: true });
-    assert.equal(out.result[0].operations[0].moved.length, 1);
+    assert.equal(out.result[0].operations[0].moved.length, 2);
     const again = applySpec(project, { version: 1, operations: [op] }, { forceRunning: true });
     assert.equal(again.result[0].operations[0].unchanged, true);
     const d = loadProject(project).groups[0].doc;

@@ -311,9 +311,9 @@ Usage:
                                 auto-captions) for the new words in one transaction; without it a second
                                 caption layer refuses with CAPTION_CONFLICT. Redo captions with --replace,
                                 not restore
-                                --reposition re-derives positions after a layout change: only words on the
-                                face move (split → the seam, 50; full face → 20, or the highest of 5–19 that
-                                clears a punched-in face); keyframed words and words under a scene stay.
+                                --reposition re-derives positions: words on the face or under the apps' own text
+                                move (split → the seam, 67, or 50 in older drafts; elsewhere → 27, or 26 under
+                                a punched-in face); keyframed words stay.
                                 --clamp also trims a word that straddles a layout cut to the side holding
                                 ≥70% of it (≥80ms left), and shows a word only before or after a circle
                                 face that shrinks or grows passes over it (at least half the word stays;

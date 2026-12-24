@@ -41,6 +41,15 @@ test('only checks marked blocks stop an export, and a check that cannot run stop
   assert.deepEqual(blockingFailures('/x.mp4', { rulebook: book(['/no/such/command']) }).map(f => f.id), ['hidden']);
 });
 
+test('a blocking check gets the final file name, and may not ask for {captions}', () => {
+  const run = ['sh', '-c', 'test "$CAPCUTCTL_EXPORT_NAME" = final.mp4'];
+  assert.deepEqual(blockingFailures('/tmp/.stage-1.mp4', { name: 'final.mp4', rulebook: book(run) }), []);
+  const dir = temp(), file = path.join(dir, 'rulebook.json');
+  fs.writeFileSync(file, JSON.stringify({ version: 1, checks: [{ id: 'a', why: 'b', on: 'export', blocks: true, run: ['x', '{captions}'] }] }));
+  assert.throws(() => loadRulebook({ file }), /only known in the gate/);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('blocks is a boolean and belongs to an export check', () => {
   const dir = temp(), file = path.join(dir, 'rulebook.json');
   const write = check => fs.writeFileSync(file, JSON.stringify({ version: 1, checks: [{ id: 'a', why: 'b', run: ['true'], ...check }] }));

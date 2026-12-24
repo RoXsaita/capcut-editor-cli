@@ -341,9 +341,9 @@ export function circleMoveOverWord(doc, segment, context = captionContext(doc)) 
  * Caption words the platforms cover: their box reaches under the bottom text or into the top bar.
  * A word is about 160 px tall at scale 1 with its outline. Every track the gate calls captions counts.
  */
-export function captionsUnderPlatform(tracks, zones = []) {
-  const top = Math.max(0, ...zones.filter(z => z.y === 0 && z.w >= 1080).map(z => z.h));
-  const bottom = Math.min(1920, ...zones.filter(z => z.y > 0 && z.y + z.h >= 1920).map(z => z.y));
+export function captionsUnderPlatform(tracks, zones = null) {
+  const top = zones ? Math.max(0, ...zones.filter(z => z.y === 0 && z.w >= 1080).map(z => z.h)) : 290;
+  const bottom = zones ? Math.min(1920, ...zones.filter(z => z.y > 0 && z.y + z.h >= 1920).map(z => z.y)) : 1500;
   const out = [];
   for (const track of tracks) {
     for (const segment of track.segments || []) {
@@ -359,11 +359,11 @@ const CLAMP_SHARE = 0.7;
 const CLAMP_MIN_S = 0.08;
 
 /**
- * Re-derive caption positions after the layout changed under them. Only words on the face
- * move: a split face takes the seam, a full face the line under the chin (27, else 26). Lower is
+ * Re-derive caption positions after the layout changed under them. Only words on the face or under
+ * the platform's own text move: a split face takes the seam, a full face the line under the chin (27, else 26). Lower is
  * under the platform's own text, so a punched-in face that leaves no room is reported: move the
- * face up or zoom less. Words with position keyframes and words
- * under a full-frame scene are left alone. `clamp` trims a word that straddles a layout cut
+ * face up or zoom less. Words with position keyframes, and words over a full-frame scene that the
+ * platforms do not cover, are left alone. `clamp` trims a word that straddles a layout cut
  * to the side that holds ≥70% of it, when ≥80ms remain; without it the word is reported.
  * `clamp` also shows a word only before or after a moving circle face passes over it, when at
  * least half of the word and 120ms remain. A shorter word goes to another house line (67, 50 or 27)
@@ -376,12 +376,18 @@ export function opCaptionsReposition(doc, op = {}, context = {}) {
   const moved = [], unresolved = [], straddling = [], trimmed = [], keyframed = [], underMove = [];
   const settle = segment => {
     const place = captionPlacement(doc, segment, ctx);
-    if (!place || place.covered || !place.onFace) return;
-    const position = clearPosition(place);
-    if (position == null) { unresolved.push({ t: r2(place.t), layout: place.layout, scale: place.scale }); return; }
+    const onFace = place && !place.covered && place.onFace;
+    if (!onFace && !captionsUnderPlatform([{ segments: [segment] }]).length) return;
+    const free = !place || place.covered || coveringLayout(doc, place.t, { track: { segments: [place.face] } }) === 'circle';
+    const position = free && !onFace ? HOUSE_POSITION : clearPosition(place);
+    const lands = position != null && { ...segment, clip: { ...segment.clip, transform: { y: yOf(position) } } };
+    if (!lands || captionsUnderPlatform([{ segments: [lands] }]).length) {
+      unresolved.push({ t: r2(place?.t ?? startS(segment)), layout: place?.layout ?? 'none', scale: place?.scale ?? null });
+      return;
+    }
     segment.clip ||= {};
     segment.clip.transform = { ...(segment.clip.transform || { x: 0 }), y: yOf(position) };
-    moved.push({ t: r2(startS(segment)), layout: place.layout, from: r2(place.y), to: yOf(position), position });
+    moved.push({ t: r2(startS(segment)), layout: place?.layout ?? 'none', from: r2(place?.y ?? segment.clip?.transform?.y ?? 0), to: yOf(position), position });
   };
   for (const track of tracks) {
     const marker = stampState(doc, track);

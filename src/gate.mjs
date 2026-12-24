@@ -503,7 +503,7 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
     : 'captions clear of the face');
   const under = captionsUnderPlatform((doc.tracks || []).filter(t => isCaptionTrack(doc, t)), profile.safeZones?.forbidden).filter(c => c.t < end);
   add('caption-safe', 'FAIL', !under.length, under.length
-    ? `${under.length} caption(s) under the apps' own text, first at ${under.slice(0, 4).map(c => `${c.t}s (centre y ${c.y}, ${c.where})`).join(', ')}: keep positions 26-81, house line 27`
+    ? `${under.length} caption(s) under the apps' own text, first at ${under.slice(0, 4).map(c => `${c.t}s (centre y ${c.y}, ${c.where})`).join(', ')}: keep positions 26-81, house line 27 — capcutctl captions --reposition --project NAME`
     : 'captions clear of the platform UI');
   const snaps = openingSnaps(doc).filter(x => x.t < end);
   add('opening-snap', 'FAIL', !snaps.length, snaps.length

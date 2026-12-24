@@ -62,7 +62,7 @@
       return { thumbs, picked: p.picked || [4, 7, 9] };
     },
     draw(ctx, t, p, s, K) {
-      const { E, prog, W } = K, c = ctx, D = DUR(p), bandH = p.band === 'full' ? K.H : 960;
+      const { E, prog, W } = K, c = ctx, D = DUR(p), bandH = p.band === 'full' ? K.H : 640;
       const pct = v => v * D;
       c.save(); c.beginPath(); c.rect(0, 0, W, bandH); c.clip();
 
@@ -71,9 +71,13 @@
       let g = c.createRadialGradient(700, 470, 40, 700, 470, 720);
       g.addColorStop(0, '#34343a'); g.addColorStop(0.55, '#1c1c20'); g.addColorStop(1, '#101012');
       c.fillStyle = g; c.fillRect(0, 0, W, bandH);
-      g = c.createLinearGradient(0, 760, 0, 960);
+      const desk = p.band === 'full' ? 760 : 484;
+      g = c.createLinearGradient(0, desk, 0, desk + 200);
       g.addColorStop(0, `rgba(${255},255,255,.075)`); g.addColorStop(0.12, `rgba(${255},255,255,.025)`); g.addColorStop(1, `rgba(${0},0,0,.25)`);
-      c.fillStyle = g; c.fillRect(0, 760, W, 200);
+      c.fillStyle = g; c.fillRect(0, desk, W, 200);
+
+      // the drawing is laid out 690 px high; the top third of a split shows all of it, a little smaller
+      if (p.band !== 'full') { c.translate(97, -139); c.scale(0.82, 0.82); }
 
       // a slow push, the whole picture breathing in
       const push = 1 + 0.045 * E.inOutCubic(prog(t, 0, D));

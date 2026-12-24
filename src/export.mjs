@@ -148,9 +148,9 @@ export function reviewCopy(video, duration) {
     '-maxrate', `${rate}k`, '-bufsize', `${rate}k`, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], 600000);
   return out;
 }
-async function blockers(video, projectDir, args) {
+async function blockers(video, projectDir, args, name) {
   const { blockingFailures } = await import('./rulebook.mjs');
-  try { return blockingFailures(video, { projectDir, file: args.rulebook || null }); }
+  try { return blockingFailures(video, { projectDir, name, file: args.rulebook || null }); }
   catch (error) { return [{ id: 'rulebook', message: error.message }]; }
 }
 
@@ -207,7 +207,7 @@ export async function exportProject(projectDir, args) {
   const temp = path.join(path.dirname(out), `.${stageName}.mp4`);
   fs.copyFileSync(staged, temp, fs.constants.COPYFILE_EXCL);
   // A rulebook check with `blocks: true` stops the file here, with or without the gate.
-  if (!args.noRulebook) blockExport(temp, out, await blockers(temp, projectDir, args), () => fs.unlinkSync(staged));
+  if (!args.noRulebook) blockExport(temp, out, await blockers(temp, projectDir, args, path.basename(out)), () => fs.unlinkSync(staged));
   if (args.overwrite) fs.renameSync(temp, out);
   else {
     try { fs.linkSync(temp, out); }
