@@ -167,18 +167,20 @@ export async function transparentPage(page) {
 }
 
 /**
- * One frame, painted from an empty canvas. Chromium repaints only what changed and keeps edge pixels
- * of the frame before, so the graphic is taken off the page for one painted frame first: seek(t)
- * resolves once Chrome has painted, hidden and then shown.
+ * Put frame `t` on screen, painted from an empty canvas. Chromium repaints only what changed and
+ * keeps edge pixels of the frame before, so the graphic is taken off the page for one painted frame
+ * first: seek(t) resolves once Chrome has painted, hidden and then shown.
  */
+const paintFrame = (page, t) => page.evaluate(async time => {
+  const { style } = document.getElementById('mg-root');
+  style.display = 'none';
+  await window.__mograph.seek(time);
+  style.display = '';
+  await window.__mograph.seek(time);
+}, t);
+
 async function shoot(page, box, t) {
-  await page.evaluate(async time => {
-    const { style } = document.getElementById('mg-root');
-    style.display = 'none';
-    await window.__mograph.seek(time);
-    style.display = '';
-    await window.__mograph.seek(time);
-  }, t);
+  await paintFrame(page, t);
   return page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h }, type: 'png' });
 }
 
@@ -397,7 +399,7 @@ export async function previewSheet({ template, params = {}, times = null, out, b
     const list = times || [0.1, 0.35, 0.6, 0.9].map(f => Math.min(meta.duration - 1 / meta.fps, f * meta.duration));
     const shots = [];
     for (const [i, t] of list.entries()) {
-      await page.evaluate(time => window.__mograph.seek(time), t);
+      await paintFrame(page, t);
       const file = path.join(tmp, `f${String(i).padStart(3, '0')}.png`);
       await page.screenshot({ path: file, type: 'png' });
       shots.push(file);
