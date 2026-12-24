@@ -218,7 +218,11 @@ test('split-screen writes the exact measured geometry and a seam bar', () => {
     assert.ok(bar, 'seam bar segment exists');
     assert.deepEqual(bar.target_timerange, subject.target_timerange);
     assert.equal(bar.clip.scale.x, 1.8272246516061672);
-    assert.equal(bar.clip.transform.y, -0.2702936097);
+    assert.equal(bar.clip.transform.y, -0.359375);
+    // The bar is an outlined box: its top edge is the seam, its bottom edge must stay off the canvas.
+    const half = 579.5 * bar.clip.scale.y / 0.7521039538453399, centre = 960 - 960 * bar.clip.transform.y;
+    assert.ok(Math.abs(centre - half - 640) < 1, 'top edge on the seam');
+    assert.ok(centre + half > 1950, 'bottom edge below the canvas');
   }
 });
 
