@@ -180,6 +180,18 @@ test('one frame captured again and again on a busy machine is always the same pi
   assert.equal(pictures.size, 1, `${pictures.size} different pictures of one frame`);
 });
 
+test('a frame never depends on the frames shot before it: forward and reversed runs match', async t => {
+  const env = await sharedBrowser();
+  if (env.skip) { t.skip(env.skip); return; }
+  // Consecutive frames, because that is where a partial repaint keeps pixels of the frame before.
+  const { params } = CASES['cta-card'];
+  const times = Array.from({ length: 30 }, (_, i) => i / FPS);
+  const [forward, reversed] = await Promise.all([times, [...times].reverse()].map(list =>
+    renderFrames({ template: 'cta-card', params, times: list, profile })));
+  const differ = times.map((_, i) => i).filter(i => !forward.frames[i].equals(reversed.frames[times.length - 1 - i]));
+  assert.deepEqual(differ, [], 'frames that changed with the order');
+});
+
 // ---- the crop holds everything painted -------------------------------------------------------
 /** RGBA pixels of an 8-bit, non-interlaced PNG (what Chromium screenshots over a transparent page). */
 function decodePng(buffer) {

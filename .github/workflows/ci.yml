@@ -55,7 +55,9 @@ jobs:
       # shell out, and the cut.recut suite builds genuine media to validate against. Without
       # this the suite skips itself rather than failing, so install it and actually run it.
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       # mograph renders HTML/JS graphics in headless Chromium; its tests skip without a
       # browser, and this job allows no skips, so install one.
@@ -80,7 +82,8 @@ jobs:
 
   quality:
     name: Python and shell quality
-    runs-on: ubuntu-latest
+    # Pinned like the node job: a new ubuntu-latest must not turn main red on its own.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out source
@@ -128,7 +131,9 @@ jobs:
 
       # The X-ray self-test builds and measures real media, so it needs ffmpeg like the node job.
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Run X-ray self-tests
         run: python tools/xray.py selftest

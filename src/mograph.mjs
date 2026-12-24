@@ -166,8 +166,19 @@ export async function transparentPage(page) {
   await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
 }
 
+/**
+ * One frame, painted from an empty canvas. Chromium repaints only what changed and keeps edge pixels
+ * of the frame before, so the graphic is taken off the page for one painted frame first: seek(t)
+ * resolves once Chrome has painted, hidden and then shown.
+ */
 async function shoot(page, box, t) {
-  await page.evaluate(time => window.__mograph.seek(time), t);
+  await page.evaluate(async time => {
+    const { style } = document.getElementById('mg-root');
+    style.display = 'none';
+    await window.__mograph.seek(time);
+    style.display = '';
+    await window.__mograph.seek(time);
+  }, t);
   return page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h }, type: 'png' });
 }
 
