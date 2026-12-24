@@ -168,8 +168,20 @@ test('every template renders deterministically inside the safe zones', { concurr
   })));
 });
 
+test('one frame captured again and again on a busy machine is always the same picture', async t => {
+  const env = await sharedBrowser();
+  if (env.skip) { t.skip(env.skip); return; }
+  // cta-card at frame 2 has a rounded edge that two different repaints antialias differently, so it
+  // shows a capture that raced a repaint (transparentPage in src/mograph.mjs).
+  const { params } = CASES['cta-card'];
+  const runs = await Promise.all(Array.from({ length: 6 }, () => renderFrames({
+    template: 'cta-card', params, times: Array(8).fill(TIMES[0]), profile })));
+  const pictures = new Set(runs.flatMap(r => r.frames).map(f => f.toString('base64')));
+  assert.equal(pictures.size, 1, `${pictures.size} different pictures of one frame`);
+});
+
 // ---- the crop holds everything painted -------------------------------------------------------
-/** RGBA pixels of an 8-bit, non-interlaced PNG (what Chromium screenshots with omitBackground). */
+/** RGBA pixels of an 8-bit, non-interlaced PNG (what Chromium screenshots over a transparent page). */
 function decodePng(buffer) {
   let pos = 8, width = 0, height = 0, type = 0, depth = 0;
   const idat = [];

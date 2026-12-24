@@ -155,9 +155,20 @@ const frameTimes = (duration, fps) => {
   return Array.from({ length: count }, (_, i) => i / fps);
 };
 
+/**
+ * Make a page's own background transparent for as long as it is open; screenshots then keep alpha.
+ * Call it before the first frame, and never pass `omitBackground` to `page.screenshot`: that turns
+ * the background off and on again around every capture, each switch repaints the page, and on a busy
+ * machine the capture can catch either repaint, so one frame gets two different sets of edge pixels.
+ */
+export async function transparentPage(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+}
+
 async function shoot(page, box, t) {
   await page.evaluate(time => window.__mograph.seek(time), t);
-  return page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h }, omitBackground: true, type: 'png' });
+  return page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h }, type: 'png' });
 }
 
 // The muxer is named, not inferred: the encoder writes `<file>.partial` and renames it.
@@ -309,6 +320,7 @@ export async function renderMograph({ template, params = {}, out, format = 'pror
       fail('MOGRAPH_FORMAT', `${template} animates more than a pop or slide; render it as prores.`);
     }
     if (checkBox) await checkBox(box, meta);
+    await transparentPage(page);
     const rate = meta.fps;
     let file;
     let frames = 1;
@@ -335,6 +347,7 @@ export async function renderFrames({ template, params = {}, times, profile = loa
   const browser = await launch(playwright);
   try {
     const { page, meta, box } = await openTemplate(browser, template, params, { profile, fps });
+    await transparentPage(page);
     const list = times || frameTimes(meta.duration, meta.fps);
     const frames = [];
     for (const t of list) frames.push(await shoot(page, box, t));
