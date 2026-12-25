@@ -77,7 +77,7 @@ export function isStillImage(file) {
 
 /**
  * A still's upright size. Phones store portrait shots as landscape pixels plus EXIF
- * Orientation 5-8; CapCut records the rotated size (Broken Chair.jpg: 4000x3000 + 6 → 3000x4000).
+ * Orientation 5-8; CapCut records the rotated size (4000x3000 + 6 → 3000x4000).
  */
 function probeStill(file) {
   const out = JSON.parse(execFileSync('ffprobe', [
@@ -105,7 +105,7 @@ export function probeMedia(file) {
     const [width, height, duration] = [Number(stream.width), Number(stream.height), Number(out.format?.duration)];
     if (!width || !height || !duration) throw new Error('incomplete probe');
     // Phone video stores landscape pixels plus a ±90° display matrix; CapCut records the
-    // upright size (WOW-Website IMG_0192.MOV: 1920x1080 at -90 → 1080x1920).
+    // upright size (1920x1080 at -90 → 1080x1920).
     const rotation = Math.abs(Number((stream.side_data_list || []).find(s => s.rotation != null)?.rotation || 0)) % 180;
     const turned = rotation === 90;
     return { width: turned ? height : width, height: turned ? width : height, duration: Math.round(duration * 1e6) };
@@ -128,6 +128,9 @@ export function probeMedia(file) {
  * CapCut-owned defaults left. Nothing is invented here either — it was harvested, then
  * stripped.
  */
+const throwaway = [];
+process.once('exit', () => { for (const dir of throwaway) fs.rmSync(dir, { recursive: true, force: true }); });
+
 function materialiseBlankTemplate() {
   const skeleton = loadPreset('blank-draft');
   const doc = clone(skeleton);
@@ -136,6 +139,7 @@ function materialiseBlankTemplate() {
   const timelineId = uuid();
   doc.id = timelineId;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-blank-'));
+  throwaway.push(dir);
   const write = (target, value) => {
     fs.mkdirSync(target, { recursive: true });
     for (const file of LIVE_FILE_NAMES) fs.writeFileSync(path.join(target, file), stableJson(value));

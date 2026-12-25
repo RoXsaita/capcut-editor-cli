@@ -1,6 +1,6 @@
 {
  "version": 1,
- "source": "measured from Hermes-agent, Higgsfield Refund, Content System and IKEA Refund",
+ "source": "measured from four hand-cut projects",
  "rules": {
   "sfxLeadSeconds": 0.14,
   "note": "the sound starts BEFORE the visual: median lead measured at 0.14s across 20 paired cuts",

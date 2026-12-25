@@ -191,7 +191,7 @@ function shotChanged(a, b) {
 /**
  * Cuts the VIEWER can see: B-roll shot change or layout class change.
  * An A-roll splice over an unchanged files list is not a picture change —
- * decorating those is what made grok-build-final feel machine-made.
+ * decorating those is what made an early edit feel machine-made.
  */
 export function pictureChanges(doc, { minGap = 0.9, track = null, projectDir = null } = {}) {
   const principal = optionalPrincipal(doc, track);
@@ -383,7 +383,7 @@ function sweepOwned(doc, owned) {
 }
 
 /**
- * Instantiated from a real CapCut audio segment (Hermes-agent), not invented. An audio
+ * Instantiated from a real CapCut audio segment, not invented. An audio
  * clip references speeds / placeholder_infos / beats / sound_channel_mappings /
  * vocal_separations — there is no audio_fades key, and guessing one produces a segment
  * CapCut will not play.
@@ -436,7 +436,7 @@ function isLayoutOrPlate(doc, segment, videos = videosById(doc)) {
 /**
  * The principal track — the one a transition must ride.
  *
- * Measured from Hermes-agent: all 9 of its transitions sit on the talking head, none
+ * Measured from a hand-cut edit: all 9 of its transitions sit on the talking head, none
  * anywhere else. That track is gapless, starts at zero, and sits above the B-roll so
  * the whole frame wipes together.
  *
@@ -720,7 +720,7 @@ export function planPolish(doc, opts = {}) {
     // A layout change gets a sweep, but ALTERNATE the two sweeps. `sweep` used to be exempt
     // from the never-twice-running rule below, and a video whose every scene changes layout
     // then got the identical Horizontal Triptych + Woosh on every cut — 18 of 24 seams in
-    // GrokBuild-20260825. Identical seams are the loudest tell that a machine made the edit.
+    // one edit. Identical seams are the loudest tell that a machine made the edit.
     if (layoutChange(c.t)) name = ['sweep', 'sweepL'][sweepAlt++ % 2];
     else { name = rotate[rot++ % rotate.length]; }
     if (name === prev) name = name === 'sweep' ? 'sweepL'
@@ -1266,8 +1266,8 @@ export function opSfxPlace(doc, op = {}, context = {}) {
 }
 
 /**
- * First seconds are full-face with nothing on screen. His recut of the Hermes Telegram
- * open replaced that with split-screen proof. Flag it; do not invent the B-roll.
+ * First seconds are full-face with nothing on screen. A recut by hand of one
+ * such open replaced that with split-screen proof. Flag it; do not invent the B-roll.
  */
 export function coldOpen(doc, { seconds = 5, projectDir = null } = {}) {
   const principal = optionalPrincipal(doc, null);
@@ -1290,7 +1290,7 @@ export function coldOpen(doc, { seconds = 5, projectDir = null } = {}) {
 
 /**
  * How lopsided is the seam vocabulary? His hand-cut projects keep any one transition under
- * ~45% of cuts (Hermes-agent 4/9, Higgsfield 2/6); the unaided CLI hit 18/24 on one name.
+ * ~45% of cuts (4 of 9 and 2 of 6 in two of them); the unaided CLI hit 18/24 on one name.
  * Reported, never enforced — a short video legitimately has few cuts to vary.
  */
 export function seamVariety(plan) {
@@ -1366,7 +1366,7 @@ export function opPolish(doc, op, context = {}) {
   const lane = op.noSfx ? null : ensureAudioTrack(doc, 'polish-sfx');
 
   // Every transition rides the principal track, and the principal track gets sliced to
-  // make room. This is the Hermes-agent rule: the transition belongs to the layer above
+  // make room. This is how a hand cut does it: the transition belongs to the layer above
   // the B-roll so the whole frame wipes together, and it needs a clip on *both* sides —
   // a transition on a segment with nothing after it is silently discarded by CapCut.
   const principal = op.noTransitions ? null : principalTrack(doc, op.track ?? null);

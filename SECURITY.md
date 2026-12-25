@@ -51,6 +51,6 @@ Install the declared requirements in a project environment and keep them current
 .venv/bin/python -m pip install --upgrade -e .
 ```
 
-Pillow 12.3.0 or newer is required for the image decoder security fixes documented
-in its [release notes](https://pillow.readthedocs.io/en/stable/releasenotes/12.3.0.html).
+Pillow 13.0.0 or newer is required for the security fixes documented in its
+[release notes](https://pillow.readthedocs.io/en/stable/releasenotes/index.html).
 Keep ffmpeg and CapCut updated separately; neither is bundled by this repository.
