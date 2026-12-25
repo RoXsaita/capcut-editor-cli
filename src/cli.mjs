@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadEnv } from './env.mjs';
 import { profileValue } from './profile.mjs';
 import { pythonForTool } from './python.mjs';
+import { assertPortraitWindow, splitScale } from './layouts.mjs';
 import {
   CapcutError,
   DEFAULT_ROOT,
@@ -22,6 +23,7 @@ import {
   loadWorkingDoc,
   preflight,
   preservedRange,
+  projectName,
   listProjects,
   capcutStatus,
   closeCapcut,
@@ -42,29 +44,35 @@ Usage:
   capcutctl version
   capcutctl cut VIDEO [--keep 0,2-9|--drop 1,7] [--order 0,2,3] [--trim-beat ID:out=-1.16]
                       [--recover-beat ID:out=0.8]
-                      [--review decisions.json] [--project NAME] [--into PROJECT|--in-place] [--lang ar]
+                      [--review decisions.json] [--project NAME] [--into PROJECT|--in-place] [--lang CODE]
                       — talking-head cleanup and reviewed A-roll assembly. Use --order
                         for an exact kept-beat permutation, --trim-beat for safe inward
                         acoustic trims, opt-in word/acoustic outward recovery, or --review
                         for a source-tokened decision file.
                         --into recuts an existing project transactionally.
+                        --lang is any Whisper language code (en, ar, pl, …). Without it Whisper
+                        finds the language itself; name it when the speech mixes two.
   capcutctl qa --project NAME [--times 3,9,15|--at-cuts|--at-scenes|--at-broll]
-               [--guide 960] [--sheet] [--label L] [--cut-window S]
+               [--guide 960] [--sheet] [--label L] [--cut-window S] [--captions]
                       — targeted native-resolution pixel QA; --at-cuts samples both
-                        sides of each cut. --preview is a separate streamed proxy job
+                        sides of each cut. --captions draws the caption words where they will
+                        stand; CapCut draws them itself, so its look can differ a little.
+                        --preview is a separate streamed proxy job
                         and cannot be combined with selectors, --times, --sheet, or --expect.
   capcutctl find ["agent running"] --media FILE [--shows|--says|--moments] [--focus APP]
                  [--context] [--refresh] [--min-score N] [--boxes]
                  [--region chat|canvas|toolbar|any] [--kind action|any]
                       — when is it on screen / when was it said / when did anything happen.
-                        --moments reads an rl2 take's own sidecars; search a plain recording with --shows.
+                        --shows works on every recording: the first search reads its text and keeps it,
+                        --refresh reads it again. --moments needs a take of the rl2 screen recorder,
+                        which writes a list of the screen's changes beside the video.
                         --boxes prints per-word OCR geometry kept in the index.
                         --region filters those boxes: toolbar = static top/bottom strips,
                         chat = a side column of uniform line-height (scrolling mask column),
                         canvas = the changing 2D app surface. Default any (output unchanged).
                         --kind action prefers canvas/toolbar hits over chat that only describes
                         the thing; implied when the query contains a verb like click/tap/hit.
-  capcutctl xray scan VIDEO [--project NAME] [--out DIR] [--json] [--no-text] [--speech [--lang ar]] [--jev]
+  capcutctl xray scan VIDEO [--project NAME] [--out DIR] [--json] [--no-text] [--speech [--lang CODE]] [--jev]
                       — measure every frame and audio sample of a real export: an exact
                         frame ledger, PASS/FAIL/UNKNOWN/NOTE/NOT CHECKED verdicts, score.txt,
                         overview sheets and a ranked queue of windows to look at. Exit 1 on FAIL.
@@ -176,7 +184,7 @@ Usage:
                         so those edits are never overwritten. Stages live in $CAPCUTCTL_STAGE_DIR
                         (default ~/.capcutctl/stage).
   capcutctl variant --project NAME --hooks hooks.json [--hook ID] | --src IN-OUT [--name NEW]
-                    [--opening S] [--words FILE] [--lang ar] [--no-gate] [--dry-run] [--force-running] [--json]
+                    [--opening S] [--words FILE] [--lang CODE] [--no-gate] [--dry-run] [--force-running] [--json]
                       — duplicate a signed-off project under a unique name with another hook: the face
                         source window IN-OUT replaces the opening (up to the first cut, or --opening S),
                         the body shifts, opening graphics / frames / scenes are re-timed, the hook's
@@ -228,6 +236,7 @@ Usage:
                     [--from SCALE] [--to SCALE] [--hold 1.6] [--ramp 0.2] [--clear] [--plan]
                     [--focus X,Y,W,H] [--viewport X,Y,W,H] [--no-ease] [--ease] [--ease-position]
                     focus uses source pixels; viewport uses canvas pixels. Default: current scale ×1.15.
+                    The camera pushes in, holds and goes back; --hold 0 pushes in and stays to the clip's end.
                     Camera moves are EASED BY DEFAULT: harvested FreeCurveInOut on ScaleX/ScaleY,
                     and on PositionX/Y wherever position keys are written (--focus, a split mask
                     holding its seam, a linked screen frame). --no-ease restores Line; --ease and
@@ -247,14 +256,19 @@ Usage:
                       pace / punch / ramp ops that would realise a place.
                       Intended loop: match → review flags → match --apply
                       (or hand-edit shots.json then match --apply --shots shots.json).
+                    By hand a shot needs "decision": "place", "media", "timeline": {"start", "end"}
+                    and "source": {"in", "out"}. A portrait window goes into the framed card, a
+                    landscape recording into the split.
                       Weak matches stay on the face (flag/none) and are never placed wrong.
                       "No B-roll" is a valid answer.
   capcutctl verify-shots --project NAME [--shots shots.json] [--out DIR] [--json]
                     — blind before / action / after strip + SUPPORTED / CONTRADICTED /
                       INSUFFICIENT. A deterministic baseline runs in-process. prompt.md
                       per shot is for a fresh agent in the session (no API billing) to
-                      second-guess from the strip alone. CONTRADICTED exits non-zero and
-                      blocks the build; INSUFFICIENT flags only. Never writes the draft.
+                      second-guess from the strip alone. It compares the words of the sentence
+                      with the words on the screen, half a second around the start of the shot,
+                      so it can be wrong: look at strip.png of a CONTRADICTED shot (exit 1), then
+                      keep the shot or change it. Never writes the draft.
   capcutctl punch   --project NAME --on TEXT --segment ID|--at T|--word TEXT [--words FILE] [--track NAME|N] [--segments ID]
                     [--kind click|result] [--zoom 1.6] [--hold auto|S] [--ramp 0.2]
                     [--no-ease] [--ease] [--ease-position] [--plan] [--dry-run]
@@ -315,9 +329,12 @@ Usage:
                                 logo.reveal: the measured 0.13s pop with its pop cue. --glow is the
                                 halo pop; --motion RECIPE (experimental native recipe) is opt-in.
   capcutctl captions            --project NAME_OR_PATH [--cues FILE.json] [--script FILE.txt]
-                                [--track NAME|N] [--name ID] [--lang ar] [--replace] [--restyle]
+                                [--track NAME|N] [--name ID] [--lang CODE] [--replace] [--restyle]
                                 [--reposition] [--clamp] [--dry-run]
                                 one editable text clip for each spoken word, heard in the edited voice
+                                --lang is a Whisper language code; without it, the language that cut heard
+                                the text goes once to a small language model, through your own codex or claude
+                                command, for typing errors; CAPCUTCTL_CAPTION_TEXT_CHAIN=off keeps it here
                                 --cues imports existing timeline-time cues; --dry-run without cues prints a plan
                                 the report has the text to read and the file where you correct a word; with that
                                 file each word stays at the time and the place that it has on the timeline now
@@ -368,6 +385,7 @@ Usage:
                         seams, music aligned to the graphics, loudness, duck, then the gate.
                         Graphics anchor to SOURCE words, so a recut rebuilds exactly; an
                         unchanged plan on an unchanged cut is a no-op. Exit 1 when the gate fails.
+                        --dry-run checks the plan: it says what would stand where, without the gate.
                         Prints one line per stage, then the gate; --json has the whole record.
                         Replaced graphics, pops and seam cues keep their hand-set volume and fade.
                         Loudness holds the mix true peak at or under profile sound.peak by
@@ -504,9 +522,10 @@ starts from an empty timeline.
 
 The origin contract — every frame stays editable in CapCut:
   Enforced by add, replace-media, layout screen, and new --media.
-  Media is refused when its framing was baked in before import (a file exactly half the
-  canvas is a crop, not a capture) or when it comes from a temp/scratchpad directory (the
-  origin recorded in media-map.json would be a dead link). Crop, pan and zoom with
+  Media is refused when its framing was baked in before import (a file as big as the top
+  third or a half of the canvas is a crop, not a capture) or when it comes from a
+  temp/scratchpad directory (the origin recorded in media-map.json would be a dead link;
+  a project that lies in such a directory itself is free of this rule). Crop, pan and zoom with
   "layout broll --row" / "layout screen" on the FULL-frame source instead — those write
   clip.scale + clip.transform, which the human can still drag.
     --generated              a rendered asset with no editable original (Remotion, AE)
@@ -736,9 +755,23 @@ function byKind(issues) {
 
 // `--json` was typed: the caller wants the record and not the short form.
 let WHOLE = false;
-/** A write checks the project before and after: 100 KB of warnings on a real one. With `--json` it prints each of them. */
+/** CapCut keeps two live copies of a project and a write does the same to both: say it once. */
+function oncePerCopy(rows, key) {
+  const { [key]: first, ...what } = rows[0], same = JSON.stringify(what);
+  const others = rows.slice(1).map(({ [key]: name, ...rest }) => (JSON.stringify(rest) === same ? name : null));
+  return others.length && !others.includes(null) ? [{ [key]: first, alsoIn: others, ...what }] : rows;
+}
+
+/**
+ * What a write says, without what it says twice. A write checks the project before and after: that
+ * was 100 KB of warnings on a real one. With `--json` it prints each of them.
+ */
 function shortReport(key, value) {
   if (key === 'validation' && Array.isArray(value)) return byKind(value);
+  if (key === 'result' && Array.isArray(value) && value[0]?.group) return oncePerCopy(value, 'group');
+  if (key === 'durations' && Array.isArray(value) && value[0]?.name) return oncePerCopy(value, 'name');
+  // `changedGroups` says it: these are its files, their backups and our own notes.
+  if ((key === 'documents' || key === 'changedFiles') && this.changedGroups) return undefined;
   if (key !== 'postDoctor' || !value?.issues) return value;
   const said = new Set((this.validation || []).map(item => item.code));
   return { errors: value.errors, warnings: value.warnings, issues: byKind(value.issues.filter(item => !said.has(item.code))) };
@@ -862,13 +895,7 @@ export function buildScreenLayoutSpec({
   if (mediaDuration != null && (!Number.isFinite(Number(mediaDuration)) || Number(mediaDuration) <= 0)) {
     throw new CapcutError('layout screen has an invalid media duration.', { code: 'BAD_MEDIA_DURATION', exitCode: 2 });
   }
-  if (width != null && height != null && Number(width) / Number(height) > 1) {
-    // The indigo card is for portrait window captures; the op refuses too, this is earlier.
-    throw new CapcutError(`layout screen: ${width}x${height} is a landscape capture; the indigo card is for portrait `
-      + 'window captures (rl2 720x1050). Frame a landscape capture natively in the split instead: '
-      + 'capcutctl layout broll --at SECONDS --track N --row R --scale S.',
-      { code: 'SCREEN_NEEDS_PORTRAIT_WINDOW', exitCode: 2, details: { width: Number(width), height: Number(height) } });
-  }
+  assertPortraitWindow(width, height);   // the op refuses too, this is earlier
   if (mediaDuration != null && src + srcDur > Number(mediaDuration) / 1e6 + 0.001 + 1e-6) {
     throw new CapcutError('layout screen source window exceeds the probed media duration.', {
       code: 'BAD_SOURCE_WINDOW', exitCode: 2,
@@ -1080,7 +1107,10 @@ export function rawValueArg(argv, flag) {
   }
   return null;
 }
-const rawProjectArg = argv => rawValueArg(argv, '--project');
+
+/** `argv` without these value flags and their values. */
+const withoutValueArgs = (argv, ...flags) => argv.filter((arg, i) => !flags.includes(arg) && !flags.includes(argv[i - 1])
+  && !flags.some(flag => arg.startsWith(`${flag}=`)));
 
 function runPython(interpreter, script, args, env = {}) {
   return new Promise((resolve, reject) => {
@@ -1269,16 +1299,16 @@ export async function main(argv, dependencies = {}) {
     // The argv goes in because some requirements are flag-triggered: find.py only imports
     // frame_qa, and so only needs NumPy and Pillow, when --strip asks for a contact sheet.
     const python = pythonForTool(tool, { argv: argv.slice(1) });
-    // qa and X-ray read the edit range off the draft; hand them the live one.
-    let rangeEnv = command === 'cut' ? ctaPatternEnv() : {};
-    const projectArg = (command === 'qa' || command === 'xray') ? rawProjectArg(argv) : null;
-    if (projectArg && !argv.includes('--help') && !argv.includes('-h')) {
-      const rawRoot = rawValueArg(argv, '--root');
-      try { rangeEnv = contentRangeEnv(resolveProject(projectArg, rawRoot ? path.resolve(rawRoot) : DEFAULT_ROOT)); }
-      catch { rangeEnv = {}; }
+    let toolArgs = argv.slice(1), env = command === 'cut' ? ctaPatternEnv() : {};
+    const project = (command === 'qa' || command === 'xray') ? rawValueArg(argv, '--project') : null;
+    if (project && !argv.includes('--help') && !argv.includes('-h')) {
+      // The tool gets the folder, not the name: which copy it is (live or staged) is decided in one place.
+      const root = rawValueArg(argv, '--root'), projectDir = resolveProject(project, root ? path.resolve(root) : DEFAULT_ROOT);
+      toolArgs = [...withoutValueArgs(toolArgs, '--project', '--root'), '--project', projectDir];
+      env = contentRangeEnv(projectDir);
     }
     let status;
-    try { status = await runPython(python.executable, script, argv.slice(1), rangeEnv); }
+    try { status = await runPython(python.executable, script, toolArgs, env); }
     catch (error) { throw new CapcutError(`could not run ${script}: ${error.message}`, { exitCode: 2 }); }
     process.exitCode = status;
     return;
@@ -1612,17 +1642,17 @@ export async function main(argv, dependencies = {}) {
     const { premultiplyFile, projectAlphaLeaks } = await import('./alpha.mjs');
     const files = args._.slice(1);
     if (!files.length && !args.project) throw new CapcutError('alpha takes FILE… or --project NAME.', { exitCode: 2 });
-    let targets = files.map(f => path.resolve(f));
+    let targets = files.map(f => path.resolve(f)), dir = null;
     for (const file of targets) if (!fs.existsSync(file)) throw new CapcutError(`no such media: ${file}`, { code: 'MEDIA_MISSING', exitCode: 2 });
     if (args.project) {
       const { resolveMediaPath } = await import('./core.mjs');
-      const dir = resolveProject(args.project, root);
+      dir = resolveProject(args.project, root);
       if (isStageDir(dir)) args.forceRunning = true;
       const { leaks, unchecked } = projectAlphaLeaks(await loadWorking(dir), dir, { resolve: resolveMediaPath });
       for (const u of unchecked) process.stderr.write(`note: not checked: ${path.basename(u.file)} (${u.reason})\n`);
       targets.push(...leaks.map(l => l.file));
     }
-    if (!args.dryRun && !args.check) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+    if (!args.dryRun && !args.check) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning), project: dir });
     const { straightAlphaLeak } = await import('./alpha.mjs');
     const results = [...new Set(targets)].map(file => args.check || args.dryRun
       ? { file, ...straightAlphaLeak(file) }
@@ -1690,13 +1720,14 @@ export async function main(argv, dependencies = {}) {
     }
     const hook = args.hooks ? readHook(path.resolve(args.hooks), args.hook ?? null)
       : normalizeHook({ src: String(args.src), id: args.hook });
-    const { findWords, loadWords } = await import('./anchors.mjs');
+    const { findWords, loadWords, voiceLanguage } = await import('./anchors.mjs');
     const { shiftWords } = await import('./video-index.mjs');
     let words = { file: args.words ? path.resolve(args.words) : null, offset: 0 };
     if (!words.file) try { words = findWords(await loadWorking(projectDir), null, { projectDir }); } catch { words = { file: null, offset: 0 }; }
     const result = await runVariant(projectDir, {
       hook, name: args.name || null, opening: num(args, 'opening', { min: 0, def: null }),
-      words: words.file ? shiftWords(loadWords(words.file), Number(words.offset) || 0) : null, language: args.lang || 'ar',
+      words: words.file ? shiftWords(loadWords(words.file), Number(words.offset) || 0) : null,
+      language: args.lang || voiceLanguage(await loadWorking(projectDir), projectDir),
       dryRun: Boolean(args.dryRun), forceRunning: Boolean(args.forceRunning), gate: !args.noGate,
     });
     if (result.gate?.verdict === 'FAIL') process.exitCode = 1;
@@ -1758,7 +1789,7 @@ export async function main(argv, dependencies = {}) {
     const change = ['reject', 'accept', 'decide', 'todo', 'done'].some(key => args[key] != null);
     if (!change && args.why != null) throw new CapcutError('--why goes with --reject, --accept or --decide.', { code: 'NOTES_ARGS', exitCode: 2 });
     const notes = change ? updateNotes(projectDir, args) : readNotes(projectDir);
-    if (args.brief && !args.json) return print(notesBrief(notes, path.basename(projectDir)).trimEnd());
+    if (args.brief && !args.json) return print(notesBrief(notes, path.basename(projectName(projectDir))).trimEnd());
     return print(notes, true);
   }
   const options = {
@@ -2019,9 +2050,8 @@ export async function main(argv, dependencies = {}) {
       result = { ...result, wrote: dest };
     }
     if (args.apply) {
-      const spec = matcher.shotsToSpec(result, {
-        screen: args.screen ? path.resolve(args.screen) : undefined,
-      });
+      const standing = new Set(doc.tracks.flatMap(track => (track.segments || []).map(segment => segment.id)));
+      const spec = matcher.shotsToSpec(args.shots && args.screen ? { ...result, screen: path.resolve(args.screen), width: null } : result, { standing });
       const check = matcher.writersAccept(spec.operations);
       if (!check.ok) {
         throw new CapcutError(
@@ -2030,7 +2060,7 @@ export async function main(argv, dependencies = {}) {
         );
       }
       if (!spec.operations.length) {
-        return print({ ...result, applied: false, reason: 'no place decisions' }, true);
+        return print({ ...result, applied: false, reason: spec.kept ? 'every placed shot stands in the project already' : 'no place decisions' }, true);
       }
       return print({ ...result, applied: applySpec(projectDir, spec, options) }, true);
     }
@@ -2316,7 +2346,7 @@ export async function main(argv, dependencies = {}) {
     try {
       const plan = readEditPlan(args.edit);
       if (!args.dryRun) {
-        assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+        assertCapcutClosed({ forceRunning: Boolean(args.forceRunning), project: projectDir });
         noteBuild(projectDir, null, { running: true });
       }
       result = await runBuild(projectDir, plan, { dryRun: Boolean(args.dryRun), force: Boolean(args.force),
@@ -2326,7 +2356,8 @@ export async function main(argv, dependencies = {}) {
       throw error;
     }
     if (!args.dryRun) noteBuild(projectDir);
-    if (result.gate?.verdict === 'FAIL') process.exitCode = 1;
+    // A dry run places nothing, so its gate reads the project without this plan: no reason to fail, no rows to print.
+    if (!result.dryRun && result.gate?.verdict === 'FAIL') process.exitCode = 1;
     if (args.json) return print(result, true);
     const { gateText } = await import('./gate.mjs');
     const head = result.upToDate ? `build: up to date (${result.hash})${result.note ? `\nNOTE ${result.note}` : ''}`
@@ -2334,8 +2365,9 @@ export async function main(argv, dependencies = {}) {
     const { stageText } = await import('./build.mjs');
     const rows = [stageText(result.stages), ...(result.skipped || []).map(s => `SKIPPED ${s.stage}${s.code ? ` (${s.code})` : ''}: ${s.reason}`),
       ...(result.warnings || []).map(warning => `WARN ${warning}`)].filter(Boolean);
-    const next = buildNextHint(result.gate, args.project);
-    return print([head, ...rows, gateText(result.gate), next].filter(Boolean).join('\n'));
+    const verdict = result.dryRun ? ['The plan builds. Nothing is written; the real build ends with the gate.']
+      : [gateText(result.gate), buildNextHint(result.gate, args.project)];
+    return print([head, ...rows, ...verdict].filter(Boolean).join('\n'));
   }
   if (command === 'mograph') {
     const sub = args._[1];
@@ -2349,7 +2381,7 @@ export async function main(argv, dependencies = {}) {
     const profile = loadProfile();
     const canvas = { width: profile.canvas.width, height: profile.canvas.height };
     // The transaction would refuse a running CapCut anyway: refuse before the render, not after it.
-    if (!options.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+    if (!options.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning), project: projectDir });
     const dir = path.join(projectDir, 'mograph');
     const doc = await loadWorking(projectDir);
     let item;
@@ -2535,7 +2567,7 @@ export async function main(argv, dependencies = {}) {
     const ops = [];
     if (wantMusic) {
       const { prepareMusic, DEFAULT_MUSIC_VOLUME } = await import('./music.mjs');
-      if (!args.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+      if (!args.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning), project: projectDir });
       // Read again: that can wait minutes for an export, and the music is cut to the picture's length.
       const prepared = await prepareMusic(projectDir, await loadWorking(projectDir), {
         regen: Boolean(args.regen),
@@ -2678,15 +2710,18 @@ export async function main(argv, dependencies = {}) {
       ...originOptions(args)
     };
     const result = applySpec(projectDir, { version: 1, name: 'add', operations: [op] }, options);
-    const added = (result.result || []).find(g => g.group === 'root')?.operations?.[0];
-    if (added?.id) {
-      // A command the agent can paste as is: `layout broll` refuses without --row, and a
-      // project name with a space split into two words. The row defaults to the source's
-      // vertical centre; pick the row the action is on before running it.
+    for (const added of (result.result || []).map(group => group.operations?.[0])) {
+      if (!added?.id) continue;
+      // A command the agent can paste as is: `layout broll` refuses without --row, a landscape
+      // capture without --scale, and a project name with a space split into two words. The row
+      // defaults to the source's vertical centre; pick the row the action is on before running it.
       const height = Number(probe.height);
       const row = Number.isFinite(height) && height > 0 ? Math.round(height / 2) : 'SOURCE_Y_PX';
-      added.layout = `capcutctl layout broll --project ${shq(args.project)} --at ${added.at} --track ${shq(added.track)} --row ${row}`;
-      added.layoutNote = `--row ${row} is the source's vertical centre; set it to the source row the action is on.`;
+      const wide = probe.width / height > 1080 / 640;         // too low for the top third at the canvas width
+      const scale = wide ? ` --scale ${Math.ceil(splitScale(probe.width, height) * 1e3) / 1e3}` : '';
+      added.layout = `capcutctl layout broll --project ${shq(args.project)} --at ${added.at} --track ${shq(added.track)} --row ${row}${scale}`;
+      added.layoutNote = `--row ${row} is the source's vertical centre; set it to the source row the action is on.`
+        + (scale ? ' The scale is the smallest that fills the top third.' : '');
     }
     return print(result, true);
   }

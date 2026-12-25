@@ -917,6 +917,7 @@
         "--at-broll",
         "--at-cuts",
         "--at-scenes",
+        "--captions",
         "--cut-window",
         "--expect",
         "--fps",
@@ -1274,7 +1275,7 @@
     },
     "verify-shots": {
       "group": "broll",
-      "summary": "Blind before/action/after check of placed shots; CONTRADICTED blocks.",
+      "summary": "Blind before/action/after check of placed shots, by the words on the screen; exit 1 on CONTRADICTED.",
       "example": "capcutctl verify-shots --project NAME --shots shots.json",
       "options": [
         "--json",

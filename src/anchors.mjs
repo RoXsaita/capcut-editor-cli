@@ -12,6 +12,7 @@
 import { CapcutError, readJson } from './core.mjs';
 import { INDEX_MISMATCH, findIndexForMaterial, shiftWords } from './video-index.mjs';
 import { principalTrack } from './polish.mjs';
+import { profileValue } from './profile.mjs';
 import { normalise, sourceToTimeline } from './signature.mjs';
 import { wordsFromTranscript } from './match.mjs';
 
@@ -44,6 +45,12 @@ export function findWords(doc, principalIndex = null, { projectDir = null, cache
     if (hit.reason === INDEX_MISMATCH || !reason) reason = hit.reason;
   }
   return { file: null, offset: 0, reason: reason || 'no index file' };
+}
+
+/** The language that `cut` heard from this project's talking head, else the first language of the profile. */
+export function voiceLanguage(doc, projectDir) {
+  const { file } = findWords(doc, null, { projectDir });
+  return (file && readJson(file).language) || profileValue('brand.languages', [])[0] || 'ar';
 }
 
 /** Load the words of a Whisper transcript file as [{ text, start, end }], source seconds. */

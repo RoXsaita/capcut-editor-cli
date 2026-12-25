@@ -39,6 +39,8 @@ test('ending resolves private layer paths and identity, uses role colors, and pi
   assert.equal(i.profile.tokens.scene.vignette, 0);
   assert.deepEqual(i.profile.tokens.scene.blur, { samples: 1, shutter: 0 });
   assert.equal(i.profile.tokens.scene.palette.brand, i.profile.tokens.color.brand);
+  const shipped = input(t).params;
+  assert.deepEqual([shipped.pill, shipped.headline, shipped.badge], ['More like this', 'Follow', ''], 'the shipped words promise no part 2');
   const a = sceneFingerprint('follow-ending', i.params, i.profile);
   assert.equal(sceneFingerprint('follow-ending', { ...i.params }, i.profile), a);
   assert.notEqual(sceneFingerprint('follow-ending', { ...i.params, headline: 'More' }, i.profile), a);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  CapcutError, clone, seededId, allSegments, loadPreset, resolveMediaPath, contentEndUs, removeUnreferencedMaterials
+  BUNDLED_ASSET_DIR, CapcutError, clone, seededId, allSegments, loadPreset, resolveMediaPath, contentEndUs, removeUnreferencedMaterials
 } from './core.mjs';
 import { carryLevels, snapshotLevels } from './levels.mjs';
 import { hasClipAnimations } from './animations.mjs';
@@ -396,21 +396,38 @@ let UNAVAILABLE = new Set();
 export function resetUnavailableSfx() { UNAVAILABLE = new Set(); }
 export function unavailableSfx() { return [...UNAVAILABLE].sort(); }
 
+const OWN_SOUNDS = [[/impact/i, 'impact'], [/pop|light bulb/i, 'pop'], [/click|enter|select/i, 'click']];
+
 /**
- * Ensure a named SFX material exists; return its id, or `null` when the sound is not on this
- * machine. Every caller must treat null as "place no sound here".
+ * Our own sound (assets/sfx), as a material of the draft, for one that CapCut never downloaded here: for a
+ * graphic, a logo and `sfx --sound`, which need one. Only a short hit has one: a typing bed is a recording,
+ * and a whoosh belongs to a transition that is missing here too.
  */
-export function ensureAudio(doc, name, mintFn = mint) {
+export function ownAudio(doc, name, context, mintFn = mint) {
+  const own = OWN_SOUNDS.find(([names]) => names.test(name))?.[1];
+  return own ? ensureFileAudio(doc, path.join(BUNDLED_ASSET_DIR, 'sfx', `${own}.wav`), context, mintFn).material : null;
+}
+
+/** The sound of this name in the draft. One whose file is gone does not count: it can stay in a draft that came from another Mac. */
+export function soundInDraft(doc, name, projectDir) {
+  return (doc.materials.audios || []).find(m => m.name === name && (!m.path || fs.existsSync(resolveMediaPath(m.path, projectDir || '.'))));
+}
+
+/**
+ * The material of a palette sound, made when the draft has none yet, or `null` when the sound is not
+ * on this machine. Every caller must treat null as "place no sound here".
+ */
+export function ensureAudio(doc, name, mintFn = mint, projectDir = null) {
   const p = sfxPresets();
   const tpl = p.audioTemplates[name];
   if (!tpl) throw new CapcutError(`unknown sfx "${name}". Known: ${Object.keys(p.audioTemplates).join(', ')}`, { code: 'UNKNOWN_SFX', exitCode: 2 });
-  const found = (doc.materials.audios || []).find(m => m.name === name);
-  if (found) return found.id;
+  const found = soundInDraft(doc, name, projectDir);
+  if (found) return found;
   if (!templateIsAvailable(tpl)) { UNAVAILABLE.add(name); return null; }
   const m = clone(tpl);
   m.id = mintFn(`audio:${name}`);
   arr(doc, 'audios').push(m);
-  return m.id;
+  return m;
 }
 
 /** Returns null when the transition's effect file is not cached on this machine. */
@@ -957,16 +974,15 @@ export function opCalloutSfx(doc, op = {}, context = {}) {
   const maxEnd = contentBoundaryUs(doc, projectDir) / 1e6;
   for (const [i, plate] of plates.entries()) {
     const name = names[i % names.length];
-    const audioId = ensureAudio(doc, name);
-    if (!audioId) continue;                       // sound not cached on this machine
-    const tpl = p.audioTemplates[name];
-    const dur = Math.min((tpl.duration || US(0.5)) / 1e6, 1.2);
+    const audio = ensureAudio(doc, name, mint, projectDir);
+    if (!audio) continue;                         // sound not cached on this machine
+    const dur = Math.min((audio.duration || US(0.5)) / 1e6, 1.2);
     if (plate.t >= maxEnd) continue;
     // two callouts closer together than the click is long would overlap each other too
     const ceiling = Math.min(maxEnd, plates[i + 1]?.t ?? maxEnd);
     const clipped = Math.max(0.05, Math.min(dur, ceiling - plate.t));
-    lane.segments.push(audioSegment(doc, audioId, plate.t, clipped, `callout:${i}:${plate.t}`, volume, 'polish:callout'));
-    cues.push({ t: plate.t, sfx: name, file: plate.file });
+    lane.segments.push(audioSegment(doc, audio.id, plate.t, clipped, `callout:${i}:${plate.t}`, volume, 'polish:callout'));
+    cues.push({ t: plate.t, sfx: audio.name, file: plate.file });
   }
   lane.segments.sort((a, b) => a.target_timerange.start - b.target_timerange.start);
   doc.tracks.forEach((t, i) => (t.segments || []).forEach(s => { s.track_render_index = i; }));
@@ -1243,16 +1259,15 @@ export function opInteractions(doc, op = {}, context = {}) {
   for (const [i, hit] of plan.entries()) {
     const name = hit.kind === 'type' ? typeName : clickName;
     if (!name) continue;
-    const audioId = ensureAudio(doc, name);
-    if (!audioId) continue;                       // sound not cached on this machine
-    const tpl = p.audioTemplates[name];
-    const fileDur = (tpl.duration || US(0.5)) / 1e6;
+    const audio = ensureAudio(doc, name, mint, context.projectDir);
+    if (!audio) continue;                         // sound not cached on this machine
+    const fileDur = (audio.duration || US(0.5)) / 1e6;
     const dur = Math.min(hit.dur || 0.3, fileDur, 1.5);
     if (hit.t >= maxEnd) continue;
     const ceiling = Math.min(maxEnd, plan[i + 1]?.t ?? maxEnd);
     const clipped = Math.max(0.05, Math.min(dur, ceiling - hit.t));
-    lane.segments.push(audioSegment(doc, audioId, hit.t, clipped, `interact:${i}:${hit.t}`, volume, `polish:${hit.kind}`));
-    cues.push({ t: hit.t, kind: hit.kind, sfx: name, vt: hit.vt });
+    lane.segments.push(audioSegment(doc, audio.id, hit.t, clipped, `interact:${i}:${hit.t}`, volume, `polish:${hit.kind}`));
+    cues.push({ t: hit.t, kind: hit.kind, sfx: audio.name, vt: hit.vt });
   }
   lane.segments.sort((a, b) => a.target_timerange.start - b.target_timerange.start);
   doc.tracks.forEach((t, i) => (t.segments || []).forEach(s => { s.track_render_index = i; }));
@@ -1294,27 +1309,27 @@ export const AUDIO_FILE_EXTENSIONS = Object.freeze(['.wav', '.mp3', '.m4a', '.aa
  * harvested sound template with the library identity removed, and typed 'sound' — never
  * 'music', which loudness and duck treat as the bed. A rerun reuses it by path.
  */
-function ensureFileAudio(doc, file, context = {}) {
+function ensureFileAudio(doc, file, context = {}, mintFn = mint) {
   const source = path.resolve(String(file));
   if (!fs.existsSync(source)) {
     throw new CapcutError(`sfx --file not found: ${file}`, { code: 'SFX_FILE_MISSING', exitCode: 2 });
   }
-  const durationS = probeAudioDuration(source);
   const placed = localizeAudioFile(context.projectDir, source, { dryRun: context.dryRun, prefix: 'sfx' });
   const base = path.basename(source);
   const found = (doc.materials.audios || []).find(m => m.path === placed && m.type === 'sound');
-  if (found) return { id: found.id, durationS, base, placed, reused: true };
+  if (found) return { material: found, durationS: found.duration / 1e6, base, placed, reused: true };
+  const durationS = probeAudioDuration(source);
   const templates = Object.values(sfxPresets().audioTemplates);
   const tpl = templates.find(m => m.type === 'sound') || templates.find(m => m.type !== 'music') || templates[0];
   const material = detachLibraryIdentity(clone(tpl));
-  material.id = mint(`audio:file:${path.basename(placed)}`);
+  material.id = mintFn(`audio:file:${path.basename(placed)}`);
   material.type = 'sound';
   material.name = base;
   material.path = placed;
   material.duration = US(durationS);
   if ('wave_points' in material) material.wave_points = [];
   arr(doc, 'audios').push(material);
-  return { id: material.id, durationS, base, placed, reused: false };
+  return { material, durationS, base, placed, reused: false };
 }
 
 function attachFade(doc, segment, fadeIn, fadeOut) {
@@ -1333,7 +1348,9 @@ function attachFade(doc, segment, fadeIn, fadeOut) {
  * one-minute typing recording. `lead` moves every cue earlier. Each cue takes the first free
  * lane of the family (sfx-keys, sfx-keys-2, …; an explicit `track` spills to <track>-2), so
  * overlapping cues never stack on one lane. A cue identical to one already placed (same
- * sound, start, length and source offset) is skipped and reported, not duplicated.
+ * sound, start, length and source offset) is skipped and reported, not duplicated. The sound of a
+ * name can change: our own stood in until CapCut had it, or its file is gone. The new one takes the
+ * place of the old one.
  */
 export function opSfxPlace(doc, op = {}, context = {}) {
   SEED = op.__seed || SEED || null;
@@ -1347,7 +1364,7 @@ export function opSfxPlace(doc, op = {}, context = {}) {
   let audioId, fileDur, name, desc, file = null;
   if (hasFile) {
     const local = ensureFileAudio(doc, op.file, context);
-    audioId = local.id;
+    audioId = local.material.id;
     fileDur = local.durationS;
     name = local.base;
     desc = `sfx:file:${local.base}`;
@@ -1357,9 +1374,11 @@ export function opSfxPlace(doc, op = {}, context = {}) {
     if (!name) {
       throw new CapcutError(`sfx: unknown sound "${op.sound}". Use ${Object.keys(p.accents || {}).join(', ')} or a palette name from presets/sfx.json.`, { code: 'UNKNOWN_SFX', exitCode: 2 });
     }
-    audioId = ensureAudio(doc, name);
-    if (!audioId) throw new CapcutError(`sfx: "${name}" is not cached on this machine; open it once in CapCut or pick another sound.`, { code: 'SFX_UNAVAILABLE', exitCode: 2 });
-    fileDur = (p.audioTemplates[name].duration || US(0.5)) / 1e6;
+    const audio = ensureAudio(doc, name, mint, context.projectDir) || ownAudio(doc, name, context);
+    if (!audio) throw new CapcutError(`sfx: "${name}" is not on this Mac. Open it once in CapCut, use a file of your own (--file), or one of the sounds that always work: click, pop, impact.`, { code: 'SFX_UNAVAILABLE', exitCode: 2 });
+    audioId = audio.id;
+    name = audio.name;
+    fileDur = (audio.duration || US(0.5)) / 1e6;
     desc = `sfx:${op.sound}`;
   }
   const base = String(op.track || 'sfx-keys');
@@ -1371,7 +1390,7 @@ export function opSfxPlace(doc, op = {}, context = {}) {
     .flatMap(t => t.segments || []);
   const touched = new Set();
   const lanes = [];
-  const duplicates = [];
+  const duplicates = [], replaced = [];
   let placed = 0;
   for (const [i, cue] of op.cues.entries()) {
     const src = Math.max(0, Number(cue.src) || 0);
@@ -1382,8 +1401,14 @@ export function opSfxPlace(doc, op = {}, context = {}) {
     const twin = familySegments().find(s => s.material_id === audioId && s.target_timerange?.start === startUs
       && s.target_timerange?.duration === durUs && (s.source_timerange?.start ?? 0) === srcUs);
     if (twin) { duplicates.push({ at: Math.round(at * 1000) / 1000, id: twin.id, code: 'SFX_DUPLICATE' }); continue; }
+    const former = hasSound && familySegments().find(s => s.desc === desc && s.material_id !== audioId && s.target_timerange?.start === startUs);
+    if (former) {
+      for (const track of doc.tracks) track.segments = (track.segments || []).filter(s => s !== former);
+      sweepOwned(doc, new Set([former.material_id, ...(former.extra_material_refs || [])]));
+      replaced.push({ at: Math.round(at * 1000) / 1000, id: former.id });
+    }
     const lane = pickFreeAudioLane(doc, base, startUs, durUs);
-    const seg = audioSegment(doc, audioId, at, dur, `sfx-place:${name}:${i}:${cue.at}`, volume, desc);
+    const seg = audioSegment(doc, audioId, at, dur, `sfx-place:${name}:${i}:${cue.at}`, op.volume ?? (former || {}).volume ?? volume, desc);
     seg.source_timerange = { start: srcUs, duration: durUs };
     attachFade(doc, seg, Number(op.fadeIn) || 0, Number(op.fadeOut) || 0);
     lane.segments.push(seg);
@@ -1397,6 +1422,7 @@ export function opSfxPlace(doc, op = {}, context = {}) {
     changed: placed, sfx: name, track: lanes[0] || base, tracks: lanes,
     ...(file ? { file } : {}),
     ...(duplicates.length ? { skipped: duplicates } : {}),
+    ...(replaced.length ? { replaced } : {}),
   };
 }
 
@@ -1553,14 +1579,13 @@ export function opPolish(doc, op, context = {}) {
       }
     }
     if (op.noSfx) continue;
-    const audioId = ensureAudio(doc, cue.sfx);
-    if (!audioId) continue;                       // sound not cached on this machine
-    const tpl = p.audioTemplates[cue.sfx];
-    const dur = Math.min((tpl.duration || US(0.5)) / 1e6, 1.2);
+    const audio = ensureAudio(doc, cue.sfx, mint, context.projectDir);
+    if (!audio) continue;                         // sound not cached on this machine
+    const dur = Math.min((audio.duration || US(0.5)) / 1e6, 1.2);
     const start = Math.max(0, cue.t - lead);
     if (start >= maxEnd) continue;
     const clipped = Math.max(0.05, Math.min(dur, maxEnd - start));
-    lane.segments.push(audioSegment(doc, audioId, start, clipped, `${i}:${cue.t}`, volume));
+    lane.segments.push(audioSegment(doc, audio.id, start, clipped, `${i}:${cue.t}`, volume));
     sfxPlaced++;
   }
   lane?.segments.sort((a, b) => a.target_timerange.start - b.target_timerange.start);

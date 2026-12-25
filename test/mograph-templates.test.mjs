@@ -338,16 +338,27 @@ test('template contracts', { concurrency: 3 }, async t => {
 
   await t.test('text templates refuse sentences and empty text', async () => {
     await refuse('hook-title', { text: 'واحد اثنان ثلاثة أربعة خمسة ستة' }, 'MOGRAPH_PARAM');
-    await refuse('keyword-super', { text: 'واحد اثنان ثلاثة أربعة' }, 'MOGRAPH_PARAM', /takes 1-3 words, this has 4/);
+    // The code is on the error, and the command prints it: the message has neither it nor the name twice.
+    await refuse('keyword-super', { text: 'واحد اثنان ثلاثة أربعة' }, 'MOGRAPH_PARAM', /^keyword-super takes 1-3 words, this has 4/);
     await refuse('number-pop', { value: 'كثير' }, 'MOGRAPH_PARAM');
     await refuse('cta-card', {}, 'MOGRAPH_PARAM');
   });
 
   await t.test('every layout keeps the default placement clear of platform UI', async () => {
     for (const layout of Object.keys(profile.safeZones.textBands)) {
-      for (const template of ['hook-title', 'keyword-super', 'number-pop', 'cta-card', 'brand-chip']) {
+      for (const template of ['hook-title', 'keyword-super', 'number-pop', 'cta-card', 'slab-super', 'brand-chip']) {
         const { box } = await renderFrames({ template, params: { ...CASES[template].params, layout }, times: [0.5], profile });
         assert.deepEqual(safeZoneViolations(box, profile), [], `${template} on ${layout}: ${JSON.stringify(box)}`);
+      }
+    }
+  });
+
+  await t.test('a one-line super stands above the captions, which own y 634 in a split and y 1402 on a full face', async () => {
+    for (const [layout, captions] of [['split-screen', 634], ['full-face', 1402]]) {
+      for (const template of ['keyword-super', 'slab-super', 'brand-chip']) {
+        const { meta } = await probeMograph({ template, params: { ...CASES[template].params, layout }, profile });
+        // A slab line with its tag reaches 106 px below the middle, and a caption word 47 px above its line.
+        assert.ok(captions - meta.center[1] >= 153 && captions - meta.center[1] < 260, `${template} on ${layout}: ${meta.center}`);
       }
     }
   });

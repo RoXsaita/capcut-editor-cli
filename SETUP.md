@@ -8,8 +8,9 @@ Two repositories make the toolkit. Start here; each repo's own README goes deepe
 | `capcut-skills` | the agent skills that teach editing and motion graphics with `capcutctl` |
 
 Requirements: **macOS**, **Node.js 20+**, **Python 3.11+**, **ffmpeg**
-(`brew install ffmpeg`), **Xcode command line tools** (for Swift), and **CapCut**
-installed and launched at least once.
+(`brew install ffmpeg`), **Xcode command line tools** (`xcode-select --install`; the CLI
+builds its small Swift helpers itself, on first use), and **CapCut** installed and
+launched at least once.
 
 After installing, `capcutctl preflight` checks every one of those and tells you what
 is missing — run it before anything else. It reports the exact Python interpreter
@@ -60,18 +61,6 @@ export CAPCUTCTL_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google
 ```
 
 Run the one-time import checklist in [docs/mograph.md](docs/mograph.md) on your CapCut build.
-
-### Local Vision helpers
-
-Build both helpers on the Mac where the CLI runs (no model download):
-
-```bash
-swiftc -O tools/vision/ocr.swift -o tools/vision/ocr
-swiftc -O tools/vision/face.swift -o tools/vision/face
-```
-
-`find` uses OCR; opt-in `reframe` uses the face helper. The binaries are local
-build artifacts. `scripts/check.sh --strict` requires both on macOS.
 
 ### The Python runtime
 
@@ -158,8 +147,9 @@ npm test                  # no network, no CapCut required
 validate against, and skips itself with a stated reason when ffmpeg is absent. No
 test downloads a transcription model.
 
-Transactional writes refuse a running CapCut unless `--force-running` is supplied,
-snapshot unless `--no-backup` is supplied, and validate before committing.
+A write to a project refuses while CapCut is open. `capcutctl stage start --project NAME`
+makes a copy that you can edit meanwhile (or `capcutctl close` first). Every write makes a
+snapshot unless `--no-backup` is supplied, and validates before it commits.
 `doctor` exits nonzero when it finds errors. See **Editing model** in the README.
 
 ## 3. The agent skills
@@ -193,9 +183,11 @@ are local *by nature*.
   the machine that produced it. Nothing in the shipped code reads it; it is a
   reference capture for you.
 
-  `polish` does not need this to succeed: a sound that is not on your machine is
-  **skipped and named** in the command's output, so you get the edit without the
-  palette rather than a failed transaction. `capcutctl preflight` reports the ratio.
+  An edit does not need this. Where the sound of a graphic or a logo (or a
+  `sfx --sound click`, `pop` or `impact`) is not on your Mac, one of three neutral sounds
+  plays that ship in `assets/sfx`. Any other sound or transition that is missing is
+  **left out and named** in the command's output, never written as a dead reference.
+  `capcutctl preflight` reports the ratio.
 
   To use your own sounds instead of downloading his, put an `sfx.json` in your user dir
   (`~/.config/capcutctl/`, or wherever `CAPCUTCTL_PRESET_DIR` points) — each preset falls
@@ -214,7 +206,15 @@ are local *by nature*.
 
 * **Overlay artwork is bundled, not local.** The indigo bar and white ring the
   layouts need ship in `assets/`, so `layout split-screen` / `circle` / `screen`
-  work on a fresh clone. `CAPCUTCTL_ASSET_DIR` overrides them with your own.
+  work on a fresh clone. `CAPCUTCTL_ASSET_DIR` overrides them with your own: a folder with
+  pictures of the same names. The bar has the colour of this kit's author. This gives it
+  another one, and keeps the rest of the picture transparent:
+
+  ```bash
+  export CAPCUTCTL_ASSET_DIR=~/my-capcut-assets; mkdir -p "$CAPCUTCTL_ASSET_DIR"
+  BAR="suheilai-rect-indigo-1080x1920 (2).png"
+  ffmpeg -i "assets/$BAR" -vf "format=rgba,lutrgb=r=255:g=176:b=32" "$CAPCUTCTL_ASSET_DIR/$BAR"
+  ```
 
 * **Older helper scripts are retired.** Use `capcutctl cut`, `find`, `qa`, and
   `preview`; the companion skills include a migration map under

@@ -71,7 +71,8 @@ Run `capcutctl profile where` to find your user file (normally
 }
 ```
 
-`auto` makes `build` append it. `badge: ""` hides the badge (and its sound).
+`auto` makes `build` append it. The shipped words are "More like this" and "Follow", without a badge.
+A badge is a number such as the next part; `badge: ""` hides it (and its sound).
 `frame` is only used for `--out` previews; a relative profile path resolves beside the
 profile layer that defines it. `--frame` resolves from the command's working directory.
 PNG and JPEG are accepted, up to 20 MB. Use `--profile FILE` for per-video copy/position

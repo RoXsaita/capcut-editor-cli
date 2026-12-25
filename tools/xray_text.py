@@ -1,7 +1,7 @@
 """Text, captions, faces and speech for the X-ray (phase 3).
 
-Reads text and faces with macOS Vision (tools/vision/frames.swift, compiled once into the
-user cache), on a sweep of exact frames plus the middle of every authored text segment.
+Reads text and faces with macOS Vision (tools/vision/frames.swift, built on first use), on a
+sweep of exact frames plus the middle of every authored text segment.
 Each frame is read twice, Latin-first and Arabic-first, because Vision only reads a script
 well when it leads the language list; the better line wins per box.
 
@@ -10,12 +10,9 @@ draft, horizontal text inside the profile's caption bands. Everything else is sc
 Every number here is measured on the export unless it says otherwise.
 """
 import contextlib
-import hashlib
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -25,6 +22,7 @@ from pathlib import Path
 import numpy as np
 from path_batch import run_on_paths
 from PIL import Image
+from swift_helper import helper_path
 
 HERE = Path(__file__).resolve().parent
 ARABIC = re.compile(r"[؀-ۿݐ-ݿ]")
@@ -59,30 +57,15 @@ class TextUnavailable(Exception):
 # ---------------------------------------------------------------- helper and profile
 
 def vision_helper():
-    """Path to the compiled helper, building it into the user cache when the source changes."""
-    if sys.platform != "darwin":
-        raise TextUnavailable("Vision text and face reading is macOS-only")
-    src = HERE / "vision" / "frames.swift"
-    digest = hashlib.sha256(src.read_bytes()).hexdigest()[:12]
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / "Library" / "Caches")
-    cache = base / "capcutctl" / "vision"
-    exe = cache / f"frames-{digest}"
-    if exe.exists():
-        return exe
-    swiftc = shutil.which("swiftc")
-    if not swiftc:
-        raise TextUnavailable("swiftc is not on PATH (install the Xcode command-line tools)")
-    cache.mkdir(parents=True, exist_ok=True)
-    tmp = cache / f".frames-{digest}-{os.getpid()}"
-    r = subprocess.run([swiftc, "-O", "-o", str(tmp), str(src)], capture_output=True, text=True)
-    if r.returncode:
-        raise TextUnavailable(f"could not build the Vision helper: {r.stderr.strip()[-300:]}")
-    os.replace(tmp, exe)
-    return exe
+    """Path of the helper that reads text and faces of many frames."""
+    try:
+        return helper_path("vision/frames.swift")
+    except SystemExit as error:
+        raise TextUnavailable(str(error)) from None
 
 
 def run_vision(exe, paths, dual=True, languages="en-US,ar"):
-    args = [str(exe), "--languages", languages] + (["--dual"] if dual else [])
+    args = [exe, "--languages", languages] + (["--dual"] if dual else [])
     r = run_on_paths(args, paths)
     if r.returncode:
         raise TextUnavailable(f"the Vision helper failed: {r.stderr.strip()[-300:]}")

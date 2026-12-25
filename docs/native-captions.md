@@ -93,8 +93,10 @@ prompt on stdin, `{"fixes": []}` on stdout, at most 90 seconds, no shell.
 
 ## What you check yourself
 
-CapCut draws this text, so `preview` and `qa` do not show it. Export, then let `capcutctl xray scan
-VIDEO --project "My Edit"` read the words in the real picture, and watch the video once.
+CapCut draws this text, so `preview` does not show it. `capcutctl qa --project "My Edit" --times 3,9
+--captions` draws the words at their place and size, so you see what they cover; CapCut's own look can
+differ. Export, then let `capcutctl xray scan VIDEO --project "My Edit"` read the words in the real
+picture, and watch the video once.
 
 ## For contributors
 

@@ -1,17 +1,15 @@
-import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { CapcutError, resolveMediaPath } from './core.mjs';
+import { visionHelper } from './native.mjs';
 import { principalTrack } from './polish.mjs';
 import { isBrollSegment } from './broll-lint.mjs';
 import { opScaleKeyframe } from './add.mjs';
 import { keyframeValue, applyFreeCurve, simplifyMotion } from './easing.mjs';
 const fail = m => { throw new CapcutError(m, { code:'REFRAME_UNSUPPORTED',exitCode:2 }); };
-const helper = fileURLToPath(new URL('../tools/vision/face',import.meta.url));
 const US = t => Math.round(t*1e6);
 
 export function detectFaces(file,start,duration) {
-  if(!fs.existsSync(helper)) fail('Build the on-device helper: swiftc -O tools/vision/face.swift -o tools/vision/face');
+  const helper=visionHelper('face');
   try{return JSON.parse(execFileSync(helper,[file,String(start),String(duration)],{encoding:'utf8',maxBuffer:32*1024*1024}));}
   catch(e){fail(`Face detection failed: ${e.stderr || e.message}`);}
 }

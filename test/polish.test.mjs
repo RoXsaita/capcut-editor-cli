@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { principalTrack, sliceAt, planPolish, pictureChanges, cutPoints, seamVariety, isCalloutPlate, calloutPlates, opCalloutSfx, opPolish, brollWindows, mapVtToTimeline, planInteractions, opInteractions, coldOpen, talkingTrack } from '../src/polish.mjs';
+import { principalTrack, sliceAt, planPolish, pictureChanges, cutPoints, seamVariety, isCalloutPlate, calloutPlates, opCalloutSfx, opPolish, brollWindows, mapVtToTimeline, planInteractions, opInteractions, coldOpen, talkingTrack, opSfxPlace, sfxPresets } from '../src/polish.mjs';
 
 /** Every pair of segments a single track carries, in time order, that share any time. */
 function overlaps(d) {
@@ -393,7 +393,8 @@ test('mapVtToTimeline follows chopped B-roll, including speed, and drops a skipp
   assert.equal(mapVtToTimeline(w2, 14), 2);
 });
 
-test('planInteractions maps in-capture clicks through B-roll and skips the recorder chrome', () => {
+/** A project folder with a recorded take, and a draft that shows it: one click at 10 s, typing at 14 s. */
+function recordedTake() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rl2-'));
   const take = path.join(dir, '.capcutctl', 'rl2', 'windows-2');
   fs.mkdirSync(take, { recursive: true });
@@ -408,6 +409,11 @@ test('planInteractions maps in-capture clicks through B-roll and skips the recor
   const d = doc();
   d.materials.videos[0].path = path.join(dir, 'Resources', 'CapcutctlMedia', 'windows-2__screen.mp4');
   d.tracks[1].segments = [seg(0, 20, 0, { desc: 'broll:ui' })];   // src 0-20 at 1x
+  return { dir, d };
+}
+
+test('planInteractions maps in-capture clicks through B-roll and skips the recorder chrome', () => {
+  const { dir, d } = recordedTake();
   const plan = planInteractions(d, { projectDir: dir });
   assert.deepEqual(plan.map(c => [c.t, c.kind]), [[10, 'click'], [14, 'type']]);
   const r = opInteractions(d, { __seed: 'I' }, { projectDir: dir });
@@ -415,6 +421,31 @@ test('planInteractions maps in-capture clicks through B-roll and skips the recor
   const lane = d.tracks.find(t => t.name === 'polish-interact');
   assert.equal(lane.segments.length, 2);
   assert.deepEqual(lane.segments.map(s => s.desc), ['polish:click', 'polish:type']);
+});
+
+test('a sound whose file is gone counts as missing, although the draft still has its name', async () => {
+  const { applyOperations } = await import('../src/core.mjs');
+  const { opSignature, sigPresets } = await import('../src/signature.mjs');
+  const { dir, d } = recordedTake();
+  d.materials.videos.push({ id: 'RECT', type: 'gif', path: '/x/rect-16-9-1080x608.gif' });
+  d.tracks.push(track('video', [{ ...seg(4, 2), id: 'rect1', material_id: 'RECT' }]));
+  // As a draft from another Mac has them.
+  d.materials.audios = [...Object.values(sfxPresets().audioTemplates), ...Object.values(sigPresets().audioTemplates)]
+    .map((m, i) => ({ ...m, id: `GONE${i}`, path: '/another/mac/sound.mp3' }));
+  opPolish(d, { __seed: 'P' }, { projectDir: dir });              // the seams, the callouts and the clicks of the take
+  opSfxPlace(d, { __seed: 'P', sound: 'pop', cues: [{ at: 25 }] }, { projectDir: dir });
+  opSignature(d, { __seed: 'P', endcard: { text: 'Follow' } }, { projectDir: dir });
+  const files = Object.fromEntries(d.tracks.filter(t => t.type === 'audio').map(t => [t.name,
+    t.segments.map(s => fs.existsSync(d.materials.audios.find(m => m.id === s.material_id).path))]));
+  for (const lane of ['polish-sfx', 'polish-callout', 'polish-interact', 'sfx-keys', 'sig-sfx']) {
+    assert.ok(files[lane]?.length && files[lane].every(Boolean), `${lane}: ${JSON.stringify(files)}`);
+  }
+  // A sound in the folder of the project is there: its path starts at that folder.
+  fs.writeFileSync(path.join(dir, 'click.mp3'), 'click');
+  d.materials.audios = Object.values(sfxPresets().audioTemplates).map((m, i) => ({ ...m, id: `HERE${i}`,
+    path: '##_draftpath_placeholder_0E685133-18CE-45ED-8CB8-2904A212EC80_##/click.mp3' }));
+  applyOperations(d, [{ op: 'polish.callouts', __seed: 'P' }], { group: 'root', projectDir: dir });
+  assert.match(d.tracks.find(t => t.name === 'polish-callout').segments[0].material_id, /^HERE/);
 });
 
 test('coldOpen flags a 5s full-face start with no screen, and is quiet when B-roll covers it', () => {

@@ -3,8 +3,8 @@
  *
  * Each placed B-roll shot gets a before / action / after strip and a
  * SUPPORTED / CONTRADICTED / INSUFFICIENT verdict from a checker that never
- * sees why the matcher picked it. CONTRADICTED blocks the build; INSUFFICIENT
- * only flags. Never writes the draft.
+ * sees why the matcher picked it. CONTRADICTED exits 1; INSUFFICIENT only flags.
+ * `build` does not read the verdicts. Never writes the draft.
  *
  * A deterministic baseline runs in-process (no LLM). prompt.md is for a fresh
  * agent in the session to give a second opinion from the strip alone.
@@ -127,7 +127,7 @@ export function changeOccurred(brief) {
 }
 
 /**
- * Deterministic baseline so the command is useful without an LLM.
+ * Deterministic baseline so the command is useful without an LLM: the verdict, and its reason in plain words.
  *
  * SUPPORTED: sentence tokens appear in canvas/toolbar of the action or after
  * frame AND change occurred.
@@ -137,6 +137,7 @@ export function changeOccurred(brief) {
  * else INSUFFICIENT.
  */
 export function baselineVerdict(brief) {
+  const said = words => [...words].map(word => `"${word}"`).join(', ');
   const sentence = brief.sentence || '';
   const tokens = tokenize(sentence);
   const content = contentTokens(sentence);
@@ -152,19 +153,19 @@ export function baselineVerdict(brief) {
 
   const inBefore = tokensIn(before, content);
   const inAfter = tokensIn(after, content);
-  if (inBefore.length && !inAfter.length && changed) return 'CONTRADICTED';
+  if (inBefore.length && !inAfter.length && changed) return ['CONTRADICTED', `on the screen before the shot, and gone after its start: ${said(inBefore)}`];
 
   const wanted = content.filter(token => token.length >= 3);
   const afterNames = canvasNames(after);
   const missing = wanted.filter(token => !shown.has(token) && !afterNames.includes(token));
   const foreign = afterNames.filter(name => !wanted.includes(name) && !tokens.includes(name));
-  if (shown.size && wanted.length && missing.length && foreign.length) return 'CONTRADICTED';
+  if (shown.size && wanted.length && missing.length && foreign.length) return ['CONTRADICTED', `the screen shows ${said(shown)}, but not ${said(missing)}`];
 
-  if (kind === 'action' && !changed) return 'CONTRADICTED';
+  if (kind === 'action' && !changed) return ['CONTRADICTED', 'the sentence speaks of an action, and nothing changes on the screen'];
 
   const need = Math.max(1, Math.ceil((content.length || tokens.length) * 0.5));
-  if (shown.size >= need && changed && (content.length || tokens.length)) return 'SUPPORTED';
-  return 'INSUFFICIENT';
+  if (shown.size >= need && changed && (content.length || tokens.length)) return ['SUPPORTED', `the screen shows ${said(shown)}, and it changes`];
+  return ['INSUFFICIENT', shown.size ? `the screen shows ${said(shown)}${changed ? '' : ', and nothing changes there'}` : 'the screen shows no word of the sentence'];
 }
 
 export function promptMarkdown(brief) {
@@ -292,11 +293,12 @@ export function verifyShots({
       clicks: shot.clicks || nearbyClicks(clicks, srcIn),
     };
     const brief = buildBrief(shot, frames);
-    const verdict = shot.verdict || baselineVerdict(brief);
+    const [verdict, why] = shot.verdict ? [shot.verdict] : baselineVerdict(brief);
     const row = {
       id: shot.id || `shot-${index}`,
       sentence: brief.sentence,
       verdict,
+      ...(why ? { why } : {}),
       strip,
       dir,
     };
@@ -317,7 +319,8 @@ export function verifyShots({
     reports,
     blocked: contradicted.map(row => ({ id: row.id, sentence: row.sentence })),
     flags: insufficient.map(row => ({ id: row.id, sentence: row.sentence })),
-    note: 'prompt.md is for a fresh agent in the session (no API billing) to second-guess the strip. CONTRADICTED blocks the build; INSUFFICIENT only flags. Never writes the draft.',
+    note: 'This check compares words, so it can be wrong: look at strip.png of each shot that is not SUPPORTED, then keep the shot or change it. '
+      + 'prompt.md asks a fresh agent in the session for a second opinion. build does not read these verdicts.',
   };
   fs.writeFileSync(path.join(outDir, 'summary.json'), stableJson(summary));
   return summary;
@@ -329,7 +332,7 @@ export function loadVerifyShots({ shots, shotsFile, doc, projectDir, words } = {
     const data = readShotsFile(shotsFile);
     return (data.shots || []).filter(shot => shot.decision === 'place').map(shot => ({
       ...shot,
-      media: shot.media || shot.screen || shot.ops?.find(op => op.op === 'layout.screen' || op.op === 'clip.add')?.media,
+      media: shot.media || shot.screen || shot.ops?.find(op => op.op === 'layout.screen' || op.op === 'clip.add')?.media || data.screen,
     }));
   }
   if (doc) return brollShotsFromDoc(doc, { projectDir, words });

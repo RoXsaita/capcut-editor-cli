@@ -4,7 +4,7 @@
 # This is the local mirror of .github/workflows/ci.yml. The two must not be able to
 # disagree about whether the tree is good: every gate CI runs is a stage here, and a gate
 # this script could not run is reported as SKIPPED rather than folded into "all passed".
-# The two vision helpers are the exception: only a Mac can check them, so CI does not.
+# The Swift programs are the exception: only a Mac can check them, so CI does not.
 # A green local run with three missing linters is not the same result as a green CI run,
 # and saying so is the whole point.
 #
@@ -168,36 +168,14 @@ else
     skip "shellcheck" "brew install shellcheck"
 fi
 
-stage "vision ocr helper"
-if [ "$(uname -s)" != "Darwin" ]; then
-    # Not a gate anywhere but macOS, so this one is a genuine no-op rather than a skip.
-    printf '\033[33mSKIP\033[0m vision ocr helper — macOS only\n'
-elif [ -x tools/vision/ocr ]; then
-    ok "built"
-elif [ "${CI_REQUIRE_OCR:-}" = 1 ]; then
-    echo "not built — swiftc -O -o tools/vision/ocr tools/vision/ocr.swift"
-    fail "ocr helper"
-else
-    skip "vision ocr helper" "swiftc -O -o tools/vision/ocr tools/vision/ocr.swift"
-fi
-
-stage "vision face helper"
-if [ "$(uname -s)" != "Darwin" ]; then
-    printf 'SKIP vision face helper — macOS only\n'
-elif [ -x tools/vision/face ]; then
-    ok "built"
-else
-    skip "vision face helper" "swiftc -O -o tools/vision/face tools/vision/face.swift"
-fi
-
 stage "swift typecheck"
 # Each helper is its own program (each has top-level code), so typecheck them one at a time.
 if [ "$(uname -s)" != "Darwin" ]; then
     printf 'SKIP swift typecheck — macOS only\n'
 elif have swiftc; then
     if swiftc -typecheck -parse-as-library src/native/flow.swift src/native/export.swift; then ok "export bridge"; else fail "swiftc -typecheck export bridge"; fi
-    for helper in ocr face frames; do
-        if swiftc -typecheck "tools/vision/$helper.swift"; then ok "$helper.swift"; else fail "swiftc -typecheck $helper.swift"; fi
+    for helper in vision/ocr vision/face vision/frames watcher/ocr; do
+        if swiftc -typecheck "tools/$helper.swift"; then ok "$helper.swift"; else fail "swiftc -typecheck $helper.swift"; fi
     done
 else
     skip "swift typecheck" "xcode-select --install"

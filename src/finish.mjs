@@ -145,7 +145,7 @@ export function finishScorecard(doc, { projectDir = null, width = 64 } = {}) {
       'Transition only on a picture change (B-roll shot or layout class), never on an A-roll splice over the same screen.',
       'Do not recut speech to a beat. Generate and offset the bed so beats land on picture changes.',
       'Music sits under the voice (profile sound.musicVolume), fades in, and is out before the CTA.',
-      'Keyword supers (1-3 words), not subtitles: the profile captions.mode decides.',
+      'Captions show every spoken word (capcutctl captions). A keyword super (1-3 words) is emphasis on top, never the sentence.',
       'The first picture is proof. A 5s+ full-face open with nothing on screen is a miss.',
     ],
   };
@@ -179,7 +179,7 @@ export function finishText(score) {
   }
   if (score.brollLint?.findings?.length) {
     lines.push(`b-roll lint: ${score.brollLint.findings.length} finding(s)`);
-    for (const finding of score.brollLint.findings) lines.push(`  ${finding.message}`);
+    for (const finding of score.brollLint.findings) lines.push(`  ${finding.code}: ${finding.message}`);
   }
   if (score.coldOpen) {
     lines.push(`cold-open: first ${score.coldOpen.seconds}s are ${score.coldOpen.layout} with no screen — hook on the payoff`);

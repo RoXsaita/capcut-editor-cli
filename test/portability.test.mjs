@@ -114,6 +114,12 @@ test('preflight names every environment problem and the command that fixes it', 
     if (!check.ok) assert.ok(check.fix, `${check.name} reports a problem with no fix`);
   }
 
+  // The helper that reads text is built by the check itself; where that cannot be, the row says what to install.
+  const reader = byName.get('text on screen, for find, match and qa --ocr');
+  if (process.platform === 'darwin' && hasBinary('swiftc')) assert.equal(reader.ok, true, reader.detail);
+  if (!reader.ok) assert.match(reader.fix, /xcode-select --install/);
+  assert.equal(reader.blocking, false);
+
   // The SFX palette is CapCut's per-machine cache, so it is reported but never blocking:
   // polish placing no sounds is a degraded edit, not a broken install.
   const sfx = report.checks.find(c => c.name === 'sfx palette');
@@ -353,6 +359,11 @@ test('new works on a machine with no CapCut drafts at all', async () => {
   assert.equal(createProject('asked', { ...options, blank: true }).carriedOver, 'none (--blank)');
   const created = createProject('fresh', options);
   assert.equal(created.carriedOver, planned.carriedOver);
+  // `cut --project` makes one line of these, and a reader finds no null that nobody explains.
+  assert.deepEqual([planned.scenes, created.scenes].map(scenes => scenes.at(-1).end), [8, 8]);
+  assert.deepEqual([created.canvas.width, created.canvas.height, created.fps], [1080, 1920, 30]);
+  assert.equal(created.registered, false);
+  assert.match(created.note, /open CapCut once/);
   assert.equal(readJson(path.join(created.project, '.capcutctl', 'created.json')).preserved, null);
 
   const doc = readJson(path.join(created.project, 'draft_info.json'));

@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import {
   CapcutError, clone, seededId, allSegments, selectSegments, loadProject, loadWorkingDoc, loadPreset,
   expandHome, localizeMedia, stableJson, assetSearchRoots, preservedRange,
-  cloneExtraRefs, endWithFile, placeBetween, removeUnreferencedMaterials
+  cloneExtraRefs, endWithFile, placeBetween, removeUnreferencedMaterials, sanitizeName
 } from './core.mjs';
 
 /**
@@ -79,9 +79,8 @@ export function assertPortraitWindow(width, height, label = 'layout screen') {
   const w = Number(width), h = Number(height);
   if (w > 0 && h > 0 && w / h > 1) {
     throw new CapcutError(
-      `${label}: ${w}x${h} is a landscape capture; the indigo card is for portrait window captures `
-      + '(rl2 720x1050). Frame a landscape capture natively in the split instead: '
-      + 'capcutctl layout broll --at SECONDS --track N --row R --scale S.',
+      `${label}: ${w}x${h} is a landscape capture; the framed card is for a portrait window. Place it with `
+      + '`capcutctl add`, and frame it in the split: capcutctl layout broll --at SECONDS --track N --row R --scale S.',
       { code: 'SCREEN_NEEDS_PORTRAIT_WINDOW', exitCode: 2, details: { width: w, height: h } });
   }
 }
@@ -308,11 +307,19 @@ export function insertOverlayTrack(doc, index, id) {
   return track;
 }
 
+/**
+ * Is `file` the layout picture `name`, or a copy of it in a project? `localizeMedia` names a copy `FOLDER__NAME`, and
+ * `FOLDER__NAME__1a2b3c4d` when the project already has another picture of that name: a bar with a new colour.
+ */
+const isAsset = (file, name) => Boolean(file) && (path.basename(file) === name
+  || path.basename(file).replace(/__[0-9a-f]{8}(_\d+)?(?=\.\w+$)/, '').endsWith(`__${sanitizeName(name)}`));
+
+const usesAsset = (doc, segment, name) => isAsset((doc.materials?.videos || []).find(m => m.id === segment.material_id)?.path, name);
+
 /** Locate the asset on disk, preferring a copy already referenced by the project. */
 function resolveAsset(doc, basename, projectDir) {
-  for (const material of doc.materials?.videos || []) {
-    if (material.path && path.basename(material.path) === basename) return material.path;
-  }
+  const used = (doc.materials?.videos || []).find(material => isAsset(material.path, basename));
+  if (used) return used.path;
   const roots = [
     path.join(projectDir, 'Resources'),
     ...assetSearchRoots(presets().assetSearchPaths || []),
@@ -331,10 +338,12 @@ function resolveAsset(doc, basename, projectDir) {
 }
 
 /** Reuse the project's existing material for this asset, or mint one from the template. */
-function ensurePhotoMaterial(doc, basename, projectDir) {
-  const existing = (doc.materials?.videos || []).find(m => m.path && path.basename(m.path) === basename);
+function ensurePhotoMaterial(doc, basename, { projectDir, dryRun }) {
+  const existing = (doc.materials?.videos || []).find(m => isAsset(m.path, basename));
   if (existing) return existing.id;
-  const file = resolveAsset(doc, basename, projectDir);
+  // The project gets its own copy, like any other media: CapCut may refuse a file outside the draft, and this folder can move.
+  const source = resolveAsset(doc, basename, projectDir || '.');
+  const file = projectDir ? localizeMedia(projectDir, source, undefined, { dryRun }) : source;
   const material = clone(presets().photoMaterialTemplate);
   material.id = mint(`asset:${basename}`);
   material.path = file;
@@ -417,10 +426,10 @@ function applyMask(doc, segment, maskTemplate, config) {
 }
 
 /** Build an overlay segment (seam bar / white ring) covering `subject`'s span. */
-function buildOverlaySegment(doc, subject, spec, projectDir) {
+function buildOverlaySegment(doc, subject, spec, context) {
   const segment = clone(spec.segmentTemplate);
   segment.id = mint(`${subject.id}:${spec.role}`);
-  segment.material_id = ensurePhotoMaterial(doc, spec.asset, projectDir);
+  segment.material_id = ensurePhotoMaterial(doc, spec.asset, context);
   segment.target_timerange = clone(subject.target_timerange);
   segment.source_timerange = { start: 0, duration: subject.target_timerange.duration };
   segment.clip = clone(spec.clip);
@@ -439,12 +448,7 @@ function buildOverlaySegment(doc, subject, spec, projectDir) {
  */
 function overlayTrackFor(doc, subjectTrackIndex, range, role, asset) {
   const want = `layout:${role}`;
-  const isOurs = s => {
-    if (s.desc === want) return true;
-    if (!asset) return false;
-    const m = (doc.materials?.videos || []).find(v => v.id === s.material_id);
-    return Boolean(m?.path) && path.basename(m.path) === asset;   // an existing hand-built overlay
-  };
+  const isOurs = s => s.desc === want || usesAsset(doc, s, asset);   // the second: an overlay built by hand
   // A track is usable when nothing FOREIGN overlaps the span. Overlapping
   // overlays we own (or that already use this asset) get replaced, not duplicated.
   const usable = i => {
@@ -525,13 +529,9 @@ export function opLayoutApply(doc, op, context = {}) {
       // replace any overlay already covering exactly this span, so re-running is idempotent
       const sameSpan = s => s.target_timerange.start === subject.target_timerange.start
         && s.target_timerange.duration === subject.target_timerange.duration;
-      const usesAsset = s => {
-        const m = (doc.materials?.videos || []).find(v => v.id === s.material_id);
-        return Boolean(m?.path) && path.basename(m.path) === layout.overlay.asset;
-      };
       slot.track.segments = (slot.track.segments || [])
-        .filter(s => !(sameSpan(s) && ((s.desc || '').startsWith('layout:') || usesAsset(s))));
-      const overlay = buildOverlaySegment(doc, subject, layout.overlay, context.projectDir || '.');
+        .filter(s => !(sameSpan(s) && ((s.desc || '').startsWith('layout:') || usesAsset(doc, s, layout.overlay.asset))));
+      const overlay = buildOverlaySegment(doc, subject, layout.overlay, context);
       slot.track.segments.push(overlay);
       slot.track.segments.sort((a, b) => a.target_timerange.start - b.target_timerange.start);
       overlays.push({ id: overlay.id, track: slot.index, created: slot.created });
@@ -754,10 +754,7 @@ function hasLayoutMask(doc, segment, layoutName) {
 function ringCovers(doc, segment) {
   const ring = presets().layouts.circle.overlay;
   return allSegments(doc).some(({ segment: s }) => {
-    if (s.desc !== `layout:${ring.role}`) {
-      const mat = (doc.materials?.videos || []).find(m => m.id === s.material_id);
-      if (!mat || path.basename(mat.path || '') !== ring.asset) return false;
-    }
+    if (s.desc !== `layout:${ring.role}` && !usesAsset(doc, s, ring.asset)) return false;
     return s.target_timerange.start === segment.target_timerange.start
       && s.target_timerange.duration === segment.target_timerange.duration;
   });
@@ -1156,7 +1153,7 @@ function normalizeTranscriptSegments(payload) {
     const start = Number(segment?.start);
     const end = Number(segment?.end ?? (Number(segment?.duration) + start));
     const text = String(segment?.text ?? segment?.transcript ?? '').trim();
-    return { start, end, text };
+    return { start, end, text, words: segment?.words || [] };
   }).filter(segment => Number.isFinite(segment.start) && Number.isFinite(segment.end)
     && segment.end >= segment.start && segment.text);
 }
@@ -1212,9 +1209,19 @@ export function resolveTranscript(mediaPath, projectDir = null, material = null)
   };
 }
 
-/** Human-readable scene list, so you can pick what to restyle without opening CapCut. */
-/** Join each scene to what is being said over it. */
+/**
+ * The words heard between two source times, or null. A Whisper segment often holds a false start and its
+ * retake, so the words decide, not the segment. Whisper starts the first word of a sentence too early:
+ * a word is heard where it ends, or where more than half of it lies.
+ */
+function heard(segments, from, to) {
+  const inside = w => (w.end > from && w.end <= to) || Math.min(to, w.end) - Math.max(from, w.start) > (w.end - w.start) / 2;
+  return segments.map(({ start, end, text, words }) => (words.length
+    ? words.filter(inside).map(w => String(w.word ?? w.text ?? '').trim()).join(' ')
+    : start < to && end > from ? text : '')).filter(Boolean).join(' ') || null;
+}
 
+/** Human-readable scene list, so you can pick what to restyle without opening CapCut; with what is said in each. */
 export function describeScenes(projectDir, trackFilter = null, withTranscript = false) {
   const doc = activeDoc(projectDir);
   const config = presets();
@@ -1268,10 +1275,8 @@ export function describeScenes(projectDir, trackFilter = null, withTranscript = 
       if (resolved.source) row.transcriptSource = resolved.source;
       if (resolved.status !== 'resolved' && resolved.note) row.note = resolved.note;
       if (resolved.status === 'missing' || resolved.status === 'invalid') continue;
-      const segs = resolved.segments;
       const sr = segment.source_timerange || { start: 0, duration: 0 };
-      const a = sr.start / 1e6, b = (sr.start + sr.duration) / 1e6;
-      row.says = segs.filter(x => x.start < b && x.end > a).map(x => x.text.trim()).join(' ').trim() || null;
+      row.says = heard(resolved.segments, sr.start / 1e6, (sr.start + sr.duration) / 1e6);
     }
   }
   return rows.sort((a, b) => a.start - b.start || a.track - b.track);
@@ -1334,6 +1339,10 @@ function resolveIds(projectDir, opts, { required = true, face }) {
  */
 /** The seam runs at 1/3 of the height (y 640): the face under it keeps its chin above y 1500. */
 export const SPLIT_LINE = 3;
+/** The least scale at which a recording fills the top part of a split: as wide as the canvas, and down to the seam. */
+export function splitScale(width, height, [W, H] = [1080, 1920]) {
+  return Math.max(W / width, H / SPLIT_LINE / height) / Math.min(W / width, H / height);
+}
 /**
  * Place a B-roll clip in the TOP part of a split screen, framed on a chosen source row.
  *
@@ -1358,7 +1367,7 @@ export function brollFocus({ sourceWidth, sourceHeight, row, scale, canvas = [10
   const k0 = Math.min(W / sw, H / sh);
   const fillScale = (W / sw) / k0;                       // scale at which the clip is exactly canvas-wide
   const heightScale = half / (sh * k0);                 // scale at which it is exactly that tall
-  const minScale = Math.max(fillScale, heightScale);
+  const minScale = splitScale(sw, sh, [W, H]);
   let s = scale == null ? fillScale : Number(scale);
   if (!(s > 0) || !Number.isFinite(s)) {
     throw new CapcutError('layout.broll: --scale must be a finite positive number.', { code: 'BAD_SCALE', exitCode: 2 });
@@ -1678,6 +1687,27 @@ function removeScreenLayersAt(doc, span, recordingId) {
   // Remove only the records that no remaining segment references; shared native materials stay.
   removeUnreferencedMaterials(doc, new Set(removed.flatMap(segment => segment.extra_material_refs || [])));
   return removed;
+}
+
+/**
+ * The operations that take placed shots out again: the clip with what a ramp or a split cut off it, the
+ * card around it, and the full face back where the card hid it. All is found by its time, because a save
+ * in CapCut drops the marks of the owner. `ids` are the clips to take out, `known` those of every shot.
+ */
+export function removeShotOps(doc, ids, known = ids) {
+  const ops = [], end = segment => segment.target_timerange.start + segment.target_timerange.duration;
+  for (const { segment: clip, track } of allSegments(doc).filter(({ segment }) => ids.includes(segment.id))) {
+    const pieces = [clip], start = clip.target_timerange.start;
+    for (const next of track.segments || []) {
+      if (next.material_id === clip.material_id && !known.includes(next.id) && Math.abs(next.target_timerange.start - end(pieces.at(-1))) < 2) pieces.push(next);
+    }
+    const inside = segment => segment.target_timerange.start >= start - 1 && end(segment) <= end(pieces.at(-1)) + 1;
+    const plates = allSegments(doc).map(({ segment }) => segment).filter(segment => SCREEN_LAYOUT_ROLES.has(segment.desc) && inside(segment));
+    const face = principalTrack(doc).track.segments.filter(segment => (segment[SCREEN_HIDDEN] || segment.clip?.alpha === 0) && inside(segment));
+    ops.push(...[...pieces, ...plates].map(({ id }) => ({ op: 'segment.remove', selector: { id } })),
+      ...face.map(({ id }) => ({ op: 'layout.apply', layout: 'full-face', selector: { id } })));
+  }
+  return ops;
 }
 
 function screenLaneMoveIndexes(doc, moving, anchor, before) {
@@ -2265,7 +2295,7 @@ export function opLayoutScreen(doc, op = {}, context = {}) {
       renderIndexOffset: 1,
       ownerId: recording.id,
       segmentTemplate: config.layouts['split-screen'].overlay.segmentTemplate
-    }, projectDir);
+    }, context);
     frame.uniform_scale = clone(screen.frame.uniform_scale);
     frame.volume = 0;
     frameTrack.track.segments = (frameTrack.track.segments || []).filter(segment =>
@@ -2295,7 +2325,7 @@ export function opLayoutScreen(doc, op = {}, context = {}) {
       renderIndexOffset: 2,
       ownerId: recording.id,
       segmentTemplate: circle.overlay.segmentTemplate
-    }, projectDir);
+    }, context);
     ringTrack.track.segments = (ringTrack.track.segments || []).filter(segment => segment.desc !== 'layout:screen-pip-ring'
       || !sameRange(segment.target_timerange, recording.target_timerange)
       || String(screenLayerOwner(segment) || '') !== String(recording.id));

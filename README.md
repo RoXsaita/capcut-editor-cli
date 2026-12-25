@@ -195,7 +195,7 @@ why media must stay full-frame and durable, are in the
 ### Presets and machine-local resources
 
 Layout artwork ships in `assets/`. CapCut effect and sound ids do not: CapCut creates them when
-you download those resources on your Mac, so missing SFX are reported and skipped. Logos are
+you download those resources on your Mac, so a missing one is reported, never faked. Logos are
 not bundled. Your brand, styles and preferences live in your own profile
 (`capcutctl profile init`), outside the repository. Details:
 [guide → Presets and machine-local resources](docs/guide.md#presets-and-machine-local-resources).
@@ -212,15 +212,15 @@ make an unofficial file format stable.
 
 ## Development
 
-Development commands assume a Git clone. Install the quality tools and build the macOS OCR
-helper as described in [CONTRIBUTING.md](CONTRIBUTING.md).
+Development commands assume a Git clone. Install the quality tools as described in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 ./scripts/check.sh --strict
 ```
 
 That runs JavaScript syntax checks, the Node test suite, Python self-tests and compilation,
-Ruff, Vulture, ShellCheck, and checks that the macOS Vision OCR helper is built. Tests use
+Ruff, Vulture, ShellCheck, and on a Mac a type check of the Swift programs. Tests use
 temporary synthetic projects and do not edit your CapCut library. CI runs on Node.js 20 and 24
 with Python 3.11. The advisory AI reviewer is documented in
 [`.github/AUTOMATION.md`](.github/AUTOMATION.md).

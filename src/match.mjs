@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CapcutError, applyOperations, expandHome, resolveMediaPath } from './core.mjs';
+import { CapcutError, applyOperations, expandHome, resolveMediaPath, seededId, shq } from './core.mjs';
 import { matchOcrBoxes, loadClicks, shiftOffMotion, CLICK_LEAD } from './punch.mjs';
 import { findResultMoment } from './ramp.mjs';
 import { lintBroll, momentsFromSidecar, isBrollSegment } from './broll-lint.mjs';
@@ -21,6 +21,8 @@ import { sourceToTimeline } from './signature.mjs';
 import { loadTranscript } from './stress.mjs';
 import { principalTrack } from './polish.mjs';
 import { pythonForTool } from './python.mjs';
+import { probeMedia } from './create.mjs';
+import { splitScale } from './layouts.mjs';
 
 const r3 = n => Math.round(n * 1000) / 1000;
 const r4 = n => Math.round(n * 10000) / 10000;
@@ -33,7 +35,7 @@ export const ACTION_LEAD = CLICK_LEAD;
 
 /** Ops `--apply` may emit. applyOperations already accepts each of these. */
 export const MATCH_WRITER_OPS = Object.freeze([
-  'clip.add', 'layout.screen', 'layout.apply', 'pace', 'punch', 'ramp',
+  'clip.add', 'layout.screen', 'layout.broll', 'layout.apply', 'pace', 'punch', 'ramp',
 ]);
 
 /** Same verb set find.py uses for action-vs-description queries. */
@@ -372,48 +374,47 @@ function syntheticSegment({ srcIn, srcOut, onScreen, timelineStart, scale = 1, z
 }
 
 /**
- * Build the concrete writer ops that realise a placed shot. `layout.screen` is the
- * primary verb for a screen recording; pace / punch / ramp ride on top when the
- * evidence supports them.
+ * Give each clip of a shot a segment id of its own, made from all that the shot says. The name of a shot
+ * is no key: two lists can both have an `s0`, and a list by hand can have no names. A shot whose time
+ * somebody changed gets another id, so its clip is another clip.
+ */
+function withIds(ops) {
+  const key = JSON.stringify(ops, (name, value) => (/^(id|selector|desc)$/.test(name) ? undefined : value)), ids = new Map();
+  for (const [i, op] of ops.entries()) if (op.media) ids.set(op.id ?? i, seededId(`${key}|${i}`, 'match'));
+  return ops.map((op, i) => (op.media ? { ...op, id: ids.get(op.id ?? i) }
+    : ids.has(op.selector?.id) ? { ...op, selector: { ...op.selector, id: ids.get(op.selector.id) } } : op));
+}
+
+/**
+ * Build the concrete writer ops that realise a placed shot. A portrait window goes into the framed
+ * card (`layout.screen`). A landscape recording fills the top third, on a lane of its own because the
+ * card wants its lane for itself, and `layout auto` puts the face below it. pace and ramp ride on top
+ * when the evidence supports them. A zoom does not: one that cannot stand refuses the whole list, so
+ * `punchOn` only names the thing on the screen that the sentence is about.
  */
 export function planShotOps(shot, {
   screen, width, height, mediaDuration, track = 'screen',
 } = {}) {
-  if (shot.decision !== 'place' || !shot.moment || !screen) return [];
-  const at = shot.timeline.start;
-  const duration = shot.onScreen;
-  const src = shot.source.in;
-  const srcDur = shot.source.out - shot.source.in;
-  const ops = [{
-    op: 'layout.screen',
-    contract: 'layout.screen.v1',
-    media: screen,
-    at,
-    duration,
-    src,
-    srcDur,
-    track,
-    preset: 'screenRecording',
-    frame: 'screen-frame',
-    localize: true,
-    volume: 0,
-    desc: `match:${shot.id}`,
+  // A shot written by hand has no moment and no score: its recording, its place and its source window say enough.
+  const media = shot.media || screen, { start: at, end } = shot.timeline || {}, src = shot.source?.in;
+  const duration = shot.onScreen ?? r3(end - at);
+  const out = shot.source?.out ?? r3(src + duration), srcDur = out - src;
+  if (shot.decision !== 'place' || !media || ![at, duration, src, srcDur].every(Number.isFinite)) return [];
+  const landscape = Number(width) > Number(height), id = 'clip';
+  const clip = {
+    id, media, at, duration, src, srcDur, track: landscape ? `${track}-wide` : track, localize: true, volume: 0, desc: `match:${shot.id}`,
     ...(width != null ? { width: Number(width) } : {}),
     ...(height != null ? { height: Number(height) } : {}),
     ...(mediaDuration != null ? { mediaDuration: Number(mediaDuration) } : {}),
-  }];
+  };
+  const ops = landscape
+    ? [{ op: 'clip.add', ...clip },
+      { op: 'layout.broll', selector: { id }, row: shot.row ?? height / 2, scale: splitScale(width, height) }]
+    : [{ op: 'layout.screen', contract: 'layout.screen.v1', ...clip, preset: 'screenRecording', frame: 'screen-frame' }];
   if (srcDur > duration * 1.5 + 0.05) {
     ops.push({
       op: 'pace',
-      set: [{ at, cover: [src, shot.source.out] }],
-    });
-  }
-  if (shot.punchOn) {
-    ops.push({
-      op: 'punch',
-      on: shot.punchOn,
-      at,
-      kind: shot.score?.typeKind === 'result' ? 'result' : 'click',
+      set: [{ at, cover: [src, out] }],
     });
   }
   if (Number.isFinite(shot.resultAt) && shot.resultAt > src + 1) {
@@ -428,7 +429,7 @@ export function planShotOps(shot, {
       reachForward: duration,
     });
   }
-  return ops;
+  return withIds(ops);
 }
 
 function demoteReasons(shot, { moments, words, canvas, sourceDims } = {}) {
@@ -576,6 +577,7 @@ export function matchShots({
   const counts = { place: 0, flag: 0, none: 0 };
   for (const shot of shots) counts[shot.decision] += 1;
   return {
+    screen, width, height, mediaDuration,
     minMargin: Number(minMargin),
     sentences: shots.length,
     moments: enrichedMoments.length,
@@ -622,8 +624,8 @@ function clampToNext(shots, planOptions) {
 function assertNoScreenOverlap(operations) {
   const byTrack = new Map();
   for (const op of operations) {
-    if (op.op !== 'layout.screen') continue;
-    const key = String(op.track ?? 'screen');
+    if (op.op !== 'layout.screen' && op.op !== 'clip.add') continue;
+    const key = String(op.track ?? op.op).replace(/-wide$/, '');       // a card and a split at one time: one hides the other
     if (!byTrack.has(key)) byTrack.set(key, []);
     byTrack.get(key).push(op);
   }
@@ -642,17 +644,40 @@ function assertNoScreenOverlap(operations) {
   }
 }
 
-export function shotsToSpec(result, extras = {}) {
-  const operations = [];
+/**
+ * The operations of every placed shot: its own `ops`, else made from its recording, its place and its
+ * source window. A shot whose clip is in `standing` (segment ids) was placed before and stays as it is:
+ * `kept` counts those, `clips` has the ids of all.
+ */
+export function shotsToSpec(result, { probe = probeMedia, standing = new Set() } = {}) {
+  const operations = [], all = [], clips = [], sizes = new Map();
+  let kept = 0;
+  // A size that nobody wrote is measured: without it the writers take the size of the face, and the picture stands wrong.
+  const measured = media => {
+    if (!sizes.has(media)) {
+      const { duration, ...size } = probe(media);
+      sizes.set(media, { ...size, mediaDuration: duration });
+    }
+    return sizes.get(media);
+  };
   for (const shot of result.shots || []) {
     if (shot.decision !== 'place') continue;
-    const ops = shot.ops?.length
-      ? shot.ops
-      : planShotOps(shot, extras);
-    for (const op of ops) operations.push(op);
+    const { screen, width, height, mediaDuration } = result, media = shot.media || screen;
+    if (media === screen && width) sizes.set(media, { width, height, mediaDuration });
+    const ops = shot.ops?.length ? withIds(shot.ops.map(op => (op.media && !op.width ? { ...op, ...measured(op.media) } : op)))
+      : media && shot.timeline && shot.source ? planShotOps(shot, { screen, ...measured(media) }) : [];
+    if (!ops.length) {
+      throw new CapcutError(`Shot ${shot.id} has "decision": "place", but nothing to place. Give it "media" (the recording), `
+        + '"timeline": {"start", "end"} and "source": {"in", "out"}, all in seconds.', { code: 'BAD_SHOTS', exitCode: 2 });
+    }
+    const ids = ops.filter(op => op.media).map(op => op.id);
+    all.push(...ops);
+    clips.push(...ids);
+    if (ids.length && ids.every(id => standing.has(id))) kept++;
+    else operations.push(...ops);
   }
-  assertNoScreenOverlap(operations);
-  return { version: 1, name: 'match', operations };
+  assertNoScreenOverlap(all);
+  return { version: 1, name: 'match', operations, clips, kept };
 }
 
 /** True when every op is one applyOperations already dispatches. */
@@ -697,7 +722,7 @@ export function loadBoxesAtTimes(media, times, { cacheDir } = {}) {
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'ocr_boxes failed').trim();
     throw new CapcutError(
-      `match could not read OCR boxes. ${detail} Run \`capcutctl find --media FILE --shows --refresh\`.`,
+      `match could not find the text on the screen: ${detail}`,
       { code: 'MATCH_NO_OCR', exitCode: 2 },
     );
   }
@@ -747,6 +772,15 @@ export function loadMatchInputs({
       clicks: clicks || [],
     };
   }
+  const loadedMoments = moments !== undefined ? moments : screen ? momentsFromSidecar(screen, projectDir) : [];
+  if (!loadedMoments) {
+    throw new CapcutError(
+      `${path.basename(screen)} has no change.ndjson beside it. match looks in that list of screen changes, and only the rl2 screen recorder writes one. `
+      + `With another recording, find the moment by words on the screen: capcutctl find "WORDS" --media ${shq(screen)} --shows. `
+      + 'Then place the shot with `capcutctl add`, or write it in the shots file of edit.json.',
+      { code: 'MATCH_NO_CHANGES', exitCode: 2 },
+    );
+  }
   const principal = !face && doc ? principalMedia(doc, projectDir) : { path: null, material: null };
   const facePath = face || principal.path;
   const loadedTranscript = loadTranscript(facePath, { cacheDir, transcript, words,
@@ -757,9 +791,6 @@ export function loadMatchInputs({
       { code: 'MATCH_NO_TRANSCRIPT', exitCode: 2 },
     );
   }
-  const loadedMoments = moments !== undefined
-    ? moments
-    : (screen ? (momentsFromSidecar(screen, projectDir) || []) : []);
   const loadedClicks = clicks !== undefined
     ? clicks
     : (screen ? loadClicks(screen, projectDir) : []);
@@ -777,9 +808,11 @@ export function loadMatchInputs({
 
 export function readShotsFile(file) {
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (Array.isArray(data)) return { shots: data, loop: null };
-  if (data && Array.isArray(data.shots)) return data;
-  throw new CapcutError('--shots must be a shot list JSON from `capcutctl match`.', {
-    code: 'BAD_SHOTS', exitCode: 2,
-  });
+  const list = Array.isArray(data) ? { shots: data, loop: null } : data;
+  if (!Array.isArray(list?.shots)) {
+    throw new CapcutError('--shots must be a shot list JSON from `capcutctl match`.', { code: 'BAD_SHOTS', exitCode: 2 });
+  }
+  // The list names its recordings from its own folder, as edit.json does.
+  const found = row => (row.media ? { ...row, media: path.resolve(path.dirname(file), expandHome(row.media)) } : row);
+  return { ...list, shots: list.shots.map(shot => ({ ...found(shot), ...(shot.ops ? { ops: shot.ops.map(found) } : {}) })) };
 }

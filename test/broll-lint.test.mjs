@@ -38,7 +38,7 @@ test('BROLL_TOO_SHORT fires under 0.8s on screen after pace', () => {
 test('missing change sidecar or transcript skips those codes and says so', () => {
   const result = lintBroll([clip('b0', { onScreen: 2 })]);
   assert.deepEqual(result.skipped.map(s => s.code).sort(), ['BROLL_IN_MOTION', 'BROLL_OUT_MIDWORD']);
-  assert.match(result.skipped.find(s => s.code === 'BROLL_IN_MOTION').reason, /no change sidecar/);
+  assert.match(result.skipped.find(s => s.code === 'BROLL_IN_MOTION').reason, /only an rl2 take has one/);
   assert.match(result.skipped.find(s => s.code === 'BROLL_OUT_MIDWORD').reason, /no transcript/);
   assert.equal(result.findings.some(f => f.code === 'BROLL_IN_MOTION' || f.code === 'BROLL_OUT_MIDWORD'), false);
 });
@@ -58,5 +58,5 @@ test('lintProjectBroll on a draft without sidecars skips motion and midword', ()
   const result = lintProjectBroll(doc);
   assert.ok(result.skipped.some(s => s.code === 'BROLL_IN_MOTION'));
   assert.ok(result.skipped.some(s => s.code === 'BROLL_OUT_MIDWORD'));
-  assert.ok(result.issues.some(i => /skipped BROLL_IN_MOTION/.test(i.message)));
+  assert.deepEqual(result.issues, [], 'a check that could not run is no fault of the project');
 });

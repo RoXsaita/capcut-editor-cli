@@ -103,12 +103,19 @@ function locateClip(doc, { segment, at, track } = {}) {
     const principal = principalIndex(doc);
     const broll = hits.filter(hit => hit.trackIndex !== principal);
     if (broll.length === 1) return broll[0];
+    // The recording of a framed card stands there together with its frame, its small face and the ring.
+    const recordings = broll.filter(hit => isRecording(doc, hit.segment));
+    if (recordings.length === 1) return recordings[0];
     throw new CapcutError(
       `${hits.length} clips match; pass --segment ID or --track.`,
       { code: 'AMBIGUOUS_CLIP', exitCode: 2 }
     );
   }
   return hits[0];
+}
+
+function isRecording(doc, segment) {
+  return !isPlate(doc, segment) && !isLayoutHelper(segment) && isBrollSegment(segment, materialFor(doc, segment.material_id));
 }
 
 function refuseFace(doc, clip) {
@@ -119,8 +126,7 @@ function refuseFace(doc, clip) {
       { code: 'PRINCIPAL_TRACK', exitCode: 2 }
     );
   }
-  const material = materialFor(doc, clip.segment.material_id);
-  if (isPlate(doc, clip.segment) || isLayoutHelper(clip.segment) || !isBrollSegment(clip.segment, material)) {
+  if (!isRecording(doc, clip.segment)) {
     throw new CapcutError(
       'ramp only applies to B-roll (screen recordings). Faces and plates never ramp.',
       { code: 'NOT_BROLL', exitCode: 2 }

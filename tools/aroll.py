@@ -4,7 +4,7 @@ aroll — deterministic A-roll (talking head) cleanup.
 
 One command, run twice. Code does the mechanical work; the agent only makes judgement calls.
 
-    capcutctl cut VIDEO.mp4 [--lang ar]
+    capcutctl cut VIDEO.mp4 [--lang CODE]
         Transcribe with word timestamps, build the acoustic energy index, snap every
         boundary acoustically, delete dead air, detect takes and repeated beats, and
         write a handout for the agent to read.
@@ -22,6 +22,7 @@ trough(), except that a separately trusted first-word start may protect an IN fr
 an unvoiced consonant.
 """
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -513,6 +514,31 @@ def _strong_duplicate_evidence(a, b, relation):
     return takes_differ or (gap is not None and gap >= DUPLICATE_GAP)
 
 
+def mark_false_starts(beats, decided=()):
+    """Mark a beat that the next beat starts again with the same three words or more; `decided` ids are skipped.
+
+    When the next beat says all of its words, `said_again` is True: nothing is lost without it. When the two only
+    open alike, it can also be a list ("You do not need a camera. You do not need a studio."), so it stays a
+    question. Whisper starts a sentence too early, so a beat often ends with the first word of the next one:
+    that word does not count. On 47 real takes (932 beats) it marked 9, and none of them is known to be in a final cut.
+    """
+    for beat, after in pairwise(beats):
+        beat.pop("false_start", None)
+        if beat["id"] in decided:
+            continue
+        words, again = _tokens(beat.get("text")), _tokens(after.get("text"))
+        if len(words) > 1 and words[-1:] == again[:1]:
+            words.pop()
+        same = next((i for i, (a, b) in enumerate(zip(words, again, strict=False)) if a != b),
+                    min(len(words), len(again)))
+        if same >= 3:
+            beat["false_start"] = {"beat": after["id"], "said_again": same == len(words)}
+
+
+def _said_again(beat):
+    return (beat.get("false_start") or {}).get("said_again", False)
+
+
 def _explicit_complete(beat):
     """Read optional producer/reviewer completeness annotations without guessing."""
     for key in ("complete", "is_complete", "complete_version"):
@@ -617,6 +643,9 @@ def group_duplicates(beats):
                     key=lambda item: len(_tokens(item.get("text"))))["text"])
         groups.append(group)
 
+    mark_false_starts(beats, {member for group in groups if len(group["members"]) > 1 for member in group["members"]})
+    ordered = [beat for beat in ordered if not _said_again(beat)]
+
     # Any similar pair that did not meet the evidence bar is surfaced as review-only. It
     # remains in the suggested keep list, including when it touches a safe group.
     review_pairs = []
@@ -644,7 +673,8 @@ def group_duplicates(beats):
 
 
 def suggested_keep(beats, groups=None):
-    """Return every unique beat plus the last complete attempt of every duplicate group.
+    """Return every unique beat plus the last complete attempt of every duplicate group, without the
+    beats that the next beat says again in full.
 
     This is intentionally not take-based. A long tutorial can be unique in take 1 while a
     short CTA is re-recorded in take 2; both belong in the suggestion. The agent can still
@@ -662,8 +692,8 @@ def suggested_keep(beats, groups=None):
     for group in groups:
         if group.get("status") != "review" and retained.intersection(group["members"]):
             retained.update(group["members"])
-    return [beat["id"] for beat in beats
-            if beat["id"] not in grouped or beat["id"] in winners or beat["id"] in retained]
+    return [beat["id"] for beat in beats if not _said_again(beat)
+            and (beat["id"] not in grouped or beat["id"] in winners or beat["id"] in retained)]
 
 
 def first_word_clipped(beat, tolerance=None, fps=FPS):
@@ -844,6 +874,9 @@ def print_handout(data, path):
     for b in data["beats"]:
         mark = "KEEP" if b["id"] in data["default_keep"] else "  · "
         flag = (" ⚠ " + "; ".join(b["defects"])) if b["defects"] else ""
+        if b.get("false_start"):
+            flag += (" ⚠ false start: beat {beat} says it all again" if _said_again(b)
+                     else " ⚠ false start? beat {beat} opens with the same words").format(**b["false_start"])
         if b.get("foreign_lead"):
             source = (f"b{b['continuation_of']}" if b.get("continuation_of") is not None
                       else "an unrepresented prior segment")
@@ -1632,6 +1665,28 @@ def _pause_before(idx, t, cap):
     return pause * idx.bin
 
 
+def _print_child(result, line):
+    """One line for a capcutctl child that worked: its record is for programs. All of it for one that did not."""
+    output = getattr(result, "stdout", "") or ""
+    said, start, record = output.partition("{\n")
+    if start and not result.returncode:
+        with contextlib.suppress(ValueError, KeyError, TypeError, IndexError):
+            output = f"{said}{line(json.loads(start + record))}\n"
+    if output:
+        print(output, end="" if output.endswith("\n") else "\n")
+
+
+def _made(record):
+    """What `capcutctl new` did, or would do, for a person."""
+    said = [f"{'would make' if record.get('dryRun') else 'made'} the project: "
+            f"{len(record['scenes'])} clips, {record['scenes'][-1]['end']:.2f} s"]
+    if record.get("carriedOver"):
+        said.append(f"carried over: {record['carriedOver']}")
+    if record.get("note"):
+        said.append(record["note"])
+    return "\n  ".join(said)
+
+
 def repair(idx, picked, fps=FPS):
     """
     Apply the lint's own suggestions. These are mechanical — the trough and the onset are
@@ -1777,9 +1832,7 @@ def apply_audio_ramps(destination, timeline, dry_run=False, track="content", fra
         display[display.index("--spec") + 1] = "<aroll-audio-ramps>"
         print("\n$ " + _shell_command(display))
         result = _run_capcutctl(cmd)
-        output = getattr(result, "stdout", "") or ""
-        if output:
-            print(output, end="" if output.endswith("\n") else "\n")
+        _print_child(result, lambda _record: f"{'would soften' if dry_run else 'softened'} the sound at the edges of {len(spec['operations'])} clips")
         return result.returncode
     finally:
         if spec_path:
@@ -2001,9 +2054,7 @@ def cmd_cut(args):
                 cmd.append("--dry-run")
             print("\n$ " + _shell_command(cmd))
             result = _run_capcutctl(cmd)
-            output = getattr(result, "stdout", "") or ""
-            if output:
-                print(output, end="" if output.endswith("\n") else "\n")
+            _print_child(result, _made)
             if result.returncode:
                 return result.returncode
             # `new` creates the editable 1x content track; apply all fades in one follow-up
@@ -2127,7 +2178,7 @@ def main():
     destination.add_argument("--into", help="apply the cut handoff to an existing project")
     destination.add_argument("--in-place", dest="into", action="store_const", const=".",
                              help="alias for --into . (existing project in the current directory)")
-    ap.add_argument("--lang", default=None, help="e.g. ar; omit to auto-detect")
+    ap.add_argument("--lang", default=None, help="a Whisper language code: en, ar, pl, …; without it Whisper finds the language")
     ap.add_argument("--model", default=DEFAULT_MODEL, help=f"default {DEFAULT_MODEL}")
     ap.add_argument("--fps", type=float, default=None,
                     help="authoritative project FPS (for example 24 or 29.97)")

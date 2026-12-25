@@ -8,8 +8,8 @@ the thing we wrote." Tests catch the structural ones; pixels still need a Mac.
 
 - One job per pull request.
 - Never force-push `main` (maintainers: history rewrite is the exception, and already done).
-- Do not commit `.env`, `presets/harvest.json`, compiled `tools/vision/ocr`,
-  videos, QA frames, or anyone's CapCut drafts.
+- Do not commit `.env`, `presets/harvest.json`, videos, QA frames, or anyone's
+  CapCut drafts.
 - Do not invent CapCut effect / mask / keyframe JSON. Harvest a real structure
   (`capcutctl harvest`) and clone it.
 - A CLI change and the matching note in [capcut-skills](https://github.com/RoXsaita/capcut-skills)
@@ -32,10 +32,7 @@ dir and **do not** touch your CapCut library.
 Install ffmpeg/ffprobe for the media regressions (`brew install ffmpeg` on macOS).
 Install Ruff, Vulture, and ShellCheck before running the strict gate.
 
-Build the OCR helper on macOS before the strict gate:
-
 ```bash
-swiftc -O -o tools/vision/ocr tools/vision/ocr.swift   # qa --ocr
 .venv/bin/python tools/aroll.py --selftest
 ./scripts/check.sh --strict
 ```

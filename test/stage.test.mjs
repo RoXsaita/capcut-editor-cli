@@ -5,8 +5,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 
-import { applySpec, doctor, listSnapshots, loadWorkingDoc, readJson, repairProject, resolveProject, restoreProjectSnapshot, stableJson } from '../src/core.mjs';
-import { graphicEvents } from '../src/gate.mjs';
+import { DEFAULT_ROOT, STAGE_MARKER, applySpec, assertCapcutClosed, doctor, listSnapshots, loadWorkingDoc, projectName, readJson, repairProject, resolveProject, restoreProjectSnapshot, stableJson } from '../src/core.mjs';
+import { buildContract } from '../src/contract.mjs';
+import { gateReport, gateText, graphicEvents } from '../src/gate.mjs';
 import { carryHistory, commitStage, discardStage, stageStatus, startStage } from '../src/stage.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { LEDGER_RELATIVE } from '../src/repair.mjs';
@@ -571,4 +572,38 @@ test('loadWorkingDoc reads the draft as capcutctl wrote it; the live file is lef
   // Stripped, the wipe is an anonymous overlay; restored, the gate sees the seam-wipe scene.
   assert.deepEqual(graphicEvents(live(fx.project)).map(g => [g.kind, g.template]), [['overlay', null]]);
   assert.deepEqual(graphicEvents(doc).map(g => [g.kind, g.template, g.scene]), [['mograph', 'scene:seam-wipe', true]]);
+});
+
+test('no command passes by the staged copy: each one that takes a project asks resolveProject', async () => {
+  // Such a marker names no staged copy. resolveProject refuses it before a command reads, draws or writes anything.
+  const fx = fixture(), media = ['--media', fx.face];
+  fs.mkdirSync(path.dirname(path.join(fx.project, STAGE_MARKER)), { recursive: true });
+  writeDraft(path.join(fx.temp, 'no copy'), fx.doc);
+  fs.writeFileSync(path.join(fx.project, STAGE_MARKER), stableJson({ version: 1, stage: path.join(fx.temp, 'no copy') }));
+  const first = { oracle: ['capture'], 'check-export': media, reference: media, 'review-video': media, export: ['--out', path.join(fx.temp, 'film.mp4')] };
+  // `cut` and `new` make a project with that name; `rm` removes and `variant` copies CapCut's own folder.
+  const live = ['cut', 'new', 'rm', 'variant'];
+  const commands = Object.entries(buildContract().commands).filter(([name, surface]) => surface.options.includes('--project') && !live.includes(name));
+  assert.ok(commands.length > 50, `${commands.length} commands take a project`);
+  for (const [name] of commands) {
+    await assert.rejects(main([name, ...(first[name] || []), '--project', 'Hook Edit', '--root', fx.root]), { code: 'STAGE_MISMATCH' }, name);
+  }
+});
+
+test('a printed command names a project that works, also from the staged copy', () => {
+  const fx = fixture();
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  const text = gateText(gateReport(live(stage), { projectDir: stage })), named = [...text.matchAll(/--project '([^']+)'/g)].map(m => m[1]);
+  assert.ok(named.length > 0 && !text.includes('--project NAME'), text);
+  for (const name of named) assert.equal(resolveProject(name, fx.root), stage);
+  assert.equal(projectName(path.join(DEFAULT_ROOT, 'Hook Edit')), 'Hook Edit', "in CapCut's own folder the name is enough");
+});
+
+test('CapCut open: the refusal names the staged copy first, and only where a copy helps', () => {
+  const fx = fixture();
+  const said = options => { try { assertCapcutClosed({ probe: RUNNING, exporting: () => null, ...options }); } catch (error) { return error.message; } return null; };
+  assert.throws(() => applySpec(fx.project, patch('SHOT', { volume: 1 }), { processProbe: RUNNING }),
+    error => error.code === 'CAPCUT_RUNNING' && error.message === said({ project: fx.project }));
+  assert.ok(said({ project: fx.project }).includes(`capcutctl stage start --project '${fx.project}', then run this command again. Or close it`));
+  assert.ok(!said({}).includes('stage start'), '`new`, `rm` and `stage commit` write to the library itself');
 });

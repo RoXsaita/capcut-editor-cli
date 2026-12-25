@@ -36,6 +36,19 @@ function dispatchedCommands() {
   return names;
 }
 
+test('a command that we print quotes every path and name for the shell', () => {
+  // A file called `$(…).mp4` must stay a file name when somebody pastes the line. gate.mjs prints "--project NAME" and quotes it once.
+  const open = { src: [/\.mjs$/, String.raw`\$\{(?!shq\()`], tools: [/\.py$/, String.raw`\{(?!shlex\.quote\()`] };
+  const bad = [];
+  for (const [dir, [files, value]] of Object.entries(open)) {
+    const command = new RegExp(String.raw`capcutctl [a-z-]+ (?:[a-z-]+ )?(?:.*--(?:project|media|file|screen|shots|spec|edit|script|profile|snapshot) )?["'\\]*${value}`);
+    for (const file of fs.readdirSync(path.join(ROOT, dir)).filter(name => files.test(name))) {
+      read(`${dir}/${file}`).split('\n').forEach((line, i) => { if (command.test(line)) bad.push(`${dir}/${file}:${i + 1} ${line.trim().slice(0, 140)}`); });
+    }
+  }
+  assert.deepEqual(bad, []);
+});
+
 test('the contract covers exactly the commands the CLI dispatches', () => {
   const contract = buildContract();
   const documented = new Set(Object.keys(contract.commands));
@@ -457,6 +470,9 @@ test('help is one line per command, help NAME is NAME --help, and a wrong name g
   assert.equal(await say(['help', 'export']), await say(['export', '--help']));
   assert.equal((await say(['help', '--all'])).trim(), HELP.trim());
   await assert.rejects(say(['help', 'snapshots']), /Did you mean: snapshot, restore/);
+  // Every command that writes names --force-running: in its own usage, or in the one line for all.
+  for (const name of TRANSACTIONAL_COMMANDS) assert.match(await say(['help', name]), /--force-running/, name);
+  assert.doesNotMatch(await say(['help', 'gate']), /--force-running/);
 });
 
 test('`<command> --help` prints that command only', async () => {

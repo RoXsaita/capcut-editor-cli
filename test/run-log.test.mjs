@@ -328,7 +328,7 @@ test('what needs action: the lock of a dead export, an old staged copy, little d
   assert.deepEqual((await what()).sort(), [
     `Nobody has touched the staged copy of "gone" for 9 days, and no project belongs to it. Only ${folder(path.join(b.drafts, 'gone'))} has its edits. `
       + 'If you renamed the project, give it that name back and the stage works again.',
-    'Nobody has touched the staged copy of "project" for 4 days. capcutctl stage commit --project project']);
+    `Nobody has touched the staged copy of "project" for 4 days. capcutctl stage commit --project ${b.project}`]);
   // The project has a newer copy in another folder (CAPCUTCTL_STAGE_DIR): `stage commit` would write that one.
   const newer = path.join(b.home, 'stages', 'copy'), startedAt = ago(5);
   fs.cpSync(folder(b.project), newer, { recursive: true });
@@ -349,7 +349,7 @@ test('the staged copy of a renamed project: the advice brings its edits back, an
   const later = async () => (await b.health({ now: Date.now() + 5 * DAY })).action.map(({ what, fix }) => `${what} ${fix}`);
   assert.equal(b.cli('stage', 'start', ...at('Demo')).status, 0);
   assert.equal(b.cli('split', ...at('Demo'), '--at', '1').status, 0, 'an edit that is only in the copy');
-  assert.deepEqual(await later(), ['Nobody has touched the staged copy of "Demo" for 5 days. capcutctl stage commit --project Demo']);
+  assert.deepEqual(await later(), [`Nobody has touched the staged copy of "Demo" for 5 days. capcutctl stage commit --project ${b.project}`]);
 
   fs.renameSync(b.project, renamed);
   const wayBack = /If you renamed .*? works again\./.exec(b.cli('inspect', ...at('Other')).stderr)[0], told = await later();
@@ -362,7 +362,7 @@ test('the staged copy of a renamed project: the advice brings its edits back, an
   const [, from, to] = /mv (\S+) (\S+)$/m.exec(b.cli('stage', 'start', ...at('Demo')).stderr);
   fs.renameSync(from, to);
   assert.equal(b.cli('stage', 'start', ...at('Demo')).status, 0);
-  assert.deepEqual(await later(), ['Nobody has touched the staged copy of "Demo" for 5 days. capcutctl stage commit --project Demo']);
+  assert.deepEqual(await later(), [`Nobody has touched the staged copy of "Demo" for 5 days. capcutctl stage commit --project ${b.project}`]);
   assert.equal(b.cli('stage', 'discard', ...at('Demo')).status, 0);
   fs.rmSync(b.project, { recursive: true });
   fs.renameSync(to, from);

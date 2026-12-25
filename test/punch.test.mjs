@@ -235,3 +235,25 @@ test('focusRectForZoom stays inside the visible band of a split-screen clip', ()
   const [, ly, , lh] = focusRectForZoom({ ...base, band: [324, 1080] });
   assert.ok(ly >= 324 - 1e-9 && ly + lh <= 1080 + 1e-9, `rect ${ly}-${ly + lh} leaves the lower band`);
 });
+
+test('punch in a split zooms on what stands there, and refuses an element that does not', async () => {
+  const { brollFocus } = await import('../src/layouts.mjs');
+  const punch = ([width, height, row, scale], textRow) => {
+    const { clip, mask } = brollFocus({ sourceWidth: width, sourceHeight: height, row, scale });
+    const segment = { id: 's', desc: 'broll:x', material_id: 'm', extra_material_refs: ['k'], enable_video_mask: true, clip, common_keyframes: [],
+      source_timerange: { start: 0, duration: 10e6 }, target_timerange: { start: 0, duration: 10e6 } };
+    const doc = { canvas_config: { width: 1080, height: 1920 }, fps: 30, tracks: [{ type: 'video', flag: 2, name: 'broll', segments: [segment] }],
+      materials: { videos: [{ id: 'm', type: 'video', path: '/x/rec.mp4', width, height, duration: 60e6 }], speeds: [],
+        common_mask: [{ id: 'k', type: 'mask', resource_type: 'line', config: mask }] } };
+    const boxes = [{ text: 'Save', region: 'canvas', x: 0.45, y: textRow / height - 0.01, w: 0.1, h: 0.02 }];
+    return opPunch(doc, { on: 'Save', segment: 's', at: 2, boxes, zoom: 1.6, moments: [], clicks: [] });
+  };
+  const laptop = [1920, 1080, 540, 1.0535], phone = [1080, 2340, 1400];
+  assert.deepEqual([540, 972].map(row => punch(laptop, row).to.toFixed(2)), ['1.32', '1.60'], 'the seam holds the lower edge: the nearer to it, the more zoom there is');
+  assert.match(punch(laptop, 60).note, /^no zoom in: /);
+  for (const row of [585, 2106]) {
+    assert.throws(() => punch(phone, row), { code: 'FOCUS_MASKED',
+      message: `punch: "Save" is on source row ${row}, and only source rows 1080-1720 stand in the split. Bring it there first: layout broll --row ${row}.` });
+  }
+  assert.ok(punch(phone, 1404).to > 1.4);
+});

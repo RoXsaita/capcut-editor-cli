@@ -61,8 +61,8 @@ export function isEphemeralPath(file) {
 }
 
 /**
- * A frame that is exactly the canvas width by exactly half the canvas height is not a
- * capture — it is the split-screen upper half, already cut. Nothing records at that size.
+ * A frame that is exactly the canvas width by exactly a third or a half of the canvas height is not a
+ * capture: it is the recording's part of a split (half in older drafts), already cut. Nothing records at that size.
  *
  * The full-canvas size is deliberately NOT flagged: plenty of phones record exactly
  * 1080x1920, so it carries no information. `doctor` reports it as context, not a fault.
@@ -71,6 +71,7 @@ export function isPreframed({ width, height, canvas = [1080, 1920] } = {}) {
   const w = Number(width), h = Number(height);
   const [W, H] = canvas.map(Number);
   if (!(w > 0 && h > 0 && W > 0 && H > 0)) return null;
+  if (w === W && h === Math.round(H / 3)) return { region: 'top third', canvas: [W, H] };
   if (w === W && h === Math.round(H / 2)) return { region: 'upper/lower half', canvas: [W, H] };
   if (h === H && w === Math.round(W / 2)) return { region: 'left/right half', canvas: [W, H] };
   return null;
@@ -91,8 +92,8 @@ export function classifyOrigin({ file, width, height, canvas } = {}) {
 const NATIVE_FRAMING_HINT = [
   'Import the full-frame original and let CapCut own the framing:',
   '  capcutctl add    --project P --media ORIGINAL --at S --dur S --track broll',
-  '  capcutctl layout broll  --project P --at S --track broll --row SOURCE_PIXEL_ROW',
-  '  capcutctl layout screen --project P --at S --media ORIGINAL   # landscape / window capture',
+  '  capcutctl layout broll  --project P --at S --track broll --row SOURCE_PIXEL_ROW --scale SCALE',
+  '  capcutctl layout screen --project P --at S --media ORIGINAL   # a portrait window capture',
   'Both write clip.scale + clip.transform + the seam mask, so every one of those choices',
   'stays draggable in CapCut.',
 ].join('\n');

@@ -74,10 +74,10 @@
     "faceX": 540,
     "faceY": 920,
     "faceScale": 0.46,
-    "pill": "Next up",
+    "pill": "More like this",
     "headline": "Follow",
     "sub": null,
-    "badge": "2",
+    "badge": "",
     "ctaPatterns": [
       "\\bتابع(?:و|وا|وني|ونا|ني)\\b",
       "\\bاشترك(?:و|وا)?\\b",
@@ -129,16 +129,16 @@
   },
 
   "safeZones": {
-    "_note": "Canvas pixels, y down. Platform UI covers the top bar, the caption/CTA band and the right action rail. Measured on a real phone 2026-12-24 (TikTok, Instagram, YouTube), with a margin; the top bar only covers the video on phones shorter than 20:9.",
+    "_note": "Canvas pixels, y down. Platform UI covers the top bar, the caption/CTA band and the right action rail. Measured on a real phone 2026-12-24 (TikTok, Instagram, YouTube), with a margin; the top bar only covers the video on phones shorter than 20:9. textBands: where a graphic stands without params.center. They end above the captions' line, which is y 634 in a split and y 1402 on a full face.",
     "forbidden": [
       { "name": "top-bar", "x": 0, "y": 0, "w": 1080, "h": 290 },
       { "name": "bottom-ui", "x": 0, "y": 1500, "w": 1080, "h": 420 },
       { "name": "right-rail", "x": 920, "y": 900, "w": 160, "h": 700 }
     ],
     "textBands": {
-      "full-face": { "x": 72, "y": 1190, "w": 848, "h": 300 },
+      "full-face": { "x": 72, "y": 1170, "w": 848, "h": 150 },
       "card": { "x": 400, "y": 300, "w": 520, "h": 90 },
-      "split-screen": { "x": 72, "y": 540, "w": 848, "h": 200 }
+      "split-screen": { "x": 72, "y": 300, "w": 848, "h": 280 }
     }
   },
 
@@ -166,8 +166,6 @@
     "peak": -1
   },
 
-  "captions": { "mode": "keywords", "_note": "No full subtitles by default. 1-3 word keyword supers are part of the grammar." },
-
   "density": {
     "hookEventBy": 0.5,
     "proofBy": 1.5,
@@ -184,7 +182,7 @@
   },
 
   "final": {
-    "_note": "The final-export gates (gate, and export through it). Speech numbers are measured on the export's own transcript (xray scan --speech), not the draft. gemini: true sends a small copy of each film that passes to the Gemini web app, through `claude` and your own Chrome, for a second opinion (review-video).",
+    "_note": "The final-export gates (gate, and export through it). Speech numbers are measured on the export's own transcript (xray scan --speech), not the draft. captionsRequired: one caption layer with every spoken word (capcutctl captions); a keyword super is emphasis on top of it. gemini: true sends a small copy of each film that passes to the Gemini web app, through `claude` and your own Chrome, for a second opinion (review-video).",
     "gemini": false,
     "captionsRequired": true,
     "firstWordBy": 0.5,
@@ -204,7 +202,7 @@
     "demo":        { "camera": "1x-on-subject, ramp waiting", "graphic": null,    "sfx": "click" },
     "result":      { "camera": "punch-hold-release",  "graphic": null,            "sfx": "idea" },
     "reaction":    { "camera": "face-1x",             "graphic": null,            "sfx": null },
-    "cta":         { "camera": "full-face",           "graphic": "cta-card",      "sfx": "select" }
+    "cta":         { "camera": "full-face",           "graphic": null,            "sfx": "select" }
   },
 
   "never": [

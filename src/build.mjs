@@ -6,7 +6,7 @@
  * brief) into an `edit.json`, and `build` compiles it into the existing operations in a fixed
  * order, with the profile's defaults filling every gap:
  *
- *   picture   reviewed shots (once) → layout auto → camera (stress pushes, optional reframe/cursor)
+ *   picture   reviewed shots → layout auto → camera (stress pushes, optional reframe/cursor)
  *   graphics  mograph renders placed on their words, full-frame scenes cut in on theirs (their
  *             sound is inside the clip) → logo pops (or a brand-chip when the art is
  *             missing) → endcard → the follow ending (profile ending.auto or edit.json `ending`),
@@ -19,7 +19,8 @@
  * again replaces rather than stacks. Graphics are anchored to SOURCE WORDS: after a recut the
  * same plan lands every graphic on its word again, or refuses by name when a word was cut.
  * An unchanged plan on an unchanged cut is a no-op (`.capcutctl/build.json` holds its hash and
- * the ids of the segments build placed; when a restore took those away, it rebuilds).
+ * the ids of the segments build placed; when a restore took those away, it rebuilds). A changed shot
+ * list places what is new in it and takes out what it no longer says; every other shot stays as it is.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -384,8 +385,11 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
   const outputsGone = previousOutputs.length > 0 && missingOutputs.length === previousOutputs.length;
   // A sound that could not be measured (a busy Mac ran into the time limit) is not a finished build.
   const unmeasured = (state.skipped || []).some(s => s.code === 'AUDIO_MEASURE_FAILED');
+  // The hash has the path of the shot list. What the list says is a hash of its own.
+  const shotsKey = plan.shots && fs.existsSync(plan.shots) && crypto.createHash('sha256').update(fs.readFileSync(plan.shots)).digest('hex').slice(0, 16);
+  const newShots = Boolean(shotsKey && state.shots && state.shots !== shotsKey);
   if (!force && !dryRun && state.hash === hash) {
-    if (!outputsGone && !unmeasured) {
+    if (!outputsGone && !unmeasured && !newShots) {
       // Pauses are outside the hash; a pause added since the last build still reaches build.json,
       // which is where export reads what the final gate allows.
       const pauses = plan.pauses || [];
@@ -399,7 +403,7 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
           note: `${missingOutputs.length} of ${previousOutputs.length} build-placed segments are gone from the draft (removed in CapCut?) and stay removed; \`build --force\` re-places them and re-runs sound and loudness.` } : {}),
         ...(stages.repaired ? { repaired: stages.repaired } : {}) };
     }
-    stages.reason = outputsGone ? 'build outputs missing (restore?)' : 'the last build could not measure the sound';
+    stages.reason = outputsGone ? 'build outputs missing (restore?)' : newShots ? 'the shot list changed' : 'the last build could not measure the sound';
   }
 
   const found = await preflight(projectDir, plan, doc, profile, wordsOps, dryRun);
@@ -416,29 +420,34 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
   };
   let rendered, logoPlan, ranPolish = false, prunedSeams = false;
   let shotOutputs = Array.isArray(state.shotOutputs) ? state.shotOutputs : [];
+  // An older build wrote no list of the clips: of what its shots made, these are the recordings.
+  let shotClips = state.shotClips || allSegments(doc).map(({ segment }) => segment)
+    .filter(s => shotOutputs.includes(s.id) && /^(match:|layout:screen-recording$)/.test(s.desc)).map(s => s.id);
   try {
-    // ---- picture: shots (once), layout, camera ----------------------------------------------
+    // ---- picture: shots, layout, camera -----------------------------------------------------
     const pictureOps = [];
     if (plan.shots) {
-      const shotsKey = crypto.createHash('sha256').update(fs.readFileSync(plan.shots)).digest('hex').slice(0, 16);
       // --force also re-applies shots whose placed clips are all gone (a restore from before them).
-      const shotOutputs = Array.isArray(state.shotOutputs) ? state.shotOutputs : [];
       const shotsGone = force && shotOutputs.length > 0 && !shotOutputs.some(id => startIds.has(id));
       if (state.shots !== shotsKey || shotsGone) {
         const matcher = await import('./match.mjs');
-        const spec = matcher.shotsToSpec(matcher.readShotsFile(plan.shots), {});
+        const spec = matcher.shotsToSpec(matcher.readShotsFile(plan.shots), { standing: startIds });
         const check = matcher.writersAccept(spec.operations);
         if (!check.ok) fail('UNSUPPORTED_OPERATION', 'shots emit ops the writers do not accept', check.rejected);
-        pictureOps.push(...spec.operations);
-        stages.shots = { applied: spec.operations.length, key: shotsKey };
-      } else stages.shots = { applied: 0, reason: 'already applied (change shots with match/replace-media, or restore a snapshot)' };
+        // A shot that the list has as before stays as it stands. One that it changed or dropped goes out first.
+        const old = shotClips.filter(id => startIds.has(id) && !spec.clips.includes(id));
+        const { removeShotOps } = await import('./layouts.mjs');
+        pictureOps.push(...removeShotOps(doc, old, shotClips), ...spec.operations);
+        shotClips = spec.clips;
+        stages.shots = { applied: spec.operations.filter(op => op.media).length, kept: spec.kept, removed: old.length, key: shotsKey };   // a shot can take several operations
+      } else stages.shots = { applied: 0, reason: 'already applied (to change them, change the shot list)' };
     }
     if (pictureOps.length) {
       const beforeShots = segmentIds(doc);
       stages.shotsResult = apply('build-shots', pictureOps);
       if (!dryRun) {
         doc = workingDoc(projectDir);
-        shotOutputs = [...segmentIds(doc)].filter(id => !beforeShots.has(id));
+        shotOutputs = [...segmentIds(doc)].filter(id => !beforeShots.has(id) || shotOutputs.includes(id));
       }
     }
     const cameraOps = [];
@@ -517,9 +526,9 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
     // logos:false, or a recut that no longer names a brand the last build popped, takes the old
     // pops and their sounds away. Never when detection could not run (no transcript): those
     // pops are kept, not judged. The endcard clears only on an explicit "endcard": false.
-    const clears = {};
-    if (!signature.logos && !logoPlan.skipped && (plan.logos === false || Number(state.logos) > 0)) clears.clearLogos = true;
-    if (plan.endcard === false) clears.clearEndcard = true;
+    const clears = {}, stands = kind => allSegments(doc).some(({ segment }) => [`sig:${kind}`, `sig:sfx:${kind}`].includes(segment.desc));
+    if (!signature.logos && !logoPlan.skipped && (plan.logos === false || Number(state.logos) > 0) && stands('logo')) clears.clearLogos = true;
+    if (plan.endcard === false && stands('endcard')) clears.clearEndcard = true;
     if (Object.keys(signature).length || Object.keys(clears).length) {
       graphicOps.push({ op: 'signature', ease: true, glow: (profile.logo?.reveal === 'glow'), ...signature, ...clears });
     }
@@ -652,7 +661,7 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
     const seamTransitions = ranPolish ? (finalDoc.materials?.transitions || []).filter(m => m.capcutctl_polish === true).map(m => m.id)
       : prunedSeams ? [] : (Array.isArray(state.seamTransitions) ? state.seamTransitions : []);
     const next = { version: 1, hash: planHash(plan, profile, finalDoc, wordsFile, templateHashes, projectDir, assets), builtFrom: hash,
-      shots: stages.shots?.key || state.shots || null, shotOutputs, outputs, at: new Date().toISOString(), verdict: gate.verdict,
+      shots: stages.shots?.key || state.shots || null, shotOutputs, shotClips, outputs, at: new Date().toISOString(), verdict: gate.verdict,
       // logo pops placed (a later build with none clears them), the stages it could not run (the
       // up-to-date path re-reports them), the polish transitions it owns, and what export gates with
       logos: logoPlan.skipped ? (Number(state.logos) || 0) : logoPlan.logos.length,
@@ -680,17 +689,18 @@ export function stageText(stages = {}) {
   const done = [stages.shotsResult, stages.picture, graphics?.result, stages.sound].flatMap(report => report?.result?.[0]?.operations || []);
   const op = name => done.find(row => row.op === name);
   const signature = op('signature'), seams = op('polish'), loud = op('loudness');
-  const missing = [...new Set(done.flatMap(row => row.unavailableSfx || []))];
+  const missing = [...new Set(done.flatMap(row => row.unavailableSfx || []))], standIns = [...new Set(done.flatMap(row => row.standIn || []))];
   const steps = loud?.peakLimit?.steps || [];
   const lowered = [...new Set(steps.map(step => step.stage))].map(stage =>
     `${stage} ${r3(steps.filter(step => step.stage === stage).reduce((sum, step) => sum + step.gainDb, 0))} dB`);
 
   say('again', stages.reason);
   say('repaired', Object.entries(stages.repaired || {}).filter(([, n]) => n).map(([what, n]) => `${what} ${n}`));
-  say('shots', stages.shots && (stages.shots.reason || `${stages.shots.applied} placed`));
+  const { shots } = stages;
+  say('shots', shots && (shots.reason || [`${shots.applied} placed`, shots.kept && `${shots.kept} as before`, shots.removed && `${shots.removed} taken out`]));
   say('layouts', count(done.filter(row => /^layout/.test(row.op)).length, 'change'));
   say('zooms', op('zoom.stress')?.punches.map(row => `${t(row.at)} "${row.word}"`));
-  say('graphics', graphics?.planned.map(g => `${t(g.at)} ${g.id} (${g.template || g.scene})`));
+  say('graphics', graphics?.planned.map(g => `${t(g.at)} to ${t(g.at + g.duration)} ${g.id} (${g.template || g.scene})`));
   say('logos', signature?.logos.map(l => `${t(l.at)} ${l.brand}${l.skipped ? ` not placed: ${l.skipped}` : ''}`), stages.logosSkipped,
     signature?.removedLogos && 'old ones taken out');
   say('endcard', signature?.endcard && `${t(signature.endcard.at)} "${signature.endcard.text}"`);
@@ -702,6 +712,7 @@ export function stageText(stages = {}) {
     seams?.removedTransitions && `${count(seams.removedTransitions, 'old transition')} taken out`);
   say('loudness', loud?.afterMix && `${loud.beforeMix.lufs} to ${loud.afterMix.lufs} LUFS, true peak ${loud.afterMix.truePeak} dB`,
     lowered.length && `lowered for the peak: ${lowered.join(', ')}`);
+  say('sounds', standIns.length && `${standIns.join(', ')} of capcutctl, because CapCut has not downloaded the sounds of the palette here`);
   say('missing', missing.length && `CapCut has not downloaded ${missing.join('; ')}. For a sound use your own: capcutctl sfx --file SOUND.wav --cues TIMES`);
   return lines.join('\n');
 }

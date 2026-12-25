@@ -64,6 +64,14 @@ test('the next step `add` prints can be pasted as is', async t => {
   assert.equal(spec.operations.length, 1);
   assert.equal(spec.operations[0].op, 'layout.broll');
   assert.equal(spec.operations[0].selector.id, added.id);
+
+  // And it runs: a 16:9 recording is only 607 px high at the canvas width, so the scale has to be in the line.
+  out = '';
+  const again = setOutput(chunk => { out += String(chunk); return true; });
+  try { await main([...words.slice(1), '--dry-run']); } finally { again(); }
+  const framed = JSON.parse(out).result.find(group => group.group === 'root').operations[0].framed[0];
+  assert.equal(framed.id, added.id);
+  assert.equal(framed.scale, 1.054);
 });
 
 test('shq leaves plain words alone and quotes the rest', () => {

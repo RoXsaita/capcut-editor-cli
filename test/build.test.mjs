@@ -226,6 +226,72 @@ test('shots re-apply after a restore to before them, without stacking', async ()
   assert.equal(brolls(), 1);
 });
 
+test('a landscape recording of the shot list fills the top third, and the face stands below it', async () => {
+  const dir = buildProject();
+  const screen = path.join(path.dirname(dir), 'screen.mp4');
+  fs.writeFileSync(screen, 'screen');
+  const shots = path.join(path.dirname(dir), 'shots.json');
+  fs.writeFileSync(shots, JSON.stringify({ screen, width: 1920, height: 1080, mediaDuration: 20_000_000,
+    shots: [{ id: 's1', sentence: 'said here', decision: 'place', timeline: { start: 1, end: 3 }, source: { in: 5, out: 7 } }] }));
+  assert.equal((await runBuild(dir, quiet({ shots, layout: 'auto' }), { forceRunning: true })).stages.shots.applied, 1, 'one shot');
+  const doc = docOf(dir), segments = doc.tracks.flatMap(tr => tr.segments || []);
+  const clip = segments.find(s => s.desc === 'match:s1');
+  assert.deepEqual([clip.target_timerange.start, clip.target_timerange.duration, clip.source_timerange.start], [1e6, 2e6, 5e6]);
+  assert.equal(clip.clip.scale.x.toFixed(4), '1.0535', '607 px at the canvas width, 640 px wanted');
+  assert.equal(clip.clip.transform.y.toFixed(4), '0.6667', 'the middle of the top third is y 320');
+  assert.equal(segments.find(s => s.id === 'A').capcutctl_layout, 'split-screen', 'the face clip under it');
+  assert.equal(segments.find(s => s.id === 'B').capcutctl_layout, undefined, 'the next one stays full');
+});
+
+test('a changed shot list: a new shot comes in, a moved one moves, a dropped one goes, the rest stays as it stands', async () => {
+  for (const [kind, width, height] of [['split', 1920, 1080], ['card', 720, 1050]]) {
+    const dir = buildProject(), base = path.dirname(dir), screen = path.join(base, 'screen.mp4'), shots = path.join(base, 'shots.json');
+    fs.writeFileSync(screen, 'screen');
+    const shot = (id, start) => ({ id, sentence: id, decision: 'place', timeline: { start, end: start + 1 }, source: { in: start, out: start + 1 } });
+    const build = async (...list) => {
+      fs.writeFileSync(shots, JSON.stringify({ screen, width, height, mediaDuration: 20_000_000, shots: list }));
+      const { upToDate, stages } = await runBuild(dir, quiet({ shots, layout: 'auto' }), { forceRunning: true });
+      if (upToDate) return 'up to date';
+      const { applied, kept = 0, removed = 0 } = stages.shots;
+      return [applied, kept, removed];
+    };
+    const clips = () => {
+      const doc = docOf(dir), media = doc.materials.videos.find(m => m.path.endsWith('screen.mp4')).id;
+      return doc.tracks.flatMap(tr => tr.segments || []).filter(s => s.material_id === media);
+    };
+    const starts = () => clips().map(s => s.target_timerange.start / 1e6);
+    assert.deepEqual(await build(shot('a', 1)), [1, 0, 0], kind);
+    assert.equal(await build(shot('a', 1)), 'up to date', kind);
+    const id = clips()[0].id;
+    // A change by hand in CapCut, which drops the names and the marks of the clips when it saves.
+    rewrite(dir, doc => {
+      for (const s of doc.tracks.flatMap(tr => tr.segments || [])) {
+        if (s.id === id) s.volume = 0.3;
+        for (const key of Object.keys(s)) if (/^(desc$|screen_|capcutctl_)/.test(key)) delete s[key];
+      }
+    });
+    assert.deepEqual(await build(shot('a', 1), shot('b', 5)), [1, 1, 0], kind);
+    assert.deepEqual([starts(), clips()[0].id, clips()[0].volume], [[1, 5], id, 0.3], `${kind}: the first shot stays as it was left`);
+    assert.deepEqual(await build(shot('a', 2.5), shot('b', 5)), [1, 1, 1], kind);
+    assert.deepEqual(starts(), [2.5, 5], kind);
+    assert.deepEqual(await build(shot('b', 5)), [0, 1, 1], kind);
+    assert.deepEqual(starts(), [5], kind);
+    const first = docOf(dir).tracks.flatMap(tr => tr.segments || []).filter(s => s.target_timerange.start < 4e6);
+    assert.ok(first.every(s => s.material_id !== clips()[0].material_id && !/^layout:/.test(s.desc) && (s.clip?.alpha ?? 1) === 1 && s.clip.transform.y === 0),
+      `${kind}: over the first scene only the full face is left`);
+    // A project that an older version built has no list of its clips.
+    const file = path.join(dir, '.capcutctl', 'build.json'), { shotClips, ...state } = readJson(file);
+    assert.equal(shotClips.length, 1);
+    fs.writeFileSync(file, JSON.stringify(state));
+    assert.deepEqual([await build(shot('b', 6)), starts()], [[1, 0, 1], [6]], kind);
+    // A wait that runs fast makes two clips of one shot: both go with it.
+    await build({ ...shot('c', 1), timeline: { start: 1, end: 3 }, source: { in: 1, out: 6 }, resultAt: 5 });
+    assert.deepEqual(starts().map(at => at.toFixed(2)), ['1.00', '1.17'], kind);
+    await build(shot('b', 6));
+    assert.deepEqual(starts(), [6], kind);
+  }
+});
+
 test('a first build that fails only on captions names the next command and still exits 1', async t => {
   const { main, setOutput, buildNextHint } = await import('../src/cli.mjs');
   const dir = buildProject();
@@ -242,6 +308,14 @@ test('a first build that fails only on captions names the next command and still
   assert.equal(process.exitCode, 1);
   assert.match(stdout, /FAIL captions/);
   assert.doesNotMatch(stdout, /^next:/m, 'other failures are real: no "just add captions" hint');
+
+  // A dry run places nothing: the gate of the project as it is says nothing about the plan.
+  stdout = '';
+  process.exitCode = undefined;
+  await main(['build', '--project', dir, '--edit', edit, '--force', '--dry-run']);
+  assert.equal(process.exitCode, undefined);
+  assert.match(stdout, /^build: dry run \(\w+\)\n(.+\n)*The plan builds\. Nothing is written; the real build ends with the gate\.\n$/);
+  assert.doesNotMatch(stdout, /FAIL|^gate:/m);
 
   // The same build with every other check passing: captions is the only thing left.
   const real = await runBuild(dir, normalizePlan(JSON.parse(fs.readFileSync(edit, 'utf8'))), { forceRunning: true });

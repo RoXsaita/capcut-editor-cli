@@ -36,6 +36,7 @@ import { opVariantHook } from './variant.mjs';
 import { isPreframed } from './origin.mjs';
 import { besideProfile, profileValue as readProfileValue, userDir } from './profile.mjs';
 import { preflightPython } from './python.mjs';
+import { visionHelper } from './native.mjs';
 import { runningExport } from './export-guard.mjs';
 import { LEDGER_RELATIVE, clampOverruns, nextLedger, readLedgerFile, readMetaRecord, restoreMeta } from './repair.mjs';
 
@@ -397,66 +398,19 @@ function preflightWhisper({ binaryCheck, commandRunner, interpreter = null }) {
   };
 }
 
-function preflightOcr({ binaryCheck, commandRunner, helperPath, sourcePath, samplePath }) {
-  if (process.platform !== 'darwin') {
-    return {
-      ok: false,
-      detail: `Apple Vision OCR is macOS-only (running on ${process.platform})`,
-      fix: 'run on macOS and build the helper with `swiftc -O -o tools/vision/ocr tools/vision/ocr.swift`',
-    };
-  }
-  if (!fs.existsSync(sourcePath)) {
-    return {
-      ok: false,
-      detail: `source not found: ${sourcePath}`,
-      fix: 'restore tools/vision/ocr.swift from the package',
-    };
-  }
-  const swift = binaryCheck('swiftc')
-    ? commandRunner('swiftc', ['-version'])
-    : { ok: false, detail: 'swiftc is not on PATH' };
-  if (!swift.ok) {
-    return {
-      ok: false,
-      detail: `Swift toolchain unavailable: ${swift.detail}`,
-      fix: 'install Xcode Command Line Tools (`xcode-select --install`)',
-    };
-  }
-  if (!fs.existsSync(helperPath)) {
-    return {
-      ok: false,
-      detail: 'Vision OCR helper is not built',
-      fix: 'swiftc -O -o tools/vision/ocr tools/vision/ocr.swift',
-    };
-  }
-  try {
-    if (!fs.statSync(helperPath).isFile()) throw new Error('helper path is not a file');
-    fs.accessSync(helperPath, fs.constants.X_OK);
-  } catch (error) {
-    return {
-      ok: false,
-      detail: `Vision OCR helper is not executable: ${error.message}`,
-      fix: 'swiftc -O -o tools/vision/ocr tools/vision/ocr.swift',
-    };
-  }
-  if (!samplePath || !fs.existsSync(samplePath)) {
-    return {
-      ok: false,
-      detail: 'no readable image is available for a Vision OCR probe',
-      fix: 'restore the bundled assets, then retry',
-    };
-  }
-  const probe = commandRunner(helperPath, [samplePath, '--languages', 'en-US,ar']);
-  let output;
-  try { output = JSON.parse(String(probe.stdout || '')); } catch { output = null; }
-  if (!probe.ok || !Array.isArray(output)) {
-    return {
-      ok: false,
-      detail: `Vision OCR helper probe failed: ${probe.ok ? 'invalid JSON output' : probe.detail}`,
-      fix: 'rebuild the helper with `swiftc -O -o tools/vision/ocr tools/vision/ocr.swift`',
-    };
-  }
-  return { ok: true, detail: 'swiftc and the Vision OCR helper probe passed' };
+function preflightOcr({ commandRunner, samplePath }) {
+  let helper;
+  try { helper = visionHelper('ocr'); }
+  catch (error) { return { ok: false, detail: 'its helper is not built', fix: error.message }; }
+  const probe = commandRunner(helper, [samplePath || '', '--languages', 'en-US,ar']);
+  let output = null;
+  try { output = JSON.parse(String(probe.stdout || '')); } catch { /* reported below */ }
+  const ok = probe.ok && Array.isArray(output);
+  return {
+    ok,
+    detail: ok ? 'the helper is built and read a picture' : `the helper could not read a picture: ${probe.ok ? 'no list came back' : probe.detail}`,
+    fix: ok ? null : `delete ${helper} and retry: it is built again`,
+  };
 }
 
 /**
@@ -906,7 +860,7 @@ export function closeCapcut({
 export const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess, exporting = runningExport, waitSeconds = 900, now = Date.now,
-  sleep = sleepSync } = {}) {
+  sleep = sleepSync, project = null } = {}) {
   let state = probe();
   // The CapCut of a running `export` closes by itself in a minute or two. Refusing for it left
   // builds half done, so wait for that one. A CapCut the user opened still refuses at once.
@@ -923,7 +877,9 @@ export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess
     throw new CapcutError(
       unknown
         ? 'CapCut process state could not be verified; refusing to write. Retry the probe or pass --force-running if you accept the risk.'
-        : `CapCut is running (PID ${state.pids.join(', ')}). Close it before writing, or pass --force-running if you accept auto-save races.`,
+        : `CapCut is open (PID ${state.pids.join(', ')}) and can save over this write. ${project
+          ? `Edit a copy while it stays open: capcutctl stage start --project ${shq(projectName(project))}, then run this command again. Or close it: capcutctl close.`
+          : 'Close it first: capcutctl close.'} Only if you accept that risk: --force-running.`,
       { code: unknown ? 'CAPCUT_PROCESS_UNKNOWN' : 'CAPCUT_RUNNING', exitCode: 3, details: state }
     );
   }
@@ -1142,6 +1098,15 @@ export const STAGE_RENAMED = 'If you renamed the project, give it that name back
 /** A staged copy lives outside CapCut's drafts folder, so CapCut can neither see nor save it. */
 export function isStageDir(projectDir) {
   return Boolean(projectDir) && fs.existsSync(path.join(projectDir, STAGE_OF));
+}
+
+/**
+ * What `--project` takes for this folder: the name in CapCut's drafts folder, else the path. A staged
+ * copy answers with its live project: the folder of the copy has a name that no command finds.
+ */
+export function projectName(projectDir) {
+  const live = isStageDir(projectDir) ? readJson(path.join(projectDir, STAGE_OF)).live : projectDir;
+  return path.dirname(live) === DEFAULT_ROOT ? path.basename(live) : live;
 }
 
 export function activeTimelineId(projectDir) {
@@ -1836,16 +1801,9 @@ export function preflight({
     : 'npm i -g playwright && npx playwright install chromium (or set CAPCUTCTL_CHROMIUM to a Chrome binary)',
   { blocking: false });
 
-  const ocr = preflightOcr({
-    binaryCheck: available,
-    commandRunner: command,
-    helperPath: path.join(PACKAGE_ROOT, 'tools', 'vision', 'ocr'),
-    sourcePath: path.join(PACKAGE_ROOT, 'tools', 'vision', 'ocr.swift'),
-    samplePath: probeAsset,
-  });
-  // OCR is deliberately non-blocking: frame QA remains useful without `--ocr`; the command
-  // itself reports the same build instruction when a user requests OCR specifically.
-  add('OCR tooling', ocr.ok, ocr.detail, ocr.fix, { blocking: false });
+  // Non-blocking: frame QA remains useful without `--ocr`, and a command that reads a picture says the same.
+  const ocr = preflightOcr({ commandRunner: command, samplePath: probeAsset });
+  add('text on screen, for find, match and qa --ocr', ocr.ok, ocr.detail, ocr.fix, { blocking: false });
 
   // The room plate and its pipeline: reported, never blocking (an unset plate is a choice).
   let backgroundRows;
@@ -1881,7 +1839,7 @@ export function preflight({
     const present = entries.filter(([, tpl]) => fs.existsSync(tpl.path));
     add('sfx palette', present.length > 0,
       `${present.length}/${entries.length} sounds and transitions available` +
-      (present.length ? '' : ' — polish will place none'),
+      (present.length === entries.length ? '' : ' — a graphic, a logo and `sfx --sound` play our own click, pop or impact instead (assets/sfx); the rest is left out and named'),
       present.length === entries.length ? null
         : 'download the sounds you want in CapCut, then run `capcutctl harvest`, or point '
           + '$CAPCUTCTL_PRESET_DIR at a directory with your own sfx.json',
@@ -2503,9 +2461,10 @@ export function copyTree(from, to, { filter = null, preserveTimestamps = false, 
 
 export function localizeMedia(projectDir, source, fileName, { dryRun = false, hash = fileHash } = {}) {
   source = path.resolve(source);
-  if (!fs.existsSync(source)) throw new CapcutError(`Source media does not exist: ${source}`, { code: 'MISSING_SOURCE' });
-  const mediaDir = managedFile(projectDir, LOCAL_MEDIA_DIR);
-  if (isLocalMedia(projectDir, source)) return source;
+  const mediaDir = managedFile(projectDir, LOCAL_MEDIA_DIR), local = isLocalMedia(projectDir, source);
+  // The second live copy of a project is handed the path that the first one got: a dry run put no file there.
+  if (!fs.existsSync(source) && !(dryRun && local)) throw new CapcutError(`Source media does not exist: ${source}`, { code: 'MISSING_SOURCE' });
+  if (local) return source;
 
   const base = sanitizeName(fileName || path.basename(source));
   const parent = sanitizeName(path.basename(path.dirname(source)));
@@ -2689,9 +2648,10 @@ function recutFrameTime(value, field, fps = RECUT_FPS) {
 
 function canonicalMediaPath(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
-  const resolved = path.resolve(value);
+  const resolved = path.resolve(value), folder = path.dirname(resolved);
   try { return fs.realpathSync.native(resolved); }
-  catch { return resolved; }
+  // A file that is not there (a dry run names its copy) still has a folder, and that may be reached through a link.
+  catch { return folder === resolved ? resolved : path.join(canonicalMediaPath(folder), path.basename(resolved)); }
 }
 
 function materialMediaPaths(material) {
@@ -3487,7 +3447,7 @@ export function applyOperations(doc, operations, context) {
     else if (op.op === 'cut.recut') result = opCutRecut(doc, op, context);
     else if (op.op === 'polish') result = opPolish(doc, op, context);
     else if (op.op === 'transition.place') result = opTransitionPlace(doc, op);
-    else if (op.op === 'polish.callouts') result = opCalloutSfx(doc, op);
+    else if (op.op === 'polish.callouts') result = opCalloutSfx(doc, op, context);
     else if (op.op === 'polish.interactions') result = opInteractions(doc, op, context);
     else if (op.op === 'sfx.place') result = opSfxPlace(doc, op, context);
     else if (op.op === 'pace') result = opPace(doc, op, context);
@@ -4068,7 +4028,7 @@ export function executeTransaction(projectDir, mutator, {
     // A staged copy is outside CapCut's drafts folder; only `stage commit` needs CapCut closed.
     // Under the lock: this can wait minutes for an export, and what the caller picked (a clip, a track, a
     // time) belongs to the project as it is now. A second write is refused as LOCKED instead of coming between.
-    assertCapcutClosed({ forceRunning: forceRunning || dryRun || isStageDir(projectDir), probe: processProbe || capcutProcess });
+    assertCapcutClosed({ forceRunning: forceRunning || dryRun || isStageDir(projectDir), probe: processProbe || capcutProcess, project: projectDir });
     // A staged copy started meanwhile holds the edit now: a write to the project itself would block its commit.
     if (!dryRun && !isStageDir(projectDir) && activeStage(projectDir)) {
       throw new CapcutError('A staged copy of this project was started meanwhile. Nothing was written: run the command again, it then edits the copy.',

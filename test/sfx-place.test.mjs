@@ -104,6 +104,32 @@ test('sfx --file localizes the WAV as a sound with no library identity', () => {
   assert.equal(doc.tracks.flatMap(t => t.segments).filter(s => s.material_id === mat.id).length, 3);
 });
 
+test('our own sound plays while the one of CapCut is not here, and they never play together', () => {
+  const project = buildProject(), folder = path.dirname(project), presets = process.env.CAPCUTCTL_PRESET_DIR;
+  const real = path.join(folder, 'real-pop.mp3'), palette = readJson(path.join(presets, 'sfx.json'));
+  for (const template of Object.values(palette.audioTemplates)) template.path = real;
+  fs.writeFileSync(path.join(folder, 'sfx.json'), JSON.stringify(palette));
+  process.env.CAPCUTCTL_PRESET_DIR = folder;
+  const place = (extra = {}) => {
+    const result = apply(project, { version: 1, name: 'sfx', operations: [{ op: 'sfx.place', sound: 'pop', cues: [{ at: 2 }], ...extra }] }).result[0].operations[0];
+    const doc = readJson(path.join(project, 'draft_info.json')), sounds = new Map(doc.materials.audios.map(m => [m.id, path.basename(m.path)]));
+    const cues = doc.tracks.filter(t => t.type === 'audio').flatMap(t => t.segments);
+    return [result.changed, result.replaced?.length || 0, cues.map(s => [sounds.get(s.material_id).replace(/-[0-9a-f]+/, ''), s.target_timerange.start / 1e6, s.volume]), sounds.size];
+  };
+  try {
+    fs.writeFileSync(real, 'sound');
+    assert.deepEqual(place({ volume: 0.4 }), [1, 0, [['real-pop.mp3', 2, 0.4]], 1]);
+    fs.rmSync(real);
+    assert.deepEqual(place(), [1, 1, [['sfx.wav', 2, 0.4]], 1], 'the file is gone: our own takes its place, as loud as it was');
+    assert.deepEqual(place(), [0, 0, [['sfx.wav', 2, 0.4]], 1]);
+    fs.writeFileSync(real, 'sound');
+    assert.deepEqual(place(), [1, 1, [['real-pop.mp3', 2, 0.4]], 1]);
+    assert.deepEqual(place({ cues: [{ at: 3 }] })[2].length, 2, 'another time is another cue');
+  } finally {
+    process.env.CAPCUTCTL_PRESET_DIR = presets;
+  }
+});
+
 test('CLI: sfx needs exactly one source, add refuses audio', async t => {
   const project = buildProject();
   const restore = setOutput(() => true);

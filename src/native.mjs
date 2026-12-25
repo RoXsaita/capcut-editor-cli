@@ -1,7 +1,8 @@
 /**
- * The Swift bridge to CapCut's own window (native/export.swift, decisions in native/flow.swift).
+ * The Swift programs: the bridge to CapCut's own window (native/export.swift, decisions in native/flow.swift)
+ * and the readers of text and faces in a picture (tools/vision).
  *
- * It is compiled once per version of its source and then starts in no time: running it through the
+ * Each is compiled once per version of its source and then starts in no time: running it through the
  * `swift` interpreter cost a second or two on every call.
  *
  * Also what every part of an export shares: how it stops, a clock that stands still while the Mac
@@ -18,7 +19,7 @@ import { CapcutError } from './core.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Where this Mac's own state lives: the export lock, the built bridge, failure reports. */
 export const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
-export const BRIDGE_SOURCES = ['flow.swift', 'export.swift'].map(name => path.join(HERE, 'native', name));
+const BRIDGE_SOURCES = ['flow.swift', 'export.swift'].map(name => path.join(HERE, 'native', name));
 
 // What a stop means for the next call: [exit code, next step]. 3 = not now: the same call works later. 6 = the same
 // call gives the same answer: a check refused the film, or a person has to look at CapCut. All others: 2.
@@ -97,23 +98,36 @@ export function runAside(command, args, { timeoutMs, env, run = {} } = {}) {
     () => child.kill());
 }
 
-/** The compiled bridge for this source, built on first use. */
-export function bridgeBinary({ sources = BRIDGE_SOURCES, dir = path.join(STATE_DIR(), 'bin'), spawnCompiler = spawnSync } = {}) {
+/**
+ * The program for this source, built on first use: STATE/bin/NAME-<12 letters of the source's sha256>. A changed
+ * source gets a new name, so a program older than its source never runs. tools/swift_helper.py builds the same files.
+ * It is compiled under its own name in a folder beside it, so that two commands that build at once both end with a
+ * whole file. macOS keeps what it prepared for a program (45 s for reading text) under that name: two different
+ * programs of one name throw away each other's part, and one of two that start together fails with e5rtError 13.
+ */
+function swiftProgram(name, sources, { flags = [], dir = path.join(STATE_DIR(), 'bin'), spawnCompiler = spawnSync } = {}) {
   const hash = createHash('sha256');
   for (const file of sources) hash.update(fs.readFileSync(file));
-  const binary = path.join(dir, `capcut-bridge-${hash.digest('hex').slice(0, 12)}`);
+  const binary = path.join(dir, `${name}-${hash.digest('hex').slice(0, 12)}`);
   if (fs.existsSync(binary)) return binary;
   fs.mkdirSync(dir, { recursive: true });
-  const temp = `${binary}.${process.pid}`;
-  const built = spawnCompiler('swiftc', ['-O', '-parse-as-library', ...sources, '-o', temp], { encoding: 'utf8', timeout: 180000 });
-  if (built.error || built.status !== 0) {
-    stop('EXPORT_BRIDGE_BUILD', built.error?.code === 'ENOENT' || /xcode-select|xcrun/.test(built.stderr || '')
-      ? 'Swift is missing. Run: xcode-select --install'
-      : `the export bridge did not compile: ${(built.error?.message || built.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
-  }
-  fs.renameSync(temp, binary);   // two exports building at once both end with a whole file
+  const folder = fs.mkdtempSync(path.join(dir, 'build-')), fresh = path.join(folder, path.basename(binary));
+  try {
+    const built = spawnCompiler('swiftc', ['-O', ...flags, ...sources, '-o', fresh], { encoding: 'utf8', timeout: 180000 });
+    if (built.error || built.status !== 0) {
+      stop('SWIFT_BUILD', process.platform !== 'darwin' || built.error?.code === 'ENOENT' || /xcode-select|xcrun/.test(built.stderr || '')
+        ? 'this needs macOS and its command line tools. On a Mac, run: xcode-select --install'
+        : `${name} did not compile: ${(built.error?.message || built.stderr || '').trim().split('\n').slice(-3).join(' ')}`);
+    }
+    fs.renameSync(fresh, binary);
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
   return binary;
 }
+
+export const bridgeBinary = options => swiftProgram('capcut-bridge', BRIDGE_SOURCES, { flags: ['-parse-as-library'], ...options });
+
+/** `ocr` or `face`: the reader of tools/vision/NAME.swift. */
+export const visionHelper = (name, spawnCompiler) => swiftProgram(name, [path.join(HERE, '..', 'tools', 'vision', `${name}.swift`)], { spawnCompiler });
 
 /**
  * Is CapCut in front because the bridge brought it there? The bridge says FRONT before it does that, and BACK

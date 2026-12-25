@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { allSegments, contentEndUs, maxSegmentEndUs, resolveMediaPath, shq } from './core.mjs';
+import { allSegments, contentEndUs, maxSegmentEndUs, projectName, resolveMediaPath, shq } from './core.mjs';
 import { paintedBox, projectAlphaLeaks } from './alpha.mjs';
 import { blurredBackgrounds, captionStyleDrift } from './house-rules.mjs';
 import { coldOpen, coveringLayout, cutPoints, faceClips, isNamedFace, isSolid, onlyFace, onlyStills, pictureChanges, principalTrack, talkingTrack, unnamedFaces } from './polish.mjs';
@@ -633,7 +633,7 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
   // A long effects file holds many sounds: the draft cannot see when they come.
   const unpaired = silentAt.filter(g => !sfx.some(s => s.heard && s.end - s.t > 3 && s.t <= g.t && g.t < s.end)), inFile = silentAt.length - unpaired.length;
   add('graphic-sfx', 'FAIL', !unpaired.length, unpaired.length ? `graphics without a sound: ${unpaired.map(g => `${g.template || g.kind}@${g.t}s`).join(', ')}`
-    + `. Put one there: capcutctl sfx --project NAME --file SOUND.wav --cues ${unpaired.map(g => g.t).join(',')}`
+    + `. Put one there: capcutctl sfx --project NAME --sound pop --cues ${unpaired.map(g => g.t).join(',')}`
     : `every graphic has a sound${inFile ? ` (${inFile} inside one long effects file: listen)` : ''}`);
   const logos = graphics.filter(g => g.kind === 'logo').map(g => g.t);
   const chipClash = graphics.filter(g => g.template === 'brand-chip' && logos.some(t => Math.abs(t - g.t) <= d.brandChipLogoGap));
@@ -768,7 +768,7 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
 
   return finaliseReport({
     verdict: 'PASS',
-    project: projectDir ? path.basename(projectDir) : null,
+    project: projectDir ? projectName(projectDir) : null,
     profile: profile.name,
     duration: r2(end),
     failed: [],

@@ -49,8 +49,9 @@ export function safeZoneText(box, advice) {
   const { shift, suggestCenter } = advice;
   const where = advice.hits.map(h => `${h.name} [${h.zone.x},${h.zone.y} ${h.zone.w}×${h.zone.h}] by ${h.overlapX}×${h.overlapY}px`);
   return `box [${box.x},${box.y} ${box.w}×${box.h}] overlaps ${where.join(', ')}; `
-    + (suggestCenter ? `try params.center [${suggestCenter.join(', ')}]`
-      : shift ? `move it by [${shift.x}, ${shift.y}]` : 'no single move clears it: make it smaller');
+    + (!shift ? 'no single move clears it: make it smaller'
+      : `${suggestCenter ? `try params.center [${suggestCenter.join(', ')}]` : `move it by [${shift.x}, ${shift.y}]`} `
+        + '(the captions stand at y 634 in a split and at y 1402 on a full face)');
 }
 
 /** CapCut clip geometry for a canvas-pixel box: media is fitted to the canvas at scale 1. */

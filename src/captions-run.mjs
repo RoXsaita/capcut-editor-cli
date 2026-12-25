@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  applySpec, assertCapcutClosed, CapcutError, isStageDir, loadProject, principalEndUs, readJson, resolveMediaPath, shq, stableJson, STAGE_OF,
+  applySpec, assertCapcutClosed, CapcutError, isStageDir, loadProject, principalEndUs, projectName, readJson, resolveMediaPath, shq, stableJson, STAGE_OF,
   writeFileAtomicSync,
 } from './core.mjs';
 import { principalTrack } from './polish.mjs';
 import { layoutAudit } from './layouts.mjs';
 import { pythonForTool } from './python.mjs';
 import { captionContext, captionDisplayText, isCaptionTrack, seamPositionAt, validateCaptionCues } from './captions.mjs';
+import { voiceLanguage } from './anchors.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -132,7 +133,7 @@ function onTimeline(doc, { cues, written }, language) {
 export async function runCaptions(projectDir,args,options={}) {
   const doc = working(projectDir), before = digest(doc);
   // The wait for an export can take minutes, and an edit made meanwhile moves the timing: then start again from it.
-  const settled = () => { assertCapcutClosed({forceRunning:options.forceRunning,probe:options.processProbe}); return digest(working(projectDir))===before; };
+  const settled = () => { assertCapcutClosed({forceRunning:options.forceRunning,probe:options.processProbe,project:projectDir}); return digest(working(projectDir))===before; };
   let bundle;
   if(args.cues){
     if(args.script || args.track) fail('CAPTION_INPUT','--cues uses timeline timestamps directly; do not combine it with --script or --track.');
@@ -178,12 +179,12 @@ export async function runCaptions(projectDir,args,options={}) {
       scenes,steps:['mix the edited narration only','speech to text','one word per caption, and a typo pass','write editable text clips'],
       warning:'No ASR or model calls were run; use --cues with --dry-run to validate a prepared caption transaction.'};
     if(!settled())return runCaptions(projectDir,args,options);
-    bundle=await generate({projectDir,document:doc,trackIndex,duration,scenes,script,visualSource,language:args.lang||'ar'});
+    bundle=await generate({projectDir,document:doc,trackIndex,duration,scenes,script,visualSource,language:args.lang||voiceLanguage(doc,projectDir)});
     // ASR can take time. Never apply stale timing to a project edited in the meantime.
     if(digest(working(projectDir))!==before)fail('CAPTION_PROJECT_CHANGED','Project changed during transcription; no caption layers were written.');
   }
   const {cues,transcript,written,...record}=bundle, warnings=Array.isArray(bundle.warnings)?bundle.warnings:[];
-  const name=args.name||written?.name||'suheil', language=args.lang||bundle.language||'ar';
+  const name=args.name||written?.name||'suheil', language=args.lang||bundle.language||voiceLanguage(doc,projectDir);
   const result=applySpec(projectDir,{version:1,name:'captions',operations:[{
     op:'captions',name,cues,language,...(args.replace?{replace:true}:{}),
   }]},options);
@@ -199,6 +200,5 @@ export async function runCaptions(projectDir,args,options={}) {
       written:{name,clips:clips.map(({clip,start,end,position,mark:text})=>({clip,start,end,position,text}))}}));
   }
   return {...result,...(warnings.length?{warnings}:{}),bundle:record,captions:{count:cues.length,text:cues.map(cue=>cue.text).join(' '),
-    ...(result.committed?{file,toCorrectAWord:`change its "text" under "cues" in that file, then: capcutctl captions --replace --cues ${shq(file)} --project ${
-      shq(!args.project||isStageDir(args.project)?live:args.project)}`}:{})}};
+    ...(result.committed?{file,toCorrectAWord:`change its "text" under "cues" in that file, then: capcutctl captions --replace --cues ${shq(file)} --project ${shq(projectName(live))}`}:{})}};
 }

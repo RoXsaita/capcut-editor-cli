@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { applySpec, readJson, stableJson, validateDocument } from '../src/core.mjs';
+import { BUNDLED_ASSET_DIR, applySpec, readJson, stableJson, validateDocument } from '../src/core.mjs';
 import { opScaleKeyframe } from '../src/add.mjs';
 import { buildScreenLayoutSpec } from '../src/cli.mjs';
 import { blankMoments, gateReport } from '../src/gate.mjs';
@@ -259,6 +259,69 @@ test('switching split-screen to circle removes the seam bar', () => {
   assert.equal(segs.filter(s => s.desc === 'layout:white-ring').length, 1);
 });
 
+test('the pictures of a layout are copies in the project, found again by a rerun', () => {
+  const f = fixture(), media = path.join(f.project, 'Resources', 'CapcutctlMedia');
+  for (const name of fs.readdirSync(path.join(f.project, 'Resources')).filter(name => name.startsWith('suheilai-'))) fs.rmSync(path.join(f.project, 'Resources', name));
+  const run = (name, options = {}) => applySpec(f.project, buildLayoutSpec(f.project, name, { segments: ['SUBJECT'] }), { forceRunning: true, ...options });
+  const plates = doc => doc.materials.videos.filter(m => /suheilai/.test(m.path));
+  run('split-screen', { dryRun: true });
+  assert.ok(!fs.existsSync(media), 'a dry run copies nothing');
+  run('split-screen');
+  const [bar] = plates(activeDoc(f));
+  assert.equal(path.dirname(bar.path), media);
+  assert.deepEqual(fs.readFileSync(bar.path), fs.readFileSync(path.join(BUNDLED_ASSET_DIR, presets().layouts['split-screen'].overlay.asset)));
+  run('circle');
+  assert.ok(findCircleScenes(activeDoc(f)).length === 1 && plates(activeDoc(f)).every(m => path.dirname(m.path) === media));
+  // The copy has another name than the picture: a rerun still finds it, whoever renamed the clip.
+  for (const dir of [f.project, f.timelineDir]) {
+    const doc = readJson(path.join(dir, 'draft_info.json'));
+    for (const s of doc.tracks.flatMap(t => t.segments || [])) if (s.desc === 'layout:white-ring') delete s.desc;
+    writeDoc(dir, doc);
+  }
+  assert.equal(findCircleScenes(activeDoc(f)).length, 1);
+  run('circle');
+  const doc = activeDoc(f), rings = plates(doc).filter(m => /circle-white/.test(m.path)).map(m => m.id);
+  assert.equal(rings.length, 1);
+  assert.equal(doc.tracks.flatMap(t => t.segments || []).filter(s => s.material_id === rings[0]).length, 1);
+});
+
+test('a seam bar with a new colour is found again too, although CapCut drops its mark', () => {
+  const f = fixture(), own = path.join(path.dirname(f.project), 'my-assets'), name = presets().layouts['split-screen'].overlay.asset;
+  fs.mkdirSync(own);
+  const run = layout => applySpec(f.project, buildLayoutSpec(f.project, layout, { segments: ['SUBJECT'] }), { forceRunning: true });
+  const bars = () => {
+    const doc = activeDoc(f), files = new Map(doc.materials.videos.filter(m => /rect-indigo/.test(m.path)).map(m => [m.id, path.basename(m.path)]));
+    return doc.tracks.flatMap(t => t.segments || []).filter(s => files.has(s.material_id)).map(s => files.get(s.material_id));
+  };
+  // As CapCut saves: no marks, and no picture that nothing shows.
+  const save = () => [f.project, f.timelineDir].forEach(dir => {
+    const doc = readJson(path.join(dir, 'draft_info.json')), segments = doc.tracks.flatMap(t => t.segments || []);
+    segments.forEach(s => { if (/^layout:/.test(s.desc)) delete s.desc; });
+    doc.materials.videos = doc.materials.videos.filter(m => segments.some(s => s.material_id === m.id));
+    writeDoc(dir, doc);
+  });
+  const before = process.env.CAPCUTCTL_ASSET_DIR;
+  process.env.CAPCUTCTL_ASSET_DIR = own;
+  try {
+    fs.rmSync(path.join(f.project, 'Resources', name));
+    for (const colour of ['blue', 'green', 'red']) {
+      run('full-face');
+      save();
+      fs.writeFileSync(path.join(own, name), colour);
+      run('split-screen');
+      const [first, ...others] = bars();
+      assert.deepEqual(others, []);
+      assert.equal(fs.readFileSync(path.join(f.project, 'Resources', 'CapcutctlMedia', first), 'utf8'), colour);
+      save();
+      run('split-screen');
+      assert.deepEqual(bars(), [first], colour);
+    }
+  } finally {
+    if (before == null) delete process.env.CAPCUTCTL_ASSET_DIR;
+    else process.env.CAPCUTCTL_ASSET_DIR = before;
+  }
+});
+
 test('layout auto is a no-op (not an error) when every clip already matches', () => {
   const f = fixture();
   const spec = buildLayoutSpec(f.project, 'auto', {});
@@ -415,6 +478,14 @@ test('scenes resolves a localized media path through its durable original-source
   assert.equal(row.transcriptStatus, 'resolved');
   assert.equal(row.transcriptSource, original);
   assert.equal(row.transcriptPath, transcript);
+
+  // One Whisper segment often holds a false start and its retake. The clip plays 2 to 7 s: the first "It read"
+  // is not in it. Whisper starts "It" too early, and gives the last word of the clip to the next clip as well.
+  const words = [['It', 0.5, 0.7], ['read.', 0.7, 1.4], ['It', 1.4, 2.3], ['read', 2.3, 3], ['this.', 3, 6.8], ['Then', 6.8, 7.4]];
+  fs.writeFileSync(transcript, JSON.stringify({ segments: [
+    { start: 0.5, end: 7.4, text: ' It read. It read this. Then', words: words.map(([word, start, end]) => ({ word: ` ${word}`, start, end })) }
+  ] }));
+  assert.equal(describeScenes(f.project, null, true).find(r => r.id === 'SUBJECT').says, 'It read this.');
 });
 
 test('scenes finds a transcript cache next to the source without relying on Downloads', () => {
@@ -1183,6 +1254,9 @@ test('layout broll guards an explicit scale against the blank band too', () => {
   assert.ok(exact.window[0] >= 0 && exact.window[1] <= 1050, `window ${exact.window}`);
   assert.throws(() => brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525 }),
     error => error.code === 'BROLL_NEEDS_SCREEN_LAYOUT' && /--scale 1\.08/.test(error.message));
+  // On a square canvas the upper part is lower, so the same recording fills it without a crop.
+  assert.throws(() => brollFocus({ sourceWidth: 1920, sourceHeight: 1050, row: 525, scale: 0.9, canvas: [1080, 1080] }),
+    error => error.code === 'BROLL_TOO_SMALL' && error.details.minScale === 1);
 
   const f = fixture();
   const doc = activeDoc(f);

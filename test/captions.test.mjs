@@ -330,14 +330,14 @@ test('a text of three words or outside the places of a caption is named with its
   inCapcut((doc, clips) => { doc.tracks.unshift({ ...structuredClone(doc.tracks.at(-1)), id: 'OWN', name: '', segments: clips.splice(4, 2) }); });
   await correct();
   assert.deepEqual(words().map(w => w.slice(0, 2)), [['Follow for more', 5], ['wow', 6], ['won', .5], ['٥٠٪', 1.2], ['three', 1.6], ['four', 2]]);
-}));
+}, ['--lang', 'ar']));
 
 test('the words of another caption layer do not go into the file', () => corrected(async ({ inFile, inCapcut, correct, words }) => {
   inCapcut((doc, clips) => { doc.tracks.unshift({ ...structuredClone(doc.tracks.at(-1)), id: 'SRT', name: 'captions', segments: [{ ...structuredClone(clips[0]), id: 'OTHER', target_timerange: { start: 3e6, duration: 4e5 } }] }); });
   inFile(({ cues }) => { cues[0].text = 'won'; });
   await correct();
   assert.deepEqual(words().map(w => w[0]), ['won', '٥٠٪', 'three', 'four']);
-}));
+}, ['--lang', 'ar']));
 
 test('a file whose list of clips is damaged is refused, and an empty one is filled from the timeline', () => corrected(async L => {
   const { file, run, inFile, correct, words } = L;
@@ -386,7 +386,8 @@ let text = ''; process.stdin.on('data', d => { text += d; }).on('end', () => {
   };
   try {
     await runCaptions(project, {}, { processProbe });
-    assert.equal(JSON.parse(fs.readFileSync(log, 'utf8')).duration, 4);
+    const { duration, language } = JSON.parse(fs.readFileSync(log, 'utf8'));
+    assert.deepEqual([duration, language], [4, 'en'], 'the first language of the neutral profile, not Arabic for all');
     assert.equal(captionTrack(loadProject(project).groups[0].doc).segments.length, 2);
   } finally {
     if (before == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = before;

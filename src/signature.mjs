@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CapcutError, clone, seededId, loadPreset, localizeMedia, resolveMediaPath, principalEndUs, removeUnreferencedMaterials } from './core.mjs';
-import { principalTrack, sfxPresets } from './polish.mjs';
+import { CapcutError, clone, seededId, loadPreset, localizeMedia, principalEndUs, removeUnreferencedMaterials } from './core.mjs';
+import { ownAudio, principalTrack, sfxPresets, soundInDraft } from './polish.mjs';
 import { parkPresetLeftover, opScaleKeyframe } from './add.mjs';
 import { freeCurveControls } from './easing.mjs';
 import { carryLevels, snapshotLevels } from './levels.mjs';
@@ -373,20 +373,19 @@ function addTrack(doc, template, name) {
   return t;
 }
 
-function ensureSfx(doc, which, atSeconds, key, unavailable, projectDir) {
+function ensureSfx(doc, which, atSeconds, key, { unavailable, standIns, context }) {
   const p = sigPresets();
   const tpl = p.audioTemplates[which];
   if (!tpl) return null;
-  let mat = (doc.materials.audios || []).find(m => m.name === tpl.name);
-  const raw = (mat || tpl).path;
-  const file = projectDir ? resolveMediaPath(raw, projectDir) : raw;
-  if (!file || !fs.existsSync(file)) {
-    unavailable.push(tpl.name || which);
-    return null;
+  let mat = soundInDraft(doc, tpl.name, context.projectDir);
+  if (!mat && !(tpl.path && fs.existsSync(tpl.path))) {
+    mat = ownAudio(doc, tpl.name || which, context, mint);
+    if (!mat) { unavailable.push(tpl.name || which); return null; }
+    standIns.push(mat.name);
   }
   if (!mat) { mat = clone(tpl); mat.id = mint(`audio:${which}`); arr(doc, 'audios').push(mat); }
   // reuse polish's audio segment shape — it was captured from a real CapCut clip
-  return { materialId: mat.id, at: atSeconds, key, duration: Math.min(S(tpl.duration || US(0.5)), 1.2) };
+  return { materialId: mat.id, at: atSeconds, key, duration: Math.min(S(mat.duration || US(0.5)), 1.2) };
 }
 
 /** The end card's estimated ink box in px at a clip scale: about 64 px a letter at scale 2.4. */
@@ -446,7 +445,7 @@ export function opSignature(doc, op, context = {}) {
   const p = sigPresets();
   const rules = p.rules;
   const result = { logos: [], endcard: null, zooms: [], sfx: 0 };
-  const unavailable = [];
+  const unavailable = [], standIns = [], sounds = { unavailable, standIns, context };
   const ownsSig = s => (s.desc || '').startsWith('sig:');
   const levels = snapshotLevels(doc, ownsSig);
 
@@ -599,7 +598,7 @@ export function opSignature(doc, op, context = {}) {
                           overshoot: g.core.scale[1][1], underlayAlpha: g.underlay.alpha.at(-1)[1] });
     }
     if (!op.noSfx) {
-      const cue = ensureSfx(doc, rules.logoSfx, l.at - rules.logoSfxLeadSeconds, key, unavailable, context.projectDir);
+      const cue = ensureSfx(doc, rules.logoSfx, l.at - rules.logoSfxLeadSeconds, key, sounds);
       if (cue) { cue.owner = 'logo'; cue.duration = Math.min(cue.duration, S(editUs) - cue.at); pending.push(cue); }
     }
   }
@@ -638,7 +637,7 @@ export function opSignature(doc, op, context = {}) {
     const track = addTrack(doc, p.textTrackTemplate, 'sig-endcard');
     track.segments.push(seg);
     if (!op.noSfx) {
-      const cue = ensureSfx(doc, rules.endcardSfx, at - rules.endcardSfxLeadSeconds, key, unavailable, context.projectDir);
+      const cue = ensureSfx(doc, rules.endcardSfx, at - rules.endcardSfxLeadSeconds, key, sounds);
       if (cue) { cue.owner = 'endcard'; cue.duration = Math.min(cue.duration, S(durUs) - cue.at); pending.push(cue); }
     }
     result.endcard = { text: style.text, at, hold, scale: spot.scale };
@@ -708,6 +707,7 @@ export function opSignature(doc, op, context = {}) {
       { code: 'NOTHING_TO_SIGN', exitCode: 2 });
   }
   if (unavailable.length) result.unavailableSfx = [...new Set(unavailable)];
+  if (standIns.length) result.standIn = [...new Set(standIns)];
   // a pop or cue re-placed on the same beat keeps the volume and fade it was given in CapCut
   const carried = carryLevels(doc, levels, { owns: ownsSig, tolerance: 0.25, mint: key => mint(`carry:${key}`) });
   if (carried.length) result.carried = carried;
