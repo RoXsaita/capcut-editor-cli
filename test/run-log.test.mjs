@@ -148,7 +148,7 @@ test('an export logs its good runs too, and nothing else does', () => {
   assert.equal(typeof secs, 'number');
 });
 
-test('no project name, path, caption or other text of the user is in the log', () => {
+test('no project name, path, number, caption or other text of the user is in the log', () => {
   const b = box({ name: 'Purple Walrus' }), own = path.join(b.home, 'Marble Kettle');
   const file = (name, text) => { fs.writeFileSync(path.join(own, name), text); return path.join(own, name); };
   fs.mkdirSync(own);
@@ -168,19 +168,30 @@ test('no project name, path, caption or other text of the user is in the log', (
     ['notes', ...at, '--reject', text],
     ['stage', 'commit', ...at],
     ['oracle', 'diff', '--before', path.join(b.home, 'take.mp4'), '--after', own],
+    ['doctor', '--root', b.drafts, '--project', '1224'],                   // CapCut names a project by its date
+    ['captions', ...at, '--cues', file('cues.json', JSON.stringify([{ id: 1, text: '4821', start: 2, end: 1 }])), '--force-running'],
+    ['apply', ...at, '--spec', file('lines.json', 'pin,4821\nx')],         // the parser quotes two lines of the file
+    ['fade', ...at, '--segments', '73914 with the 86420, call 38465', '--in', '1'],      // answers with one part of the list
   ];
   for (const args of calls) assert.notEqual(b.cli(...args).status, 0, args.join(' '));
   assert.equal(b.lines().length, calls.length);
   // An error as it can come from anywhere, with the name bare, in quotes and in a path.
   b.run(['gate', '--project', 'Purple Walrus'], `failed(Object.assign(new Error(
     'Purple Walrus: "Marble Kettle" said lunch with the pelican, see ~/Marble Kettle/film.mp4 and “Velvet”'), { name: 'CapcutError', code: 'X' })); process.exitCode = 1;`);
-  // A name can also be made of words that the tool uses itself. Then only the whole of it gives it away.
+  // A name can also be made of words that the tool uses itself. Then only the whole of it gives it away: as it was
+  // typed, as the end of a path, as one part of a list, in quotes over two lines, in a path with spaces, in a long text.
   b.cli('doctor', '--root', b.drafts, '--project', 'CapCut project');
-  b.run(['gate'], `failed(Object.assign(new Error('see "reading function" and ~/reading/function.mov'), { name: 'CapcutError', code: 'X' })); process.exitCode = 1;`);
-  assert.deepEqual(b.lines().slice(-2).map(line => line.msg), ['… not found: …', '…']);
+  b.cli('CapCut project');
+  const long = 'reading a function '.repeat(200).trim();
+  for (const [args, message] of [
+    [['--src', '/x/to a function', '--segments', 'reading,is not defined'], 'to a function: is not defined'],
+    [[], 'see "reading function", "not\ndefined" and ~/to a function/not defined.mov'],
+    [['--text', long], `said ${long}`],
+  ]) b.run(['gate', ...args], `failed(Object.assign(new Error(${JSON.stringify(message)}), { name: 'CapcutError', code: 'X' })); process.exitCode = 1;`);
+  assert.deepEqual(b.lines().slice(-5).map(line => line.msg), ['… not found: …', 'Unknown command: …. Did you mean: …? Run `capcutctl help`.', '…', '…', '…']);
   b.run(['export', '--project', 'other'], `const { withExportTurn } = await import(${JSON.stringify(new URL('../src/export-guard.mjs', import.meta.url).href)});
     await withExportTurn('turn', () => withExportTurn('other', () => {}, { waitSeconds: 0 })).catch(error => { failed(error); process.exitCode = 2; });`);
-  assert.match(b.lines().at(-1).msg, /^… is exporting \(pid \d+\)\. Run again later/, 'the name of the project that exports now, and of none in this call');
+  assert.match(b.lines().at(-1).msg, /^… is exporting \(pid …\)\. Run again later/, 'the name of the project that exports now, and of none in this call');
   const marker = b.run(['gate', '--project', 'Purple Walrus'], `import fs from 'node:fs';
     console.log(fs.readFileSync(process.env.CAPCUTCTL_STATE_DIR + '/run-' + process.pid + '.json', 'utf8'));`).stdout;
   const all = fs.readFileSync(b.log, 'utf8') + marker;
@@ -188,6 +199,7 @@ test('no project name, path, caption or other text of the user is in the log', (
   for (const word of ['purple', 'walrus', 'velvet', 'cactus', 'marble', 'kettle', 'lunch', 'pelican', 'eleven', 'film', path.basename(b.home)]) {
     assert.ok(!new RegExp(`(?<![a-z-])${word}(?![a-z])`, 'i').test(all), `"${word}" is in the log:\n${all}`);
   }
+  assert.doesNotMatch(b.lines().map(({ msg, fix }) => `${msg} ${fix}`).join('\n'), /(?<![\p{L}\p{N}_-])\d/u, 'no number: it can be a date, a price or a PIN');
   // The same project gives the same mark by name and by path, and another project gives another one.
   const marks = b.lines().map(line => line.project);
   b.cli('stage', 'commit', '--project', b.project);

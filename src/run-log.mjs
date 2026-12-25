@@ -61,7 +61,9 @@ export function watchRun(argv) {
     const kind = kindOf(error, exit);
     if (kind === 'ok' && (run.cmd !== 'export' || argv.includes('--help'))) return;
     if (kind === 'verdict' && run.cmd === 'preflight') return;      // it reads this log; its own answer is no news
-    quietly(() => append({ ...run, kind, ...(error && why(error, argv.slice(run.cmd.split(' ').length), kind)),
+    // The words of the command itself may stay in the message. A command that is none can be a name.
+    const typed = argv.slice(run.cmd === '?' ? 0 : run.cmd.split(' ').length);
+    quietly(() => append({ ...run, kind, ...(error && why(error, typed, kind)),
       exit, secs: Math.round((Date.now() - began) / 100) / 10, v: version() }));
   });
   return failed;
@@ -115,13 +117,15 @@ function version() {
 }
 
 const WORD = /[^\s!-,./:-@[-^`{-~]+/gu;   // what stands between spaces and punctuation; `-` and `_` belong to it
-const NUMBER = /^[+-]?\d{1,6}(?:[.,:×x]\d{1,6})*[a-z%]{0,3}$/i;
+// A path, spaces in it or not: all folders up to the last slash, then all up to the extension, or else one word.
+const PATH = /(?<![\w.…])~?\/+(?=\S)(?:[^\n/]*[^\s/]\/+)*(?:[^\n/]*?\.[a-z][a-z\d]{1,3}(?![a-z\d])|\S*)/gi;
 const JS_SAYS = 'Cannot read properties of undefined null reading setting is not a function iterable defined Assignment to constant variable Maximum call stack size exceeded';
 
 /**
  * Why it failed, in the tool's own words. A message can hold a project name, a path, a spoken word or
  * a piece of a file, with quotes or without. So the rule is the other way round: a word stays only
- * when it stands in our source around the places that threw, or is a number or the name of an option.
+ * when it stands in our source around the places that threw, or is the name of an option. No number
+ * stays: it can be a date, a price or a telephone number of the user.
  * Text in "double quotes" stays only when the source has it with the quotes; JavaScript itself uses single ones.
  */
 function why(error, args, kind) {
@@ -131,16 +135,19 @@ function why(error, args, kind) {
   const system = [getSystemErrorMap().get(error?.errno)?.[1], String(error?.syscall).split(' ')[0]];
   const known = new Set([JS_SAYS, ...system, source].join(' ').match(WORD));
   const code = error?.code === NO_CODE ? undefined : error?.code;
-  let text = String(error?.message ?? error).slice(0, 2000);
+  let text = String(error?.message ?? error);
   if (text.startsWith(`${code}: `)) text = text.slice(code.length + 2);
-  const values = args.map(arg => arg.replace(/^--[^=]*=?/, '')).filter(value => value.length > 3 && !NUMBER.test(value));
-  for (const value of values.sort((a, b) => b.length - a.length)) {      // whole: a project "project" is not in `--project`
+  // A name can be made of words that stay. So what was typed goes first, as a whole. A message can also show only
+  // the file name of a path, or one part of a list.
+  const typed = new Set(args.map(arg => arg.replace(/^--[^=]*=?/, ''))
+    .flatMap(value => [value, path.basename(value), ...value.split(',').map(part => part.trim())]).filter(value => value.length > 3));
+  for (const value of [...typed].sort((a, b) => b.length - a.length)) {      // whole: a project "project" is not in `--project`
     text = text.replace(new RegExp(`(?<![\\w-])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g'), '…');
   }
-  text = text
-    .replace(/"([^"\n]*)"|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu, (all, a, b) => (source.includes(a == null ? b : all) || NUMBER.test(a ?? b) ? all : '…'))
-    .replace(/(?<![\w.…])~?\/\S+/g, '…')
-    .replace(WORD, word => (known.has(word) || NUMBER.test(word) || /^--[a-z][a-z-]*$/.test(word) ? word : '…'))
+  text = text.slice(0, 2000)
+    .replace(/"([^"]*)"|(?<![\p{L}\p{N}])'([^']*)'(?![\p{L}\p{N}])/gu, (all, a, b) => (source.includes(a == null ? b : all) ? all : '…'))
+    .replace(PATH, '…')
+    .replace(WORD, word => ((known.has(word) && !/^\d/.test(word)) || /^--[a-z][a-z-]*$/.test(word) ? word : '…'))
     .replace(/…(?:[^\p{L}\p{N}…]*…)+/gu, '…');
   return { code, msg: text.slice(0, 200), fix: /`(capcutctl [^`]+)`/.exec(text)?.[1],
     where: kind === 'crash' && places[0] ? `${places[0][1]}:${places[0][2]}` : undefined };
