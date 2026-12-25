@@ -1,0 +1,148 @@
+/**
+ * The tool's own record of the runs that ended badly: ~/.capcutctl/log.jsonl, one line per run. For
+ * `export` also the good runs, so that the share that fails is known. health.mjs reads it back.
+ *
+ * There is one hook, in bin/capcutctl.mjs, and every way out of a command passes it:
+ *  - A normal return, a thrown error, and an exit code that a command set when it printed a FAIL: the
+ *    `exit` event of the process comes last in all three.
+ *  - A signal, a kill, no memory, a power cut: no code of ours runs then. So a run keeps a small file
+ *    run-PID.json while it works, and the next command writes the line of a run that left its file
+ *    behind. A signal listener is no way out: Node cannot call it while a command waits in spawnSync,
+ *    and a program that listens does not stop on that signal any more. Ctrl-C would be dead.
+ *
+ * Only the tool's own words go into the log (see `why`), never a project name, a path or a text of the
+ * user. And the log never breaks a command: what goes wrong in here goes wrong in silence.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getSystemErrorMap } from 'node:util';
+import { HELP, rawValueArg } from './cli.mjs';
+import { pidAlive, readJson, sha256, withProjectLock } from './core.mjs';
+import { STATE_DIR } from './export-guard.mjs';
+
+const SRC = path.dirname(fileURLToPath(import.meta.url));
+const HALF = 512 * 1024;                 // the log is two files of about this size at most
+export const DAY = 86_400_000;
+export const stateFile = name => path.join(STATE_DIR(), name);
+export const quietly = (work, otherwise = null) => { try { return work(); } catch { return otherwise; } };
+
+/**
+ * What kind of end it was. Each kind asks for something else, so they are never added up:
+ *   ok       an export that gave its file
+ *   verdict  the command did its work and its answer is no: a gate or a check that says FAIL. Also a
+ *            Python tool (cut, qa, find, xray, preview): it prints its reason on the terminal itself
+ *   busy     the call was right and the moment was not: CapCut is open, another write or export runs
+ *   usage    the call was wrong: an unknown option, a missing value. Many of one kind = a bad name
+ *   refused  the tool stopped and named the reason
+ *   crash    an error that nobody named, a TypeError or a raw ENOENT. It is always a fault of this
+ *            tool, so it is the one kind that makes `preflight --brief` speak
+ *   killed   stopped from outside: Ctrl-C, a time limit, a power cut
+ */
+const BUSY = /^(CAPCUT_RUNNING|LOCKED|STAGE_UNSTABLE|EXPORT_(BUSY|SESSION_LOCKED|SCREEN_RECORDED|CAPCUT_IN_USE|WRONG_PROJECT))$/;
+const USAGE = /^(UNKNOWN|BAD|UNSUPPORTED)_|_(ARGS|SUBCOMMAND|REQUIRED)$|^(MISSING_PROJECT|FLAG_TAKES_NO_VALUE|DUPLICATE_FLAG|MULTIPLE_SEGMENTS)$/;
+const NO_CODE = 'CAPCUTCTL_ERROR';       // a refusal without a code of its own: about the call when it names an option
+function kindOf(error, exit) {
+  if (!error) return exit === 0 ? 'ok' : exit > 128 ? 'killed' : 'verdict';
+  if (error.name !== 'CapcutError') return 'crash';
+  if (BUSY.test(error.code)) return 'busy';
+  return USAGE.test(error.code) || (error.code === NO_CODE && /--[a-z]|positional/.test(error.message)) ? 'usage' : 'refused';
+}
+
+/** Call it once, before the command starts. Give the function it returns the error that ended the run. */
+export function watchRun(argv) {
+  const began = Date.now(), marker = stateFile(`run-${process.pid}.json`);
+  const run = { at: new Date(began).toISOString(), cmd: commandOf(argv), project: projectOf(argv) };
+  let error = null;
+  const failed = thrown => { error = thrown; };
+  quietly(() => fs.mkdirSync(STATE_DIR(), { recursive: true }));
+  quietly(buryKilled);
+  quietly(() => fs.writeFileSync(marker, JSON.stringify(run), { mode: 0o600 }));
+  process.on('uncaughtExceptionMonitor', failed);
+  process.on('exit', exit => {
+    quietly(() => fs.unlinkSync(marker));
+    const kind = kindOf(error, exit);
+    if (kind === 'ok' && (run.cmd !== 'export' || argv.includes('--help'))) return;
+    if (kind === 'verdict' && run.cmd === 'preflight') return;      // it reads this log; its own answer is no news
+    quietly(() => append({ ...run, kind, ...(error && why(error, argv.slice(run.cmd.split(' ').length), kind)),
+      exit, secs: Math.round((Date.now() - began) / 100) / 10, v: version() }));
+  });
+  return failed;
+}
+
+/** Whoever takes the file of a dead run away writes its line, so two commands never write it twice. */
+function buryKilled() {
+  for (const name of fs.readdirSync(STATE_DIR())) {
+    const pid = Number(/^run-(\d+)\.json$/.exec(name)?.[1]);
+    if (!pid) continue;
+    const run = quietly(() => readJson(stateFile(name)));
+    // Our own number, or a file from yesterday: the number belongs to another program by now.
+    const reused = pid === process.pid || Date.now() - Date.parse(run?.at) > DAY;
+    if (reused || !pidAlive(pid)) quietly(() => { fs.unlinkSync(stateFile(name)); if (run) append({ ...run, kind: 'killed' }); });
+  }
+}
+
+/** One write per line, so the lines of two commands never mix. */
+export function append(line) {
+  const file = stateFile('log.jsonl');
+  const full = () => fs.statSync(file, { throwIfNoEntry: false })?.size > HALF;
+  // Two commands can find the file full at once. Under the lock the second one looks again: else it
+  // would put the new, short file over the half that the first one has just put aside.
+  if (full()) quietly(() => withProjectLock(STATE_DIR(), () => full() && fs.renameSync(file, stateFile('log.1.jsonl')), { waitMs: 0 }));
+  fs.appendFileSync(file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+}
+
+/** Every line that can be read, oldest first. A broken one (full disk, power cut) is passed over. */
+export function readLog() {
+  return ['log.1.jsonl', 'log.jsonl'].flatMap(name => quietly(() => fs.readFileSync(stateFile(name), 'utf8'), '').split('\n'))
+    .map(text => quietly(() => JSON.parse(text))).filter(line => typeof line?.at === 'string');
+}
+
+/** The command and its subcommand, when they are words of the help text. A name typed there stays out. */
+function commandOf([command = 'help', sub]) {
+  const word = value => /^[a-z][a-z-]*$/.test(value ?? '');
+  if (!word(command) || !new RegExp(`(?<![\\w-])${command}(?![\\w-])`).test(HELP)) return '?';
+  return word(sub) && new RegExp(`\\n  capcutctl ${command} ${sub}(?![\\w-])`).test(HELP) ? `${command} ${sub}` : command;
+}
+
+/** Enough to see the same project again, not enough to read its name. */
+function projectOf(argv) {
+  const name = rawValueArg(argv, '--project') ?? rawValueArg(argv, '--into');
+  return name ? sha256(path.basename(path.resolve(name))).slice(0, 8) : undefined;
+}
+
+/** Which copy of the tool ran: the commit of a git checkout, else the version of the package. */
+function version() {
+  const git = name => fs.readFileSync(path.join(SRC, '..', '.git', name), 'utf8').trim();
+  return quietly(() => { const head = git('HEAD'); return (head.startsWith('ref: ') ? git(head.slice(5)) : head).slice(0, 7); })
+    ?? quietly(() => readJson(path.join(SRC, '..', 'package.json')).version);
+}
+
+const WORD = /[^\s!-,./:-@[-^`{-~]+/gu;   // what stands between spaces and punctuation; `-` and `_` belong to it
+const NUMBER = /^[+-]?\d{1,6}(?:[.,:×x]\d{1,6})*[a-z%]{0,3}$/i;
+const JS_SAYS = 'Cannot read properties of undefined null reading setting is not a function iterable defined Assignment to constant variable Maximum call stack size exceeded';
+
+/**
+ * Why it failed, in the tool's own words. A message can hold a project name, a path, a spoken word or
+ * a piece of a file, with quotes or without. So the rule is the other way round: a word stays only
+ * when it stands in our source around the places that threw, or is a number or the name of an option.
+ */
+function why(error, args, kind) {
+  const places = [...String(error?.stack).matchAll(/^ +at .*\/src\/([\w-]+\.mjs):(\d+):\d+\)?$/gm)].slice(0, 5);
+  const source = places.map(([, name, line]) => quietly(() => fs.readFileSync(path.join(SRC, name), 'utf8')
+    .split('\n').slice(Math.max(0, line - 13), Number(line) + 12).join('\n'), '')).join('\n');
+  const system = `${getSystemErrorMap().get(error?.errno)?.[1]} ${String(error?.syscall).split(' ')[0]}`;
+  const known = new Set(`${JS_SAYS} ${system} ${source}`.match(WORD));
+  const code = error?.code === NO_CODE ? undefined : error?.code;
+  let text = String(error?.message ?? error).slice(0, 2000);
+  if (text.startsWith(`${code}: `)) text = text.slice(code.length + 2);
+  const values = args.map(arg => arg.replace(/^--[^=]*=?/, '')).filter(value => value.length > 3 && !NUMBER.test(value));
+  for (const value of values.sort((a, b) => b.length - a.length)) text = text.replaceAll(value, '…');
+  text = text
+    .replace(/"([^"\n]*)"|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu, (all, a, b) => (source.includes(a ?? b) || NUMBER.test(a ?? b) ? all : '…'))
+    .replace(/(?<![\w.…])~?\/\S+/g, '…')
+    .replace(WORD, word => (known.has(word) || NUMBER.test(word) || /^--[a-z][a-z-]*$/.test(word) ? word : '…'))
+    .replace(/…(?:[^\p{L}\p{N}…]*…)+/gu, '…');
+  return { code, msg: text.slice(0, 200), fix: /`(capcutctl [^`]+)`/.exec(text)?.[1],
+    where: kind === 'crash' && places[0] ? `${places[0][1]}:${places[0][2]}` : undefined };
+}

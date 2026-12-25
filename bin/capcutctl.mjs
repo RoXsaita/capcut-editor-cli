@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 
 import { main } from '../src/cli.mjs';
+import { watchRun } from '../src/run-log.mjs';
 
+// `capcutctl … | head`: the reader has seen enough and left. That is no failure of the command.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', error => { if (error.code !== 'EPIPE') throw error; });
+
+const failed = watchRun(process.argv.slice(2));   // one line in ~/.capcutctl/log.jsonl for a run that ends badly
 main(process.argv.slice(2)).catch(error => {
   // The code first: it is what an agent searches the docs and its own logs for.
   const text = error?.message || String(error);
@@ -23,5 +28,6 @@ main(process.argv.slice(2)).catch(error => {
     }
   }
   if (process.env.CAPCUTCTL_STACK && error?.stack) process.stderr.write(`${error.stack}\n`);
+  failed(error);
   process.exitCode = error?.exitCode ?? 1;
 });
