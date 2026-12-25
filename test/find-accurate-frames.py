@@ -40,8 +40,7 @@ class FindAccurateFramesTests(unittest.TestCase):
             }))
             strip = Path(tmp) / "strip.png"
             sample = frame_qa.FrameSample(
-                Image.new("RGBA", (8, 8), "green"), 10.0, 10.033, 1 / 30,
-                "coarse+timestamp", True,
+                Image.new("RGBA", (8, 8), "green"), 10.0, 10.5, wrong=True,
             )
             output = io.StringIO()
             with patch.object(find, "CACHE", str(cache)), \
@@ -59,9 +58,7 @@ class FindAccurateFramesTests(unittest.TestCase):
             self.assertEqual(extractor.call_count, 1)
             extractor.assert_called_once_with(str(media), 10)
             text = output.getvalue()
-            self.assertIn("requested PTS 10.000000s", text)
-            self.assertIn("delivered PTS 10.033000s", text)
-            self.assertIn("re-extracted accurately", text)
+            self.assertIn("screen recording.mp4: this is the picture of second 10.500, not of 10.000", text)
             tiles = sheet.call_args.args[0]
             self.assertEqual(len(tiles), 1)
             tile_path = Path(tiles[0][0])
