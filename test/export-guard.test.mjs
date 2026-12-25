@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-guard-'));
 process.env.CAPCUTCTL_STATE_DIR = state;
-const { assertNoExportRunning, closeOwnCapcut, exportProblems, noteBuild, openCapcut, ownCapcut, processStart, repairMediaPanel, runningExport, staleMediaPanel, withExportTurn } = await import('../src/export-guard.mjs');
+const { assertNoExportRunning, closeOwnCapcut, exportProblems, noteBuild, openCapcut, ownCapcut, processStart, repairMediaPanel, retireDeadLock, runningExport, staleMediaPanel, withExportTurn } = await import('../src/export-guard.mjs');
 const { assertCapcutClosed } = await import('../src/core.mjs');
 const { stageNative } = await import('../src/export.mjs');
 const quiet = { sleep: async () => {}, note: () => {} };
@@ -212,6 +212,27 @@ test('a lock taken by another waiter in the meantime is handed back, not stolen'
   await assert.rejects(withExportTurn('A', async () => {}, { ...quiet, started: racing, waitSeconds: 0 }), /EXPORT_BUSY: "Winner"/);
   assert.equal(JSON.parse(fs.readFileSync(LOCK, 'utf8')).project, 'Winner');
   fs.unlinkSync(LOCK);
+});
+
+test('the lock of a living export never leaves its place: a third waiter would take a turn beside it', () => {
+  const winner = JSON.stringify({ pid: 900, started: 'alive', project: 'Winner' }), kept = {};
+  const started = pid => {
+    if (pid === 901) fs.writeFileSync(LOCK, winner);      // the first waiter has its turn while we still ask about the dead one
+    return pid === 900 ? 'alive' : null;
+  };
+  let away = false;
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: 901, started: 'long ago', project: 'Dead' }));
+  for (const name of ['renameSync', 'unlinkSync', 'rmSync']) {
+    kept[name] = fs[name];
+    fs[name] = (...args) => { const result = kept[name](...args); away ||= !fs.existsSync(LOCK); return result; };
+  }
+  try { assert.equal(retireDeadLock({ started }), null); } finally { Object.assign(fs, kept); }
+  assert.equal(away, false);
+  assert.equal(fs.readFileSync(LOCK, 'utf8'), winner);
+  assert.equal(retireDeadLock({ started }).project, 'Winner');
+  fs.writeFileSync(LOCK, '{"pid":');
+  assert.equal(retireDeadLock({ started }), null);
+  assert.equal(fs.existsSync(LOCK), false, 'half a file is the lock of nobody');
 });
 
 test('a CapCut that survives both the quit and the signal is reported open, without throwing', () => {

@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { CapcutError, allSegments, capcutProcess, capcutStatus, closeCapcut, isCapCutCachePath, managedFile, resolveMediaPath } from './core.mjs';
+import { CapcutError, allSegments, capcutProcess, capcutStatus, closeCapcut, isCapCutCachePath, managedFile, resolveMediaPath, withProjectLock } from './core.mjs';
 
 export const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
 const lockFile = () => path.join(STATE_DIR(), 'export.lock');
@@ -141,14 +141,17 @@ export function processStart(pid) {
 
 /** The living export that holds the lock, or null. The lock of a dead one is taken away. */
 export function retireDeadLock({ started = processStart } = {}) {
-  const file = lockFile(), holder = readJsonFile(file);
-  if (holder && started(holder.pid) === holder.started) return holder;
-  const retired = `${file}.${process.pid}.old`;
-  try { fs.renameSync(file, retired); } catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
-  // Another waiter may have retired the dead lock and taken its turn since we read it: give that one back.
-  const taken = readJsonFile(retired);
-  if (taken && started(taken.pid) === taken.started) { try { fs.linkSync(retired, file); } catch (error) { if (error.code !== 'EEXIST') throw error; } }
-  fs.unlinkSync(retired);
+  const file = lockFile(), read = () => { try { return fs.readFileSync(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+  const text = read();
+  if (text == null) return null;
+  let holder = null;
+  try { holder = JSON.parse(text); } catch { /* a power cut left half a file: nobody holds it */ }
+  const living = () => holder && started(holder.pid) === holder.started;
+  if (living()) return holder;
+  // Two waiters can read the same dead lock, and one can have its turn before the other one acts. So they act one
+  // by one, and only on the lock that they read. The lock of a living export must not leave its place, even for a
+  // moment: a third waiter would take a turn beside it.
+  withProjectLock(STATE_DIR(), () => { if (read() === text && !living()) fs.unlinkSync(file); });
   return null;
 }
 
