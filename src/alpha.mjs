@@ -11,8 +11,11 @@ import { CapcutError, requireBinary } from './core.mjs';
  * goes through here, so the file is premultiplied and reads the same in CapCut and in qa.
  */
 
-/** ffmpeg filter chain that premultiplies an RGBA stream (ProRes encode follows). */
-export const PREMULTIPLY_FILTER = 'format=rgba,premultiply=inplace=1';
+/**
+ * ffmpeg filter chain that premultiplies an RGBA stream (ProRes encode follows). It names the colour matrix that
+ * PRORES_ALPHA_ARGS writes on the file: ffmpeg 6.1 uses BT.601 whatever the label says, so red 127 came back as 139.
+ */
+export const PREMULTIPLY_FILTER = 'format=rgba,premultiply=inplace=1,scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le';
 
 /** prores_ks args shared by every alpha overlay we write. */
 export const PRORES_ALPHA_ARGS = Object.freeze(['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le',
