@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 
 import { BOOLEAN_FLAGS, HELP, main, parseArgs, setOutput } from '../src/cli.mjs';
 import {
-  CONTRACT_VERSION, TOOL_OPTIONS, TOOL_SCRIPTS, TRANSACTIONAL_COMMANDS, buildContract, parseHelp,
+  CONTRACT_VERSION, TOOL_OPTIONS, TRANSACTIONAL_COMMANDS, buildContract, parseHelp,
 } from '../src/contract.mjs';
 import { projectFingerprint, writeCliProject } from './helpers/cli-project.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const CONTRACT_FILE = 'docs/cli-contract.json';
+/** Which tools/*.py each command with TOOL_OPTIONS is a front end for. */
+const TOOL_SCRIPTS = { cut: 'aroll.py', qa: 'frame_qa.py', find: 'find.py', preview: 'frame_qa.py', xray: 'xray.py' };
 
 /**
  * The CLI's side of CLI/skills parity.

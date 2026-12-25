@@ -10,7 +10,7 @@ import { opCaptions, captionDisplayText } from '../src/captions.mjs';
 import { captionStyleKey, captionStyleDrift } from '../src/house-rules.mjs';
 import { captionLayers } from '../src/gate.mjs';
 import { runCaptions } from '../src/captions-run.mjs';
-import { resetPythonCache } from '../src/python.mjs';
+import { resolvePython } from '../src/python.mjs';
 
 const cues = [
   {id: 1, start: 0, end: .5, text: 'خليت', position: 20},
@@ -146,7 +146,7 @@ let text = ''; process.stdin.on('data', d => { text += d; }).on('end', () => {
 });
 `, { mode: 0o755 });
   const before = process.env.CAPCUTCTL_PYTHON;
-  process.env.CAPCUTCTL_PYTHON = python; resetPythonCache();
+  process.env.CAPCUTCTL_PYTHON = python; resolvePython({ refresh: true });
   // The first look at CapCut stands for the wait: another command makes the edit shorter meanwhile.
   let looks = 0;
   const processProbe = () => {
@@ -159,7 +159,7 @@ let text = ''; process.stdin.on('data', d => { text += d; }).on('end', () => {
     assert.equal(captionTrack(loadProject(project).groups[0].doc).segments.length, 2);
   } finally {
     if (before == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = before;
-    resetPythonCache(); fs.rmSync(dir, { recursive: true, force: true });
+    resolvePython({ refresh: true }); fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { loadBoxesAtTimes } from '../src/match.mjs';
-import { resetPythonCache } from '../src/python.mjs';
+import { resolvePython } from '../src/python.mjs';
 import { loadOcrBoxes } from '../src/punch.mjs';
 import { runClaudeDriver } from '../src/review-video.mjs';
 
@@ -37,9 +37,9 @@ test('match and punch read the screen text away from the current folder, and tak
   fs.writeFileSync(python, `#!/bin/sh\ncase "$2" in *version_info*) echo '{"v":[3,12,0],"x":"${python}"}'; exit 0;; esac\n`
     + `echo "$PWD|$4|$6" >> "${dir}/calls"\nexit 1\n`, { mode: 0o755 });
   const previous = process.env.CAPCUTCTL_PYTHON;
-  t.after(() => { process.chdir(here); if (previous == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = previous; resetPythonCache(); });
+  t.after(() => { process.chdir(here); if (previous == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = previous; resolvePython({ refresh: true }); });
   process.env.CAPCUTCTL_PYTHON = python;
-  resetPythonCache();
+  resolvePython({ refresh: true });
   process.chdir(dir);
   assert.throws(() => loadBoxesAtTimes('a.mp4', [1], { cacheDir: 'cache' }), { code: 'MATCH_NO_OCR' });
   assert.throws(() => loadOcrBoxes('a.mp4', 1, { cacheDir: '~/cache' }), { code: 'PUNCH_NO_OCR' });

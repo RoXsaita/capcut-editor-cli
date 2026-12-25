@@ -529,7 +529,6 @@ test('layout screen applies recording, indigo frame, circle pip, ring and the cl
 
   const screen = presets().screenRecording;
   const circle = presets().layouts.circle;
-  const background = presets().background;
   const recording = active.tracks.flatMap(track => track.segments).find(s => s.id === 'RECORDING');
   assert.deepEqual(recording.clip, screen.recording.clip);
   assert.deepEqual(recording.uniform_scale, screen.recording.uniform_scale);
@@ -970,7 +969,6 @@ test('layout.screen runs transactionally across root and timeline mirrors and re
 
 // ---- review B3: subject safety, screen frame, blur repair, framing guards ----------------------
 
-const ids = doc => doc.tracks.flatMap(track => track.segments || []).map(segment => segment.id);
 const findSeg = (doc, id) => doc.tracks.flatMap(track => track.segments || []).find(segment => segment.id === id);
 
 test('layout.apply never deletes its own subject, whatever the desc, and never tags it layout:*', () => {

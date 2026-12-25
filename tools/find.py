@@ -617,11 +617,6 @@ def load_ocr_record(media, refresh=False, cache_dir=None):
     )
 
 
-def load_ocr(media, refresh=False, cache_dir=None):
-    frames, _record = load_ocr_record(media, refresh=refresh, cache_dir=cache_dir)
-    return {second: _frame_text(entry) for second, entry in frames.items()}
-
-
 def ocr_boxes(media, t, refresh=False, cache_dir=None, region=None):
     """Per-word OCR boxes for the 1 fps sample covering source time *t*.
 

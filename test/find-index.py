@@ -28,6 +28,11 @@ def write_ocr(cache, media, frames, duration):
     return path
 
 
+def load_ocr(media):
+    """The text per second of an index, through the loader that `find` uses."""
+    return {second: find._frame_text(entry) for second, entry in find.load_ocr_record(media)[0].items()}
+
+
 class PathBatchTests(unittest.TestCase):
     def test_a_long_list_reaches_the_helper_as_a_file_and_never_as_a_pipe(self):
         # Two full pipes (the list going in, the answers coming out) held each other for ever.
@@ -83,8 +88,8 @@ class FindIndexTests(unittest.TestCase):
             self.assertNotEqual(first_cache, second_cache)
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0):
-                self.assertEqual(find.load_ocr(first), {0: "alpha", 1: "alpha"})
-                self.assertEqual(find.load_ocr(second), {0: "beta", 1: "beta"})
+                self.assertEqual(load_ocr(first), {0: "alpha", 1: "alpha"})
+                self.assertEqual(load_ocr(second), {0: "beta", 1: "beta"})
 
     def test_missing_stale_incomplete_and_legacy_indexes_are_actionable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -94,7 +99,7 @@ class FindIndexTests(unittest.TestCase):
             missing = root / "missing.mp4"
             missing.write_bytes(b"missing")
             with patch.object(find, "CACHE", str(cache)), self.assertRaisesRegex(SystemExit, "--refresh"):
-                find.load_ocr(missing)
+                load_ocr(missing)
 
             stale = root / "stale.mp4"
             stale.write_bytes(b"before")
@@ -103,7 +108,7 @@ class FindIndexTests(unittest.TestCase):
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0), \
                     self.assertRaisesRegex(SystemExit, "stale.*--refresh"):
-                find.load_ocr(stale)
+                load_ocr(stale)
 
             incomplete = root / "incomplete.mp4"
             incomplete.write_bytes(b"incomplete")
@@ -111,14 +116,14 @@ class FindIndexTests(unittest.TestCase):
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=4.0), \
                     self.assertRaisesRegex(SystemExit, "incomplete OCR coverage.*--refresh"):
-                find.load_ocr(incomplete)
+                load_ocr(incomplete)
 
             legacy = root / "legacy.mp4"
             legacy.write_bytes(b"legacy")
             (cache / "legacy.ocr.json").write_text(json.dumps({"0": "unverified"}))
             with patch.object(find, "CACHE", str(cache)), \
                     self.assertRaisesRegex(SystemExit, "untrusted legacy.*--refresh"):
-                find.load_ocr(legacy)
+                load_ocr(legacy)
 
     def test_same_basename_whisper_caches_are_selected_by_token(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,12 +170,12 @@ class FindIndexTests(unittest.TestCase):
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0):
                 self.assertEqual(find.load_transcript(copy)["segments"][0]["text"], "alpha")
-                self.assertEqual(find.load_ocr(copy), {0: "hit publish", 1: "idle"})
+                self.assertEqual(load_ocr(copy), {0: "hit publish", 1: "idle"})
                 self.assertEqual(find.ocr_boxes(copy, 0.4), [box])
                 # A new mtime on the same inode may be a same-size rewrite outside the sampled
                 # hash windows, so the original's indexes are stale until the next index run.
                 with self.assertRaisesRegex(SystemExit, "stale"):
-                    find.load_ocr(media)
+                    load_ocr(media)
                 with self.assertRaisesRegex(SystemExit, "no verified transcript"):
                     find.load_transcript(media)
 
@@ -178,7 +183,7 @@ class FindIndexTests(unittest.TestCase):
                 media.write_bytes(b"replaced take bytes")
                 os.utime(media, ns=(stat.st_atime_ns, stat.st_mtime_ns))
                 with self.assertRaisesRegex(SystemExit, "stale"):
-                    find.load_ocr(media)
+                    load_ocr(media)
                 with self.assertRaisesRegex(SystemExit, "no verified transcript"):
                     find.load_transcript(media)
 
@@ -218,7 +223,7 @@ class FindIndexTests(unittest.TestCase):
                 ]), contextlib.redirect_stdout(output):
                     find.main()
                 record = json.loads(next(cache.glob("*.ocr-*.json")).read_text())
-                loaded = find.load_ocr(media)
+                loaded = load_ocr(media)
 
             self.assertEqual(record["media"], find.canonical_media(media))
             self.assertEqual(record["source_token"], find.source_token(media))
@@ -248,7 +253,7 @@ class FindIndexTests(unittest.TestCase):
 
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0):
-                self.assertEqual(find.load_ocr(media), {0: "hit publish", 1: "idle"})
+                self.assertEqual(load_ocr(media), {0: "hit publish", 1: "idle"})
                 self.assertEqual(find.ocr_boxes(media, 0), [box])
                 self.assertEqual(find.ocr_boxes(media, 0.7), [box])
                 self.assertEqual(find.ocr_boxes(media, 1), [])
@@ -290,7 +295,7 @@ class FindIndexTests(unittest.TestCase):
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0), \
                     self.assertRaisesRegex(SystemExit, "untrusted legacy.*--refresh"):
-                find.load_ocr(legacy)
+                load_ocr(legacy)
 
 
 def _mask(cells):

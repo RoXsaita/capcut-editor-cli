@@ -17,7 +17,6 @@ import {
   probeInterpreter,
   pythonCandidates,
   pythonForTool,
-  resetPythonCache,
   toolImports,
   resolvePython,
 } from '../src/python.mjs';
@@ -355,7 +354,6 @@ test('caption generation needs one ASR module in the interpreter it spawns, neve
 });
 
 test('the real interpreter on this machine satisfies the contract preflight reports', () => {
-  resetPythonCache();
   const resolved = resolvePython({ refresh: true });
   const probed = probeInterpreter(resolved.executable);
   assert.ok(probed.ok, `${resolved.executable} must be runnable: ${probed.detail}`);

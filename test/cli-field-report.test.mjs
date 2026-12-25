@@ -6,25 +6,17 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 import {
-  FIELD_REPORT_OPERATIONS,
-  buildCutRecutSpec,
-  buildScreenLayoutSpec,
-  buildArrollArgs,
   ctaPatternEnv,
   hasEditorialDecision,
   isInPlaceCut,
   main,
   parseArgs,
-  serializeCloseFailure,
-  statusPayload,
   setOutput,
 } from '../src/cli.mjs';
-import { resetPythonCache, resolvePython } from '../src/python.mjs';
+import { resolvePython } from '../src/python.mjs';
 import { writeCliProject } from './helpers/cli-project.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
 import { applySpec } from '../src/core.mjs';
-
-const stableJson = value => `${JSON.stringify(value, null, 2)}\n`;
 
 /**
  * A stand-in interpreter for the Python handoff tests.
@@ -82,7 +74,7 @@ test('main cut --into builds the recut spec and allowlists Python arroll flags',
   const pythonArgs = [];
   const applied = [];
   process.env.CAPCUTCTL_PYTHON = fakePython;
-  resetPythonCache();
+  resolvePython({ refresh: true });
   process.env.CAPCUT_TEST_ARG_LOG = log;
   const restoreOutput = setOutput(chunk => { stdout += String(chunk); return true; });
   try {
@@ -129,7 +121,7 @@ test('main cut --into builds the recut spec and allowlists Python arroll flags',
     restoreOutput();
     if (previousPython == null) delete process.env.CAPCUTCTL_PYTHON;
     else process.env.CAPCUTCTL_PYTHON = previousPython;
-    resetPythonCache();
+    resolvePython({ refresh: true });
     if (previousLog == null) delete process.env.CAPCUT_TEST_ARG_LOG;
     else process.env.CAPCUT_TEST_ARG_LOG = previousLog;
     fs.rmSync(temp, { recursive: true, force: true });

@@ -70,11 +70,6 @@ export const TOOL_OPTIONS = Object.freeze({
     '--refresh', '--region', '--says', '--settle', '--shows', '--strip']),
 });
 
-/** Which tools/*.py each of those commands is a front end for. */
-export const TOOL_SCRIPTS = Object.freeze({
-  cut: 'aroll.py', qa: 'frame_qa.py', find: 'find.py', preview: 'frame_qa.py', xray: 'xray.py',
-});
-
 /**
  * Read the help text into structure.
  *

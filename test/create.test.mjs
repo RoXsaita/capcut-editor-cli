@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -210,7 +209,7 @@ test('new records a sidecar so later commands can skip the cloned preset', () =>
 });
 
 test('a new project is a byte-for-byte duplicate apart from the name', () => {
-  const { root, media } = templateLibrary();
+  const { root } = templateLibrary();
   const r = createProject('demo', opts({ root }));               // no media: pure duplicate
   const before = readJson(path.join(root, 'Preset 3', 'draft_info.json'));
   const after = readJson(path.join(r.project, 'draft_info.json'));

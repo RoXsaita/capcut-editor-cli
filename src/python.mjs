@@ -268,9 +268,6 @@ export function resolvePython({
   );
 }
 
-/** Forget the cached interpreter. Tests and `preflight --json` re-resolve from scratch. */
-export function resetPythonCache() { cached = null; }
-
 /**
  * Which of `modules` this interpreter cannot import. One subprocess, not one each. Both probes run
  * in the package folder: `python -c` looks for modules in the current folder first.
