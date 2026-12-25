@@ -79,5 +79,4 @@ Licensed MIT (`LICENSE`) with a CapCut disclaimer in `NOTICE`. The package remai
 
 Distribution is source-first through GitHub Releases; see `docs/PRE-PUBLISH.md` for
 the release checks. npm and Homebrew publishing remain out of scope.
-The private harvested catalogue was removed from published history; rescan history
-and the current package before each release.
+Scan the history and the current package before each release.

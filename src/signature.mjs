@@ -264,7 +264,7 @@ function popKeyframes(from, to, rampSeconds, key) {
  *
  * `popKeyframes` above is the measured two-key linear pop and stays the default. This is the
  * overshoot reveal: the SHAPE of every handle is read off the one real `FreeCurveInOut` block
- * in his projects (Higgsfield Refund, `presets/harvest.json` -> positionScaleEased), where the
+ * in the harvested drafts (`presets/harvest.json` -> positionScaleEased), where the
  * out-handle runs +17% of the leg in time and +89% of its value change, and the in-handle
  * -68% / +27%. Nothing here is invented; only the point list differs.
  *

@@ -3,7 +3,7 @@
  *
  * The out-handle runs +17% of the leg in time and +89% of its value change; the
  * in-handle −68% / +27%. Read off the one real eased block in the user's drafts
- * (Higgsfield Refund → presets/harvest.json positionScaleEased / signature.json
+ * (presets/harvest.json positionScaleEased / signature.json
  * glowReveal.handles). CapCut also writes left_control/right_control on Line
  * points, so callers must test `curveType`, not the presence of control objects.
  */

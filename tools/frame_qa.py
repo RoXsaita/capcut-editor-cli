@@ -2638,7 +2638,7 @@ def _timeline_audio(proj, tl, tmp, duration_s, range_start=0.0, *, sources=None,
 
     The whole point of --preview is hearing the seams, and the music and SFX live on
     the audio tracks — reading only the principal video track dropped 28 segments and
-    13.5s of sound in GrokBuild-20260825 and made the seams silent.
+    13.5s of sound in one edit and made the seams silent.
     """
     idx = _material_index(tl)
     if sources is None:
