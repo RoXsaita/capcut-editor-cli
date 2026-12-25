@@ -120,8 +120,10 @@ export function validateCaptionCues(cues, duration) {
       refuse('CAPTION_TIMING', `${start} to ${end} s must be finite, ordered, unique times inside the project content (0 to ${duration} s).`);
     } else previous = start;
     if (cue?.id == null || ids.has(String(cue.id))) refuse('CAPTION_ID', 'cue IDs must be present and unique.');
-    if (typeof text !== 'string' || !text.trim() || text.length > 120 || text.trim().split(/\s+/).length > 2) {
-      refuse('CAPTION_TEXT', 'must contain one word or a glued particle pair.');
+    const count = typeof text === 'string' ? text.trim().split(/\s+/).filter(Boolean).length : 0;
+    if (count < 1 || count > 2 || text.length > 120) {
+      refuse('CAPTION_TEXT', `a caption shows one word, or two short ones that belong together. ${count > 2
+        ? `This one has ${count}: split it into ${Math.ceil(count / 2)} cues or more.` : count ? 'This one is longer than 120 letters.' : 'Give this one its word.'}`);
     }
     if (typeof position !== 'number' || !Number.isFinite(position) || position < 5 || position > 85) {
       refuse('CAPTION_POSITION', `position ${position} must be 5–85 percent from the bottom.`);
@@ -141,7 +143,7 @@ export function validateCaptionCues(cues, duration) {
 export function opCaptions(doc, op, context = {}) {
   const name = op.name ?? 'suheil';
   if (!/^[\w.-]{1,80}$/.test(name)) fail('CAPTION_NAME', 'Use a stable alphanumeric name.');
-  const duration = principalEndUs(doc, context.projectDir) / 1e6;
+  const duration = principalEndUs(doc, context.projectDir, context.shared?.preserved?.next) / 1e6;
   const cues = validateCaptionCues(op.cues, duration);
   const language = op.language || 'ar';
   const fingerprint = hash({name, cues, language, profile:'suheil-native-v1'});

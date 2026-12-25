@@ -63,10 +63,12 @@ function workingDoc(projectDir) {
 export function normalizePlan(raw, { baseDir = process.cwd() } = {}) {
   if (!raw || typeof raw !== 'object') fail('PLAN_INVALID', 'edit plan must be a JSON object');
   if (raw.version !== EDIT_PLAN_VERSION) fail('PLAN_VERSION', `edit plan version must be ${EDIT_PLAN_VERSION}`);
+  const abs = file => (file ? path.resolve(baseDir, String(file).replace(/^~(?=$|\/)/, process.env.HOME || '~')) : null);
+  // A film from voice lines is another kind of plan: film.mjs reads it and names all its faults at once.
+  if (raw.lines !== undefined) return { version: EDIT_PLAN_VERSION, film: raw, abs };
   const known = new Set(['version', 'profile', 'style', 'words', 'shots', 'layout', 'camera', 'graphics', 'scenes', 'logos', 'endcard', 'ending', 'sound', 'notes', 'pauses']);
   const unknown = Object.keys(raw).filter(k => !known.has(k));
   if (unknown.length) fail('PLAN_INVALID', `unknown edit plan keys: ${unknown.join(', ')}`);
-  const abs = file => (file ? path.resolve(baseDir, String(file).replace(/^~(?=$|\/)/, process.env.HOME || '~')) : null);
   const graphics = (raw.graphics || []).map((g, i) => {
     if (!g?.template) fail('PLAN_INVALID', `graphics[${i}] needs a template`);
     if (g.say == null && g.at == null) fail('PLAN_INVALID', `graphics[${i}] (${g.template}) needs "say" (words) or "at" (seconds)`);
@@ -339,6 +341,7 @@ async function preflight(projectDir, plan, doc, profile, wordsOps, dryRun) {
  */
 export async function runBuild(projectDir, plan, { dryRun = false, force = false, forceRunning = false, backup = true, record = true,
   renderers = {} } = {}) {
+  if (plan.film) return (await import('./film.mjs')).buildFilm(projectDir, plan, { dryRun, force, forceRunning, backup, record });
   const profileFile = plan.profile || null;
   const profile = applyStyle(loadProfile({ file: profileFile }), plan.style);
   // `renderers` ({ mograph, scenes }) stands in for the browser renderers in tests.
@@ -374,6 +377,7 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
   const hash = planHash(plan, profile, doc, wordsFile, templateHashes, projectDir, assets);
   const stateFile = path.join(projectDir, BUILD_STATE_RELATIVE);
   const state = fs.existsSync(stateFile) ? readJson(stateFile) : {};
+  if (state.film) fail('PLAN_KIND', 'This project is a film from voice lines, and only its own plan (with "lines") can build it. Put the change into that plan.');
   const startIds = segmentIds(doc);
   const previousOutputs = Array.isArray(state.outputs) ? state.outputs : [];
   // The hash covers the plan and the principal cut, not the overlays build placed. A restore
@@ -694,6 +698,15 @@ export function stageText(stages = {}) {
   const lowered = [...new Set(steps.map(step => step.stage))].map(stage =>
     `${stage} ${r3(steps.filter(step => step.stage === stage).reduce((sum, step) => sum + step.gainDb, 0))} dB`);
 
+  if (stages.film) {
+    const { lines: voice, tracks, sounds, captions, end, others } = stages.film;
+    for (const line of voice) say('line', `${line.id.padEnd(Math.max(...voice.map(v => v.id.length)))} ${t(line.start).padStart(6)} s, ${t(line.seconds)} s long`);
+    say('picture', Object.entries(tracks).map(([name, n]) => `${name} ${count(n, 'clip')}`));
+    say('sounds', count(sounds, 'sound'), count(captions, 'caption'));
+    say('end', `${t(end)} s`);
+    say('others', others.length && `not from the plan: ${count(others.length, 'clip')} (${others.slice(0, 5).map(clip =>
+      `${clip.track}, ${t(clip.start)} to ${t(clip.end)} s`).join('; ')}${others.length > 5 ? `; and ${others.length - 5} more` : ''})`);
+  }
   say('again', stages.reason);
   say('repaired', Object.entries(stages.repaired || {}).filter(([, n]) => n).map(([what, n]) => `${what} ${n}`));
   const { shots } = stages;

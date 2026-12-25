@@ -906,12 +906,12 @@ export function ledgerContentEndUs(doc, projectDir = null) {
   return contentEndUs(copy, projectDir);
 }
 
-export function principalEndUs(doc, projectDir = null) {
-  return editEndUs(doc, projectDir, false);
+/** `parked`: where the parked range lies now, when this write has moved it and created.json does not know yet. */
+export function principalEndUs(doc, projectDir = null, parked = undefined) {
+  return editEndUs(doc, projectDir, false, parked);
 }
 
-function editEndUs(doc, projectDir, withEnding) {
-  const parked = preservedRange(projectDir);
+function editEndUs(doc, projectDir, withEnding, parked = preservedRange(projectDir)) {
   let end = 0;
   try {
     const { track } = principalTrack(doc);
@@ -1177,12 +1177,14 @@ export function loadProject(projectDir) {
  * them). Readers that judge ownership (gate, export, planners) read this, not the raw file.
  */
 export function loadWorkingDoc(projectDir) {
-  const state = loadProject(projectDir);
-  const group = state.groups.find(g => g.name.startsWith('timeline:')) || state.groups[0];
-  const doc = clone(group.doc);
+  const { groups } = loadProject(projectDir);
+  const doc = clone(shownDoc(groups));
   const restored = restoreMeta(doc, readMetaRecord(projectDir));
-  return { doc, restored };
+  return { doc, restored, groups };
 }
+
+/** The document that CapCut shows: the active timeline, or the only one there is. */
+export const shownDoc = groups => (groups.find(group => group.name.startsWith('timeline:')) || groups[0]).doc;
 
 export function materialIndex(doc) {
   const index = new Map();
@@ -4009,6 +4011,7 @@ export function executeTransaction(projectDir, mutator, {
   label = 'edit',
   forceWriteAll = false,
   processProbe = null,
+  check = null,
   extraWrites = null,
 } = {}) {
   // Dry runs intentionally remain write-free, including the lock directory. Real writes
@@ -4035,6 +4038,7 @@ export function executeTransaction(projectDir, mutator, {
         { code: 'STAGE_ACTIVE', exitCode: 2 });
     }
     const state = loadProject(projectDir);
+    if (check) check(state.groups);           // under the lock, before anything is changed: it may throw to refuse
     const working = state.groups.map(group => ({ ...group, doc: clone(group.doc) }));
     const result = mutator(working);
     const pendingWrites = typeof extraWrites === 'function'
@@ -4277,24 +4281,23 @@ export function applySpec(projectDir, spec, options = {}) {
   }), {
     ...options,
     label: options.label || spec.name || 'apply',
-    extraWrites: ({ working } = {}) => {
+    extraWrites: context => {
+      const writes = options.extraWrites?.(context) || [];
       const state = shared?.preserved;
       if (state?.file && state.created && (state.next || state.contentEnd != null)) {
         const created = clone(state.created);
         if (state.next) created.preserved = state.next;
         if (state.contentEnd != null) created.contentEnd = state.contentEnd;
-        return [{ file: state.file, data: stableJson(created) }];
+        return [...writes, { file: state.file, data: stableJson(created) }];
       }
       // created.contentEnd is a snapshot readers fall back on. Any edit can move the end of the
       // edit (a recut, a CTA moved last, a new ender), so keep it live whenever a parked range
       // makes it matter. Written only when it differs, so a no-op stays a no-op.
       const created = createdMetadata(projectDir);
-      if (!created?.preserved) return [];
-      const group = (working || []).find(g => g.name?.startsWith('timeline:')) || working?.[0];
-      if (!group?.doc) return [];
-      const live = ledgerContentEndUs(group.doc, projectDir);
-      if (!(live > 0) || created.contentEnd === live) return [];
-      return [{ file: path.join(projectDir, SIDECAR_RELATIVE), data: stableJson({ ...created, contentEnd: live }) }];
+      if (!created?.preserved) return writes;
+      const live = ledgerContentEndUs(shownDoc(context.working), projectDir);
+      if (!(live > 0) || created.contentEnd === live) return writes;
+      return [...writes, { file: path.join(projectDir, SIDECAR_RELATIVE), data: stableJson({ ...created, contentEnd: live }) }];
     },
   });
   return tx;

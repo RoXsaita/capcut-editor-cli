@@ -42,7 +42,8 @@ function maskOf(segment, index) {
   return `${segment.enable_video_mask ?? null}:${masks.length ? shortHash(masks) : 'none'}`;
 }
 
-function textOf(segment, index) {
+/** The words of a text clip; undefined for any other clip. `index`: materialIndex of its document. */
+export function textOf(segment, index) {
   const hit = index.get(segment.material_id);
   if (hit?.kind !== 'texts') return undefined;
   try { return JSON.parse(hit.value.content || '{}').text ?? null; } catch { return hit.value.content ?? null; }

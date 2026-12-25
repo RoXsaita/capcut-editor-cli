@@ -10,13 +10,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CapcutError, LOCAL_MEDIA_DIR } from './core.mjs';
 
+const durations = new Map();
+
+/** Seconds. A film places the same sound many times, so ffprobe runs once for each file as it is now. */
 export function probeAudioDuration(file) {
   try {
+    const { size, mtimeMs } = fs.statSync(file), key = `${file}:${size}:${mtimeMs}`;
+    if (durations.has(key)) return durations.get(key);
     const out = execFileSync('ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file,
     ], { encoding: 'utf8' }).trim();
     const n = Number(out);
     if (!n) throw new Error('empty');
+    durations.set(key, n);
     return n;
   } catch {
     throw new CapcutError(`could not probe audio duration of ${path.basename(file)}`, { code: 'PROBE_FAILED', exitCode: 2 });
