@@ -40,7 +40,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -368,7 +368,7 @@ def frame_times(path):
     return _frame_times(path, about.st_size, about.st_mtime_ns)
 
 
-@lru_cache(maxsize=None)
+@cache
 def _frame_times(path, _size, _changed):
     result = _run_command([
         "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
@@ -1877,7 +1877,7 @@ def _probe_video_info(path):
     return _probe(path, about.st_size, about.st_mtime_ns)
 
 
-@lru_cache(maxsize=None)
+@cache
 def _probe(path, _size, _changed):
     try:
         result = _run_command([
