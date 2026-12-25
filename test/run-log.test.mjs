@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { writeCliProject } from './helpers/cli-project.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -208,8 +208,8 @@ test('no project name, path, number, caption or other text of the user is in the
   assert.equal(marks[0], marks[1]);
 });
 
-test('the log never breaks a command: a folder that cannot be written, a file in its place, a full disk', () => {
-  const good = ['contract'], bad = ['split', '--segment', 'A'];
+test('the log never breaks a command: a folder that cannot be written, a file in its place, a full disk, no working folder', () => {
+  const good = ['contract', '--project', 'x'], bad = ['split', '--project', 'x', '--segment', 'A'];
   const full = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs';
     for (const name of ['appendFileSync', 'writeFileSync', 'mkdirSync', 'unlinkSync']) {
       fs[name] = () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
@@ -226,6 +226,13 @@ test('the log never breaks a command: a folder that cannot be written, a file in
   const logIsFolder = box(); fs.mkdirSync(logIsFolder.log);
   assert.deepEqual(answers(logIsFolder), expected);
   assert.deepEqual(answers(box(), '--import', full), expected);
+  const nowhere = box();
+  assert.deepEqual(answers(nowhere, '--input-type=module', '-e', `import fs from 'node:fs';
+    const folder = fs.mkdtempSync(process.env.HOME + '/gone-');
+    process.chdir(folder);
+    fs.rmdirSync(folder);
+    await import(${JSON.stringify(pathToFileURL(CLI).href)});`), expected);
+  assert.equal(nowhere.lines().length, 1, 'and the bad run is logged');
 });
 
 test('commands that end at the same time each keep their line', async () => {

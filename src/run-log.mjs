@@ -51,7 +51,8 @@ function kindOf(error, exit) {
 /** Call it once, before the command starts. Give the function it returns the error that ended the run. */
 export function watchRun(argv) {
   const began = Date.now(), marker = stateFile(`run-${process.pid}.json`);
-  const run = { at: new Date(began).toISOString(), cmd: commandOf(argv), project: projectOf(argv) };
+  // Without a working folder (it was deleted) no name can be read. Then the line has no mark for the project.
+  const run = { at: new Date(began).toISOString(), cmd: commandOf(argv), project: quietly(() => projectOf(argv)) ?? undefined };
   let error = null;
   const failed = thrown => { error = thrown; };
   quietly(() => { fs.mkdirSync(STATE_DIR(), { recursive: true }); buryKilled(); fs.writeFileSync(marker, JSON.stringify(run), { mode: 0o600 }); });
