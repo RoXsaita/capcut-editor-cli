@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { applySpec, doctor, listSnapshots, loadWorkingDoc, readJson, repairProject, resolveProject, restoreProjectSnapshot, stableJson } from '../src/core.mjs';
 import { graphicEvents } from '../src/gate.mjs';
-import { commitStage, discardStage, stageStatus, startStage } from '../src/stage.mjs';
+import { carryHistory, commitStage, discardStage, stageStatus, startStage } from '../src/stage.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { LEDGER_RELATIVE } from '../src/repair.mjs';
 import { capcutResave as resave } from './helpers/capcut-resave.mjs';
@@ -206,6 +206,53 @@ test('stage: a draft from someone else cannot use a marker or a snapshot to writ
   const done = commitStage(fx.project, { processProbe: CLOSED });
   assert.equal(done.committed, true);
   assert.equal(fs.existsSync(path.join(fx.project, '.capcutctl', 'history', 'note.txt')), false);
+});
+
+test('stage: a snapshot carries its own files, and writes only into its own folder', () => {
+  // One at a time: the first one that is refused stops the ones after it.
+  const plant = (name, relative, link) => {
+    const fx = fixture(), { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+    const dir = path.join(stage, '.capcutctl', 'history', name), secret = path.join(fx.temp, 'secret.txt');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(secret, 'private');
+    if (link) fs.symlinkSync(secret, path.join(dir, 'a.txt')); else fs.writeFileSync(path.join(dir, 'a.txt'), 'planted');
+    fs.writeFileSync(path.join(dir, 'manifest.json'), stableJson({ version: 1, files: [{ relative: relative(stage) }] }));
+    return { fx, stage };
+  };
+  for (const { fx, stage } of [
+    // The file is in the snapshot, but by a way that leads out of the folder it is copied to.
+    plant('round', stage => `../../../../${path.basename(stage)}/.capcutctl/history/round/a.txt`),
+    // The file in the snapshot is a link to one outside.
+    plant('linked', () => 'a.txt', true),
+  ]) {
+    const before = fs.readdirSync(fx.root).sort();
+    assert.throws(() => carryHistory(stage, fx.project), { code: 'PROJECT_FILE_SCOPE' });
+    assert.deepEqual(fs.readdirSync(fx.root).sort(), before);
+    assert.deepEqual(fs.readdirSync(path.join(fx.project, '.capcutctl', 'history')), []);
+  }
+});
+
+test('stage: commit and discard delete only a folder that stage start made', () => {
+  const fx = fixture(), marker = path.join(fx.project, '.capcutctl', 'stage.json'), downloads = path.join(fx.temp, 'Downloads');
+  // A folder with a loose draft in it, and a note that points back: everything a marker can ask for.
+  writeDraft(downloads, fx.doc);
+  fs.mkdirSync(path.join(downloads, '.capcutctl'), { recursive: true });
+  fs.writeFileSync(path.join(downloads, '.capcutctl', 'stage-of.json'), stableJson({ version: 1, live: fx.project }));
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, stableJson({ version: 1, stage: downloads, base: {} }));
+  for (const end of [discardStage, dir => commitStage(dir, { processProbe: CLOSED })]) {
+    assert.throws(() => end(fx.project), { code: 'STAGE_MISMATCH' });
+    assert.ok(fs.existsSync(path.join(downloads, 'draft_info.json')));
+  }
+});
+
+test('stage: a project renamed while it is staged is told the way back', () => {
+  const fx = fixture(), renamed = path.join(fx.root, 'New Name');
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  fs.renameSync(fx.project, renamed);
+  assert.throws(() => resolveProject('New Name', fx.root), error => error.code === 'STAGE_MISMATCH' && error.message.includes(`staged copy of ${fx.project}`));
+  fs.renameSync(renamed, fx.project);
+  assert.equal(resolveProject('Hook Edit', fx.root), stage);
 });
 
 test('a draft with a link inside a folder of capcutctl is refused before anything is written', () => {

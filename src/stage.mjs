@@ -96,6 +96,10 @@ function readMarker(liveDir) {
   if (path.resolve(of.live || '') !== path.resolve(liveDir)) {
     throw new CapcutError(`${marker.stage} is not the stage of ${liveDir}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
+  // `commit` and `discard` delete the whole copy, so it has to be a folder that `stage start` named.
+  if (path.basename(marker.stage) !== path.basename(stageDirFor(of.live, ''))) {
+    throw new CapcutError(`${marker.stage} is not a folder that \`stage start\` made, so it stays where it is.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
+  }
   return marker;
 }
 
@@ -287,7 +291,8 @@ export function carryHistory(stage, liveDir) {
       const manifest = readJson(manifestFile);
       for (const item of manifest.files || []) {
         const source = managedFile(path.join(from, entry.name), item.relative);
-        const file = path.join(temp, item.relative);
+        // Both ends: `../NAME/file` is inside the snapshot NAME, and outside the folder it is copied to.
+        const file = managedFile(temp, item.relative);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const bytes = isText(item.relative)
           ? Buffer.from(rewritePaths(fs.readFileSync(source, 'utf8'), stage, liveDir), 'utf8')

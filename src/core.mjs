@@ -1076,8 +1076,9 @@ export function activeStage(projectDir) {
   let live = null;
   try { live = readJson(path.join(marker.stage, STAGE_OF)).live; } catch { /* not a staged copy */ }
   if (!path.isAbsolute(marker.stage) || typeof live !== 'string' || real(live) !== real(projectDir)) {
-    throw new CapcutError(`The stage marker of ${path.basename(projectDir)} names a folder that is not its staged copy (${marker.stage}). `
-      + `Delete ${file} to work on the project itself.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
+    throw new CapcutError(`The stage marker of ${path.basename(projectDir)} names ${marker.stage}, which `
+      + (typeof live === 'string' ? `is the staged copy of ${live}. If you renamed the project, give it that name back and the stage works again. ` : 'is no staged copy. ')
+      + `If the project came from someone else, delete ${file}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
   return marker;
 }
