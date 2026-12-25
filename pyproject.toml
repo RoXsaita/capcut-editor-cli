@@ -61,7 +61,8 @@ ignore = [
 ]
 
 [tool.vulture]
-min_confidence = 80
+# vulture gives an unused function, class, constant or field a confidence of 60; at 80 it hides them.
+min_confidence = 60
 paths = ["tools"]
-# Taken from the Staging engine in its own style; lint the adapter, not this copy.
-exclude = ["tools/caption_engine"]
+# Only a library uses the names in these two: unittest the test classes, pydantic the answers.
+exclude = ["tools/watcher/test_privacy.py", "tools/xray_jev.py"]

@@ -136,7 +136,7 @@ jobs:
         run: ruff check tools/
 
       - name: Find dead Python code
-        run: vulture tools/ --min-confidence 80
+        run: vulture
 
       - name: Check shell scripts
         run: |

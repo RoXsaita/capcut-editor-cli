@@ -147,7 +147,7 @@ fi
 
 stage "vulture (dead code)"
 if have vulture; then
-    if out=$(vulture tools/ --min-confidence 80 2>&1); then ok "no dead code"; else
+    if out=$(vulture 2>&1); then ok "no dead code"; else        # settings: pyproject.toml
         printf '%s\n' "$out"
         fail "vulture"
     fi

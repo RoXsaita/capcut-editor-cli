@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import re
 
-from .styles import default_caption_position, default_style_id, get_style
+from .styles import default_caption_position, default_style_id, style_font_size
 from .subtitle_utils import get_subtitle_layout, is_rtl_language, strip_emojis
 
 
@@ -137,8 +137,7 @@ def generate_cues_from_transcript(
     Each cue may include position (% from bottom); None means track default.
     """
     lang = language or transcript.get("language") or "ar"
-    style = get_style(style_id or default_style_id())
-    max_chars, _ = get_subtitle_layout(lang, style.font_size)
+    max_chars, _ = get_subtitle_layout(lang, style_font_size(style_id or default_style_id()))
     cue_mode = (mode or os.environ.get("CAPTION_CUE_MODE") or "single").strip().lower()
     if cue_mode in ("word", "single_word", "words"):
         cue_mode = "single"
