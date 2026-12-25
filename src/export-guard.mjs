@@ -112,7 +112,7 @@ export function buildProblem(projectDir, asIs = false) {
     return { code: 'EXPORT_BUILD_RUNNING', message: `A build changes this project right now (pid ${build.pid}, since ${at}). Nothing was exported. Run the same export when it has ended.` };
   }
   if (!build || asIs) return null;
-  if (build.pid) return { code: 'EXPORT_BUILD_FAILED', message: `The last build was stopped in the middle (${at}), so this project can be half built. Build again, or export it as it is with --as-is.` };
+  if (build.pid) return { code: 'EXPORT_BUILD_FAILED', message: `The last build did not end (${at}, pid ${build.pid}): it was stopped, or it still runs in a sandbox. So this project can be half built. Build again, or export it as it is with --as-is.` };
   return build.draft !== draftHash(projectDir) ? null : { code: 'EXPORT_BUILD_FAILED',
     message: `The last build failed (${at}, ${build.message}), so this is the version from before it. Build again, or export this version with --as-is.` };
 }
@@ -198,17 +198,21 @@ export async function macReady({ deadline = Infinity, check = bridgeCheck, statu
   }
 }
 
+const askPs = pid => execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
+
 /**
  * When a process started, so a recycled pid is never mistaken for the one we knew. Null = gone. The text
  * is the same in every language and time zone: another shell compares it with the one in a lock.
  */
-export function processStart(pid) {
-  try {
-    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim() || null;
-  } catch (error) {
-    if (error.status === 1) return null;
-    // A sandbox starts no `ps`. "Gone" would be a guess that takes the lock of a living export away.
-    stop('PROCESS_LIST_REFUSED', `ps does not start here (${error.code || `exit ${error.status}`}), so nothing can tell if an export still runs. Run this command outside the sandbox.`);
+export function processStart(pid, { ask = askPs, tries = 20 } = {}) {
+  for (; ; tries--) {
+    try { return ask(pid).trim() || null; }
+    catch (error) {
+      if (error.status === 1) return null;
+      if (tries > 0 && ['EAGAIN', 'ENOMEM'].includes(error.code)) { sleepSync(100); continue; }        // a full Mac starts no program for a moment
+      // A sandbox starts no `ps`. "Gone" would be a guess that takes the lock of a living export away.
+      stop('PROCESS_LIST_REFUSED', `ps does not start here (${error.code || `exit ${error.status}`}), so nothing can tell if an export still runs. Run this command outside the sandbox.`);
+    }
   }
 }
 

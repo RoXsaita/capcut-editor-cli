@@ -436,10 +436,12 @@ test('close takes the lock of a dead export away, and never the lock of one that
   program('pgrep', `[ -f '${opened}' ] && echo ${capcut.pid}`);
   program('osascript', `echo asked >> '${trace}'; exit 1`);
   program('ps', `exec ${['/bin/ps', '/usr/bin/ps'].find(file => fs.existsSync(file))} "$@"`);
+  let why;      // what `close` says about a lock that stays
   const close = (more = {}) => {
     const env = { ...b.env, PATH: bin, ...more };
     delete env.CAPCUTCTL_ASSUME_RUNNING;
-    const { status, stderr } = spawnSync(process.execPath, [CLI, 'close'], { env, encoding: 'utf8' });
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, 'close'], { env, encoding: 'utf8' });
+    why = stdout && JSON.parse(stdout).lock;
     return [status, stderr.split(':')[0], fs.existsSync(lock)];
   };
   const locked = (pid, started) => JSON.stringify({ pid, started, project: 'Demo' }), dead = spawnSync('true').pid;
@@ -449,7 +451,8 @@ test('close takes the lock of a dead export away, and never the lock of one that
   fs.writeFileSync(lock, locked(dead, 'Mon Jan  1 00:00:00 2024'));
   fs.chmodSync(b.state, 0o555);
   try { assert.deepEqual(close(), [0, '', true], 'a lock that it cannot remove is no reason not to close'); } finally { fs.chmodSync(b.state, 0o755); }
-  assert.deepEqual(close(), closed);
+  assert.match(why, /EACCES|permission/i, 'and it says why the lock stays');
+  assert.deepEqual([close(), why], [closed, undefined]);
   fs.writeFileSync(lock, locked(process.pid, processStart(process.pid)));
   fs.writeFileSync(opened, itsCapcut(processStart(capcut.pid)));
   for (const TZ of ['Asia/Tokyo', 'America/New_York']) assert.deepEqual(close({ TZ }), busy, `a shell in the time zone ${TZ}`);

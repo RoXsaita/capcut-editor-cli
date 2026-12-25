@@ -211,7 +211,7 @@ test('a project that a build changes right now, or whose build was killed, is no
     fs.writeFileSync(note, JSON.stringify({ ...written, ...dead }));
     const killed = buildProblem(dir);
     assert.equal(killed.code, 'EXPORT_BUILD_FAILED');
-    assert.match(killed.message, /stopped in the middle .*Build again, or export it as it is with --as-is/);
+    assert.match(killed.message, /did not end .*it was stopped, or it still runs in a sandbox.*Build again, or export it as it is with --as-is/);
     assert.equal(buildProblem(dir, true), null);
   }
   noteBuild(dir);
@@ -535,6 +535,13 @@ test('a sandbox starts no `ps`: an export is not dead because nobody can look', 
     assert.throws(() => assertNoExportRunning(), { code: 'PROCESS_LIST_REFUSED' }, 'and nobody closes a CapCut that may be in an export');
   } finally { process.env.PATH = PATH; }
   fs.rmSync(LOCK);
+});
+
+test('a full Mac that starts no `ps` for a moment is asked again, a sandbox is not', () => {
+  const failing = (code, times) => () => { if (times-- > 0) throw Object.assign(new Error(code), { code }); return 'then\n'; };
+  for (const code of ['EAGAIN', 'ENOMEM']) assert.equal(processStart(1, { ask: failing(code, 2) }), 'then', 'one such moment ended an export, and its film was lost');
+  assert.throws(() => processStart(1, { ask: failing('EAGAIN', 9), tries: 1 }), { code: 'PROCESS_LIST_REFUSED' });
+  assert.throws(() => processStart(1, { ask: failing('EPERM', 1) }), { code: 'PROCESS_LIST_REFUSED' });
 });
 
 test('the lock of a living export never leaves its place: a third waiter would take a turn beside it', () => {
