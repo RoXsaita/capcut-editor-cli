@@ -229,7 +229,7 @@ export function spreadOverlapping(logos, rules, canvas = { width: 1080, height: 
 /**
  * "A scene with me only talking" — a principal-track clip carrying NO mask. A Split or
  * Circle mask means he is sharing the frame with a screen recording; without one he is the
- * whole picture, and that is where the push-in belongs. Verified against grok-build-final:
+ * whole picture, and that is where the push-in belongs. Verified against a finished edit:
  * exactly the two full-face beats come back, and none of the eight split-screen ones.
  */
 export function talkingHeadScenes(doc, trackIndex = null, minSeconds = 2.5) {
@@ -264,7 +264,7 @@ function popKeyframes(from, to, rampSeconds, key) {
  *
  * `popKeyframes` above is the measured two-key linear pop and stays the default. This is the
  * overshoot reveal: the SHAPE of every handle is read off the one real `FreeCurveInOut` block
- * in his projects (Higgsfield Refund, `presets/harvest.json` -> positionScaleEased), where the
+ * in the harvested drafts (`presets/harvest.json` -> positionScaleEased), where the
  * out-handle runs +17% of the leg in time and +89% of its value change, and the in-handle
  * -68% / +27%. Nothing here is invented; only the point list differs.
  *

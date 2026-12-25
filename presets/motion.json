@@ -783,9 +783,9 @@
               "app_id": 359289,
               "app_version": "9.3.0",
               "app_source": "cc",
-              "device_id": "9dc27f89f887d73dd236a88e26380bf8",
-              "hard_disk_id": "b18f5a4976a4c4865935e6c92e095af5",
-              "mac_address": "ff7ceabf2820f429b773b2db4c01ff31"
+              "device_id": "",
+              "hard_disk_id": "",
+              "mac_address": ""
             },
             "last_modified_platform": {
               "os": "",

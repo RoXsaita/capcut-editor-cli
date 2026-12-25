@@ -103,14 +103,14 @@ vendor snapshot, not the new adapter.
 
 On by default. With no `CAPCUTCTL_CAPTION_TEXT_COMMAND`, `tools/caption_text_llm.py` sends the
 Staging prompt to the first signed-in CLI in `CAPCUTCTL_CAPTION_TEXT_CHAIN`
-(default `codex-luna,claude-haiku,opencode`), falling through on error or unparseable output.
+(default `codex-luna,claude-haiku`), falling through on error or unparseable output.
 Each runs with tools off from an empty temp directory; missing CLIs are skipped. `off` disables it.
 
-| Backend | Command | On the Dishwasher cues (119) |
+| Backend | Command | On the 119 cues of one edit |
 |---|---|---|
 | `codex-luna` | `codex exec -m gpt-6-luna`, low effort | 13s; caught القياسات and يقارن |
 | `claude-haiku` | `claude -p --model haiku`, thinking off | 4s; missed القياسات, rewrote Gmail to email |
-| `opencode` | `opencode run` (`CAPCUTCTL_OPENCODE_MODEL`) | not measured |
+| `opencode` (only when named: it runs with its own rights) | `opencode run` (`CAPCUTCTL_OPENCODE_MODEL`) | not measured |
 
 Models also replace a word with a different one. The adapter keeps a fix only when it changes
 at most 1 character, or at most 2 that are no more than 30% of the word, and adds no words; the

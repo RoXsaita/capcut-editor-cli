@@ -139,7 +139,7 @@ def selftest():
 
     kept = {
         "a path": "projects/capcut-cli/tools/claude_timeline.py",
-        "a slug": "carousel-limit-fix-20261021-variant-three-final",
+        "a slug": "product-launch-cut-20260101-variant-three-final",
         "a long camelCase word": "thisIsAVeryLongCamelCaseIdentifierWithoutAnyDigits",
         "a 40-hex SHA in a path": "/repo/.git/objects/pack/" + hexsha + "/index",
         "PATH=": "PATH=/usr/local/bin:/usr/bin:/bin",

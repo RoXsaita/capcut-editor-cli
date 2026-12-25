@@ -11,9 +11,9 @@ const r2 = n => Math.round(n * 100) / 100;
  *
  *     speed = source_duration / target_duration
  *
- * Measured across his own projects: IKEA Refund compresses 1317s of screen recording into
- * 67s (19.7x, 70% of segments ramped, up to 100x); Hermes-agent runs 1.5x with 50% ramped.
- * grok-build-final was at 1.9x with 79% of its B-roll playing at real time — a viewer
+ * Measured across hand-cut projects: one compresses 1317s of screen recording into
+ * 67s (19.7x, 70% of segments ramped, up to 100x); another runs 1.5x with 50% ramped.
+ * An unaided build was at 1.9x with 79% of its B-roll playing at real time — a viewer
  * watching a phone scroll at the speed it actually scrolled.
  */
 
@@ -119,7 +119,7 @@ export function setSpeed(doc, seg, speed, { sourceStart = null } = {}) {
  * The plan. For every B-roll segment: what it plays now, and how much source is being
  * skipped between it and the next shot from the same file. That skipped stretch is the
  * candidate — closing it means flying through the wait instead of cutting past it, which
- * is exactly what IKEA Refund does 21 times.
+ * is exactly what the first of those does 21 times.
  */
 export function pacePlan(doc, { track = null, max = 100, minGap = 5.0 } = {}) {
   // Auto needs a known principal so it cannot mistake speech gaps for B-roll waiting.
@@ -153,7 +153,7 @@ export function pacePlan(doc, { track = null, max = 100, minGap = 5.0 } = {}) {
       let suggested = null;
       // Only a LONG skip is waiting. A few seconds is an editorial cut and should stay one;
       // two minutes of a screen recording between two shots of an agent building an app is,
-      // by definition, the agent working — the thing IKEA Refund flies through at 100x.
+      // by definition, the agent working — the thing a hand cut flies through at 100x.
       if (gap != null && gap >= minGap) {
         const cover = S(next.source_timerange.start - st.start);
         suggested = Math.min(max, cover / S(tt.duration));
