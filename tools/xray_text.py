@@ -40,7 +40,7 @@ TEXT_POLICY = {
     "words_per_s_warn": 5.0,
     "contrast_fail": 3.0,
     "contrast_warn": 4.5,
-    "zone_overlap_fail": 0.10,   # share of the caption box inside a platform-UI zone
+    "zone_overlap_fail": 0.15,   # share of the caption box inside a platform-UI zone: a read box is about 10 px too big
     "placed_frac": 0.05,         # how far from its authored height a caption line may be read
     "edge_px": 5,
     "face_warn": 0.10,           # share of a face box covered by a caption
@@ -87,7 +87,7 @@ def run_vision(exe, paths, dual=True, languages="en-US,ar"):
     if r.returncode:
         raise TextUnavailable(f"the Vision helper failed: {r.stderr.strip()[-300:]}")
     out = {}
-    for line in r.stdout.splitlines():
+    for line in r.stdout.split("\n"):      # not splitlines: a text on screen may hold other line ends
         if line.strip():
             rec = json.loads(line)
             out[rec["path"]] = rec
@@ -374,8 +374,37 @@ def _union(boxes):
     return [round(x0, 1), round(y0, 1), round(x1 - x0, 1), round(y1 - y0, 1)]
 
 
+def _readable_nearby(line, t, samples):
+    """The same words, or the same number, on two other sampled frames within 3 s with no caption on them."""
+    number = re.sub(r"\D", "", line["text"])
+
+    def free(sample):
+        captions = [ln["box"] for ln in sample["lines"] if ln["caption"]]
+        return any((re.sub(r"\D", "", ln["text"]) == number or similar(ln["text"], line["text"]) >= 0.8)
+                   and all(inter(c, ln["box"]) < 0.1 * max(1.0, ln["box"][2] * ln["box"][3]) for c in captions)
+                   for ln in sample["lines"] if not ln["caption"])
+    return sum(free(q) for q in samples if abs(q["t"] - t) <= 3.0) >= 2
+
+
+def _own_box(box, t, authored, W, H, line_h):
+    """The caption's own part of a read box: OCR joins a stamp, a label or a paper edge beside a caption to it.
+    The draft knows the caption's centre and size, so the box reaches only as far from there as its nearer side,
+    and is no taller than a line of that size in this video."""
+    sizes = sorted(a["size"] for a in authored or [] if a.get("size"))
+    for a in authored or []:
+        if not a.get("pos") or not a["t0"] - 0.4 <= t <= a["t1"] + 0.4:
+            continue
+        cx, cy = (1 + a["pos"][0]) / 2 * W, (1 - a["pos"][1]) / 2 * H
+        if box[0] <= cx <= box[0] + box[2] and box[1] <= cy <= box[1] + box[3]:
+            half, h = min(cx - box[0], box[0] + box[2] - cx), min(box[3], line_h * (a["size"] / sizes[len(sizes) // 2] if a.get("size") else 1))
+            return [cx - half, cy - h / 2, 2 * half, h]
+    return box
+
+
 def _judge(states, samples, authored, speech, forbidden, W, H):
     P = TEXT_POLICY
+    heights = sorted(b[3] for st in states for b in st["boxes"])
+    line_h = heights[len(heights) // 2] if heights else 0
     sx, sy = W / 1080, H / 1920
     zones = [(z["name"], [z["x"] * sx, z["y"] * sy, z["w"] * sx, z["h"] * sy]) for z in forbidden]
     nine_sixteen = abs(W / H - 9 / 16) < 0.01
@@ -395,7 +424,7 @@ def _judge(states, samples, authored, speech, forbidden, W, H):
         c = st["contrast"]
         if c is not None and c < P["contrast_warn"]:
             issues["contrast"].append((st, "FAIL" if c < P["contrast_fail"] else "UNKNOWN", f"{c}:1"))
-        boxes = st["boxes"]
+        boxes = [_own_box(b, sum(st["t"]) / 2, authored, W, H, line_h) for b in st["boxes"]]
         if nine_sixteen:
             for name, z in zones:
                 # No exception for the caption line: until 24 Dec 2026 it sat at y 1536, under the apps' own text.
@@ -426,7 +455,8 @@ def _judge(states, samples, authored, speech, forbidden, W, H):
                 b = ln["box"]
                 if any(inter(c, b) >= P["hidden_overlap"] * max(1.0, b[2] * b[3]) for c in boxes):
                     hidden.add(ln["text"])
-                    digits = digits or bool(DIGIT.search(ln["text"]) and b[3] >= P["hidden_digit_h_frac"] * H)
+                    digits = digits or bool(DIGIT.search(ln["text"]) and b[3] >= P["hidden_digit_h_frac"] * H
+                                            and not _readable_nearby(ln, s["t"], samples))
         if hidden:
             issues["hidden"].append((st, "FAIL" if digits else "UNKNOWN",
                                      "sits on screen text " + ", ".join(f'"{t[:30]}"' for t in sorted(hidden)[:4])))

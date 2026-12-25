@@ -123,16 +123,43 @@ function materialFor(doc, id) {
   return null;
 }
 
+/** A sound track called "Voice" (or "Voice-2") holds the voice, whatever its clips are labelled. */
+export const isVoiceTrack = track => track?.type === 'audio' && /^voice(?![-_ ]?(s?fx|effects?)\b)/i.test(track.name || '');
+
+/** A sound of up to 3 s on a track whose name says effects ("Music & SFX", "Voice FX", "final-sound-design") is one, whatever its label. */
+const onEffectTrack = (track, segment) => track?.type === 'audio' && /(^|[^a-z])(s?fx|effects?|sounds?)([^a-z]|$)/i.test(track.name || '')
+  && segment?.target_timerange?.duration <= 3e6;
+
+const SFX_DESC = /^(polish:(sfx|callout|click|type)|sig:sfx|mograph:sfx:|callout|sfx)/;
+/** A sound of up to 3 s that a label calls an effect is one on any track, on "Music" too. A file of your own (`sfx:file:`) can be the bed. */
+const isLibraryEffect = segment => SFX_DESC.test(segment?.desc || '') && !segment.desc.startsWith('sfx:file:')
+  && segment.target_timerange?.duration <= 3e6;
+
 export function isMusicSegment(track, segment, material) {
+  if (isVoiceTrack(track)) return false;
   const desc = String(segment?.desc || '');
   const name = String(track?.name || '');
   const matName = String(material?.name || material?.material_name || '');
   if (desc === 'finish:music' || desc.startsWith('finish:music')) return true;
   if (name === 'finish-music' || name === 'sig-music') return true;
+  if (onEffectTrack(track, segment) || isLibraryEffect(segment)) return false;
+  if (track?.type === 'audio' && /^(music|song)/i.test(name)) return true;
   if (material?.type === 'music') return true;
   if (matName === 'finish-music') return true;
   return false;
 }
+
+/** A sound effect: a sound that is called one, or one of up to 3 s that is neither voice nor music. */
+export const isSoundEffect = (track, segment) => track?.type === 'audio' && !isVoiceTrack(track) && !isMusicSegment(track, segment, null)
+  && (SFX_DESC.test(segment.desc || '') || segment.target_timerange?.duration <= 3e6);
+
+const EFFECT_NAME = /(^|[^a-z])(s?fx|effect|callout|wh?oosh|swoosh|swish|pop|click|ding|hit|impact|riser|boom)s?(?![a-z])/i;
+/**
+ * Does somebody call this sound an effect: its label, its file, or CapCut's own library? Of 2,900 library effects in 299 real
+ * drafts every one has an effect_id, and of 807 voice clips none.
+ */
+export const isKnownEffect = (segment, material) => (material?.type === 'sound' && Boolean(material.effect_id))
+  || EFFECT_NAME.test([segment.desc, material?.name, path.basename(material?.path || '')].join(' '));
 
 function isPlate(segment, material) {
   const desc = String(segment?.desc || '');
@@ -149,11 +176,12 @@ function isPlate(segment, material) {
  * music / skip are left alone.
  */
 export function classifyLoudnessRole(track, segment, material) {
+  if (isVoiceTrack(track)) return 'speech';
   if (isMusicSegment(track, segment, material)) return 'music';
   const graphic = String(segment?.desc || '').startsWith('mograph:');   // a graphic's cue, a scene's own sound
   if (track?.type === 'audio') {
     const desc = String(segment?.desc || '');
-    if (graphic || desc.startsWith('polish:') || desc.startsWith('sig:sfx') || desc.startsWith('sfx:')) return 'sfx';
+    if (graphic || desc.startsWith('polish:') || desc.startsWith('sig:sfx') || desc.startsWith('sfx:') || onEffectTrack(track, segment) || isLibraryEffect(segment)) return 'sfx';
     return 'speech';
   }
   if (track?.type !== 'video' || track?.flag === 0) return 'skip';

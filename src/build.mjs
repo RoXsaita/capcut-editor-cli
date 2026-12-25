@@ -559,7 +559,7 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
     const soundOps = [];
     let pruneSeams = !plan.sound.seams;
     if (plan.sound.seams) {
-      if (firstPictureProof(doc).ok) { soundOps.push({ op: 'polish', motivated: plan.sound.seams !== 'all' }); ranPolish = true; }
+      if (firstPictureProof(doc, { projectDir }).ok) { soundOps.push({ op: 'polish', motivated: plan.sound.seams !== 'all' }); ranPolish = true; }
       else { stages.seams = { skipped: 'first picture is not proof; fix the opening, then rebuild' }; pruneSeams = true; }
     }
     // Seams off (or skipped): an earlier pass's transitions and woosh/click cues come out, but

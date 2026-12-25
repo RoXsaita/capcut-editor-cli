@@ -7,9 +7,10 @@ import { assertOrigin, neutralVideoMaterial, stampOrigin } from './origin.mjs';
 import { setSpeed } from './pace.mjs';
 import { profileValue } from './profile.mjs';
 import { blurredBackgrounds, isBlurEffect } from './house-rules.mjs';
-import { CAMERA_PROPERTIES } from './add.mjs';
+import { CAMERA_PROPERTIES, maskVisibleRow } from './add.mjs';
 import { indexVerdict } from './video-index.mjs';
 import { isBrollSegment } from './broll-lint.mjs';
+import { canvasShare, clipBox, clipOpacity, fillsCanvas } from './mograph-geometry.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   CapcutError, clone, seededId, allSegments, selectSegments, loadProject, loadPreset,
@@ -640,12 +641,15 @@ export function layoutAudit(doc, trackIndex = null, projectDir = null) {
 
 /** Seconds of an empty split or circle half the gate lets through (a seam's slack is not a stretch). */
 export const SPLIT_GAP_MIN_RUN = 0.3;
+/** With less than this share of the frame in sight, a picture fills nothing: it is a logo, an arrow or a ring, or it lies behind the face. */
+const FILL_SHARE = 0.08;
 
 /**
  * Split-screen and circle stretches with nothing behind the face: the other half (or the whole
- * frame around the avatar) shows the canvas or the room plate. A stretch is filled by picture:
- * B-roll (isBrollSegment), a still that is not a sig:/layout:/blurred/background plate, or a
- * rendered full-frame mograph scene; an alpha-0 or hidden clip fills nothing. Returns
+ * frame around the avatar) shows the canvas or the room plate. A stretch is filled by picture that can be seen
+ * there, not by one that lies behind the face itself (25 Dec 2026: a recording left at the centre, 13 black seconds):
+ * any video on a track under the face, B-roll above it (isBrollSegment), a still that is not a sig:/layout:/blurred/background plate, or a
+ * rendered full-frame mograph scene; a hidden or a tiny one fills nothing. Returns
  * [{ id, look, t, end }] in seconds, gaps of at least `minRun`, merged across clip boundaries.
  * `layout auto` is untouched: this is the gate's question, not the planner's.
  */
@@ -658,35 +662,56 @@ export function splitGaps(doc, projectDir = null, { minRun = SPLIT_GAP_MIN_RUN }
   let plateName = null;
   try { const raw = profileValue('brand.background.plate'); plateName = raw ? path.basename(String(raw)) : null; } catch { /* no profile */ }
   const footage = footageStillIds(doc, projectDir);
-  const visible = s => Number(s.clip?.alpha ?? 1) > 0 && s.screen_layout_hidden !== true
-    && !(s.common_keyframes || []).some(g => g.property_type === 'KFTypeAlpha' && (g.keyframe_list || []).length
-      && g.keyframe_list.every(k => (k.values || []).every(v => Number(v) <= 0)));
-  const fills = [];
+  const canvas = doc.canvas_config, mid = s => (s.target_timerange.start + s.target_timerange.duration / 2) / 1e6;
+  // Where picture has to be: above or below the split line of the face, or anywhere around a circle.
+  const open = (seg, look) => {
+    const m = videos.get(seg.material_id);
+    const cut = look === 'split-screen' && maskVisibleRow(m, (doc.materials?.common_mask || []).find(x => (seg.extra_material_refs || []).includes(x.id)));
+    if (!cut) return null;
+    const face = clipBox(seg, m, canvas, mid(seg)), line = face.y + face.h * cut.row / m.height;
+    const { width: w = 1080, height: h = 1920 } = canvas || {};
+    return cut.lower ? { x: 0, y: 0, w, h: line } : { x: 0, y: line, w, h: h - line };
+  };
+  const seen = ({ segment: s, m }, part) => !(m?.width > 0 && m?.height > 0)
+    || [null, mid(s)].some(at => canvasShare(clipBox(s, m, canvas, at), canvas, part) >= FILL_SHARE);
+  const pictures = [];
   for (const { track, trackIndex, segment: s } of allSegments(doc)) {
-    if (track.type !== 'video' || trackIndex === principal.index || track.hidden === true || track.visible === false) continue;
-    if (!s.target_timerange || !visible(s)) continue;
+    if (track.type !== 'video' || trackIndex === principal.index || !s.target_timerange || clipOpacity(s, track) <= 0) continue;
     const m = videos.get(s.material_id);
     const desc = String(s.desc || '');
     const scene = Boolean(m?.capcutctl_mograph?.scene);
     const still = Boolean(m && m.type && m.type !== 'video') && !desc.startsWith('sig:') && !desc.startsWith('layout:')
       && !blurred.has(s.id) && !(plateName && path.basename(m.path || '') === plateName);
-    if (!(scene || still || footage.has(s.material_id) || isBrollSegment(s, m))) continue;
-    fills.push([s.target_timerange.start, s.target_timerange.start + s.target_timerange.duration]);
+    // What lies on a track under the face is there to be seen behind it, whatever its name; our own plates and marks are not.
+    const behind = trackIndex < principal.index && m?.type === 'video' && !/^(layout:|sig:|polish:|mograph:)/.test(desc) && !blurred.has(s.id);
+    if (!(scene || still || behind || footage.has(s.material_id) || isBrollSegment(s, m))) continue;
+    pictures.push({ segment: s, m });
   }
-  fills.sort((a, b) => a[0] - b[0]);
+  pictures.sort((a, b) => a.segment.target_timerange.start - b.segment.target_timerange.start);
   const raw = [];
   for (const seg of [...(principal.track.segments || [])].sort((a, b) => a.target_timerange.start - b.target_timerange.start)) {
     const look = currentLook(doc, seg, masks);
     if (look !== 'split-screen' && look !== 'circle') continue;
-    const a = seg.target_timerange.start, b = a + seg.target_timerange.duration;
+    const a = seg.target_timerange.start, b = a + seg.target_timerange.duration, part = open(seg, look);
+    const fills = pictures.map(p => [p.segment.target_timerange.start, p.segment.target_timerange.start + p.segment.target_timerange.duration, p])
+      .filter(([x, y, p]) => y > a && x < b && seen(p, part));
+    // A mask that opens on keyframes while the face grows to the whole frame needs nothing behind it for that time.
+    const m = videos.get(seg.material_id);
+    const opens = m?.width > 0 && m?.height > 0 && (seg.common_keyframes || []).some(k => String(k.property_type).startsWith('KFTypeCommonMask'));
+    const add = (from, to) => {
+      const frame = 1e6 / 30;
+      const bare = opens ? Array.from({ length: Math.ceil((to - from) / frame) }, (_, i) => from + i * frame)
+        .filter(t => !fillsCanvas(clipBox(seg, m, doc.canvas_config, t / 1e6), doc.canvas_config)) : [from];
+      if (bare.length) raw.push({ id: seg.id, look, a: bare[0], b: opens ? Math.min(to, bare.at(-1) + frame) : to });
+    };
     let cursor = a;
     for (const [x, y] of fills) {
       if (y <= cursor || x >= b) continue;
-      if (x > cursor) raw.push({ id: seg.id, look, a: cursor, b: x });
+      if (x > cursor) add(cursor, x);
       cursor = Math.max(cursor, y);
       if (cursor >= b) break;
     }
-    if (cursor < b) raw.push({ id: seg.id, look, a: cursor, b });
+    if (cursor < b) add(cursor, b);
   }
   const merged = [];
   for (const g of raw) {

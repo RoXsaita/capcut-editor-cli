@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { CapcutError, allSegments, loadPreset, seededId, localizeMedia, principalEndUs, resolveMediaPath, removeUnreferencedMaterials } from './core.mjs';
 import { keyframeValue } from './easing.mjs';
-import { coveringLayout, principalTrack } from './polish.mjs';
+import { clipBox, clipOpacity } from './mograph-geometry.mjs';
+import { coveringLayout, faceClips, hiddenFromAbove, talkingTrack } from './polish.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (code, message) => { throw new CapcutError(`${code}: ${message}`, {code}); };
@@ -213,10 +214,11 @@ export const HOUSE_POSITION = 27;
 /** The lowest and highest caption positions that stay out of the platform's bottom text and top bar. */
 export const SAFE_POSITIONS = [26, 81];
 /**
- * How far down a full-face clip a caption may not start: the chin plus half a caption. Measured on
- * 14 finished videos (24 Dec 2026): the chin sits at 0.62–0.68 of the clip height.
+ * How far down a full-face clip a caption may not start: the chin plus half a caption. Measured on 1,691 words in 85
+ * finished videos: the chin sits at 0.62–0.73 of the clip height, 0.67 in the middle. The place of the chin in one
+ * video is not known here, so a word is on the face for sure only above ON_FACE: below it, somebody has to look.
  */
-const CHIN = 0.70;
+const CHIN = 0.70, ON_FACE = 0.655;
 /** Where the split line runs: a third of the way down since 24 Dec 2026, the middle in older drafts. */
 const splitSeam = ty => (ty <= -0.35 ? 960 : 640);
 const seamPosition = ty => Math.round(100 - splitSeam(ty) / 19.2);
@@ -226,26 +228,37 @@ export function seamPositionAt(doc, t, context = captionContext(doc)) {
   return face ? seamPosition(face.clip?.transform?.y ?? 0) : null;
 }
 
-function faceLayout(face) {
+const layoutKey = (layout, scale, y) => `${layout}:${Math.round(scale * 100)}:${Math.round(y * 100)}`;
+/**
+ * Where the face is, at timeline second `at`: a zoom moves the chin. `band` is what a caption may not touch. Under a seam
+ * bar (its centre `seam`) the face is the lower part of a split, also when the clip only slides down there on keyframes.
+ */
+function faceLayout(face, { seam = null, at = null } = {}) {
   const ty = face.clip?.transform?.y ?? 0, sc = face.clip?.scale?.y ?? 1;
-  const layout = ty <= -0.1 ? 'split' : ty >= 0.2 ? 'split-top' : 'full';
-  let band;
-  if (layout === 'split') band = [splitSeam(ty) + 30, 1920];
-  else if (layout === 'split-top') band = [0, 930];
-  else { const top = 960 - ty * 960 - 960 * sc; band = [top + 0.10 * 1920 * sc, top + CHIN * 1920 * sc]; }
-  return { layout, band, scale: sc, key: `${layout}:${Math.round(sc * 100)}:${Math.round(ty * 100)}` };
+  const layout = ty >= 0.2 ? 'split-top' : ty <= -0.1 || seam != null ? 'split' : 'full';
+  if (layout === 'split-top') return { layout, band: [0, 930], sure: null, scale: sc, key: layoutKey(layout, sc, ty) };
+  const { y: top, h } = clipBox(face, { width: 1080, height: 1920 }, null, at);
+  const band = [layout === 'split' ? (seam ?? splitSeam(ty)) + 30 : top + 0.10 * h, top + CHIN * h], sure = top + ON_FACE * h;
+  return { layout, band, sure, scale: sc, key: layoutKey(layout, sc, ty) };
 }
 
-/** The principal faces and the full-frame scenes, read once per document. */
-export function captionContext(doc) {
-  let principal = null;
-  try { principal = principalTrack(doc); } catch { return null; }
-  // Only a CLI-marked scene is known to cover the face; a transparent overlay (a slab) is not.
+/** The principal faces and the full-frame scenes, read once per document. With `everyTake`, every clip that may be the face counts as one. */
+export function captionContext(doc, projectDir = null, { everyTake = false } = {}) {
+  const principal = talkingTrack(doc);
+  if (!principal) return null;
+  // Only a scene or a recording over the whole frame covers the face; a transparent overlay (a slab) does not.
   const videos = new Map((doc.materials?.videos || []).map(m => [m.id, m]));
-  const scenes = allSegments(doc).filter(({ segment }) => videos.get(segment.material_id)?.capcutctl_mograph?.scene)
-    .map(({ segment }) => [startS(segment), endS(segment)]);
+  // A seam that somebody drew by hand. Our own bar (layout:seam-bar) is a full picture with the line inside: splitSeam knows where.
+  const seams = allSegments(doc).map(({ segment }) => segment).filter(s => /^seam\b/.test(s.desc || '') && videos.has(s.material_id));
   // A face clip at alpha 0 (picture off under a full-frame shot) shows no face, so no caption can cover it.
-  return { faces: (principal.track.segments || []).filter(s => Number(s.clip?.alpha ?? 1) > 0), covered: t => scenes.some(([a, b]) => a <= t && t < b) };
+  const face = faceClips(doc, principal, videos, { everyTake });
+  return { faces: (principal.track.segments || []).filter(s => clipOpacity(s, principal.track) > 0 && face.has(s)), covered: hiddenFromAbove(doc, principal.index, face, { videos, projectDir, everyTake }),
+    seam: t => {
+      const bar = seams.find(s => startS(s) <= t && t < endS(s));
+      if (!bar) return null;
+      const { y, h } = clipBox(bar, videos.get(bar.material_id), doc.canvas_config, t);   // a bar that slides in rests outside the frame
+      return y > 0 ? y + h / 2 : null;
+    } };
 }
 
 /**
@@ -262,8 +275,8 @@ export function captionPlacement(doc, segment, context = captionContext(doc)) {
   if (context.covered(t)) return { t, face, covered: true };
   const y = segment.clip?.transform?.y ?? 0;
   const cy = centreOf(y);
-  const { layout, band, scale } = faceLayout(face);
-  return { t, face, layout, band, scale, y, covered: false, onFace: cy > band[0] && cy < band[1] };
+  const { layout, band, sure, scale } = faceLayout(face, { seam: context.seam(t), at: t });
+  return { t, face, layout, band, scale, y, covered: false, onFace: cy > band[0] && cy < band[1], near: sure != null && cy >= sure && cy < band[1] };
 }
 
 /** The position a word on this face belongs at, or null when no house position clears it. */
@@ -300,7 +313,7 @@ const MOVE_KEEP_SHARE = 0.5;
 const MOVE_KEEP_MIN_S = 0.12;
 
 /** Half the width and height of a caption word: the house style, about 48 px a letter. */
-function wordHalf(doc, segment) {
+export function wordHalf(doc, segment) {
   const material = (doc.materials?.texts || []).find(m => m.id === segment.material_id);
   let text = '';
   try { text = JSON.parse(material?.content || '{}').text || ''; } catch { /* plain content */ }
@@ -346,8 +359,11 @@ export function circleMoveOverWord(doc, segment, context = captionContext(doc)) 
 
 /**
  * Caption words the platforms cover: their box reaches under the bottom text or into the top bar.
- * A word is about 160 px tall at scale 1 with its outline. Every track the gate calls captions counts.
+ * A word is about 160 px tall at scale 1 with its outline. The tail of a letter may stick out: at a centre of y 1450,
+ * 5 of 111 words of a finished video passed y 1500, by 26 px at most. The export is measured (`zone_overlap_fail`
+ * in tools/xray_text.py). Every track the gate calls captions counts.
  */
+const TAIL_PX = 32;
 export function captionsUnderPlatform(tracks, zones = null) {
   const top = zones ? Math.max(0, ...zones.filter(z => z.y === 0 && z.w >= 1080).map(z => z.h)) : 290;
   const bottom = zones ? Math.min(1920, ...zones.filter(z => z.y > 0 && z.y + z.h >= 1920).map(z => z.y)) : 1500;
@@ -355,8 +371,8 @@ export function captionsUnderPlatform(tracks, zones = null) {
   for (const track of tracks) {
     for (const segment of track.segments || []) {
       const cy = centreOf(segment.clip?.transform?.y ?? 0), half = 80 * (segment.clip?.scale?.y ?? 1);
-      const low = cy + half > bottom + 5;
-      if (low || cy - half < top - 5) out.push({ t: r2(startS(segment)), y: Math.round(cy), where: low ? 'bottom text' : 'top bar' });
+      const low = cy + half > bottom + TAIL_PX;
+      if (low || cy - half < top - TAIL_PX) out.push({ t: r2(startS(segment)), y: Math.round(cy), where: low ? 'bottom text' : 'top bar' });
     }
   }
   return out.sort((a, b) => a.t - b.t);
@@ -377,7 +393,7 @@ const CLAMP_MIN_S = 0.08;
  * when that line is clear, else it is reported.
  */
 export function opCaptionsReposition(doc, op = {}, context = {}) {
-  const ctx = captionContext(doc);
+  const ctx = captionContext(doc, context.projectDir, { everyTake: true });
   const tracks = (doc.tracks || []).filter(t => t.type === 'text' && (t.name || '').startsWith('captions:'));
   if (!tracks.length) fail('CAPTION_NONE', 'No captions:* track to reposition.');
   const moved = [], unresolved = [], straddling = [], trimmed = [], keyframed = [], underMove = [];

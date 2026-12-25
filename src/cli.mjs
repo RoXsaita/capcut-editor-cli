@@ -2427,7 +2427,7 @@ export async function main(argv, dependencies = {}) {
   }
   if (command === 'polish') {
     const { assertFirstPictureProof } = await import('./finish.mjs');
-    assertFirstPictureProof(await loadWorking(projectDir));
+    assertFirstPictureProof(await loadWorking(projectDir), { projectDir });
     const polishTrack = await trackIndex(projectDir, args.track);
     const spec = { version: 1, name: 'polish',
                    operations: [{ op: 'polish', ...(args.lead != null ? { lead: num(args, 'lead', { min: 0 }) } : {}),
@@ -2492,7 +2492,7 @@ export async function main(argv, dependencies = {}) {
     const score = finishScorecard(doc, { projectDir, width: args.width ? Number(args.width) : 64 });
     const wantMusic = command === 'music' || (command === 'finish' && Boolean(args.music));
     const wantPolish = command === 'finish' && args.polish;
-    if ((wantMusic || wantPolish) && !args.plan) assertFirstPictureProof(doc);
+    if ((wantMusic || wantPolish) && !args.plan) assertFirstPictureProof(doc, { projectDir });
     if (args.plan || (!wantMusic && !wantPolish && command === 'finish')) {
       if (wantMusic) {
         const { prepareMusic } = await import('./music.mjs');

@@ -18,12 +18,16 @@ export const PREMULTIPLY_FILTER = 'format=rgba,premultiply=inplace=1';
 export const PRORES_ALPHA_ARGS = Object.freeze(['-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le',
   '-alpha_bits', '16', '-vendor', 'apl0', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']);
 
-/** Tolerance in 8-bit levels: premultiplied colour never exceeds its alpha. */
-const LEAK_MARGIN = 3;
+/**
+ * Tolerance in 8-bit levels: premultiplied colour never exceeds its alpha, but ProRes rounds. In 42 real overlays
+ * (Dec 2026) the rounding reached 6 levels on 1 to 123 pixels, a real leak 241 or more on thousands, and a faint veil
+ * starts near 10. With a limit of 3 the repair ran on clean files, and premultiplying twice darkens their soft edges.
+ */
+const LEAK_MARGIN = 7;
 
 function probe(file) {
   const out = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=codec_name,pix_fmt,width,height,r_frame_rate:format=duration', '-of', 'json', file], { encoding: 'utf8' }));
+    '-show_entries', 'stream=codec_name,pix_fmt,width,height,r_frame_rate:format=duration', '-of', 'json', file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   const s = out.streams?.[0] || {};
   const [num, den] = String(s.r_frame_rate || '').split('/').map(Number);
   return { codec: s.codec_name, pixFmt: s.pix_fmt || '', width: Number(s.width), height: Number(s.height),
@@ -35,6 +39,47 @@ export function isAlphaProres(file) {
     const p = probe(file);
     return p.codec === 'prores' && /^yuva/.test(p.pixFmt);
   } catch { return false; }
+}
+
+/** How solid every pixel of one frame is, 0 to 255, `w` x `h` bytes; null when the frame cannot be read. */
+function alphaAt(file, at, w, h) {
+  try {
+    const alpha = execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-ss', String(Math.max(0, at)), '-i', file, '-frames:v', '1',
+      '-vf', `format=rgba,alphaextract,scale=${w}:${h}:flags=area,format=gray`, '-f', 'rawvideo', '-'], { maxBuffer: w * h + 1024, stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000 });
+    return alpha.length < w * h ? null : alpha;
+  } catch { return null; }
+}
+
+const looked = new Map();
+/** Can a viewer look through this file at some moment? A .mov or .png is a recording or an overlay: its pixels tell. Null for a file that cannot be read. */
+export function seeThrough(file) {
+  if (looked.has(file)) return looked.get(file);
+  let open = null;
+  try {
+    const { pixFmt, duration } = probe(file);
+    const frames = /^(yuva|rgba|argb|bgra|abgr|gbrap|ya|pal8)/.test(pixFmt) ? [0.1, 0.5, 0.9].map(k => alphaAt(file, k * duration, 90, 160)) : [];
+    open = pixFmt ? frames.some(alpha => alpha?.filter(a => a < 250).length > 0.02 * alpha.length) : null;
+  } catch { /* not readable */ }
+  looked.set(file, open);
+  return open;
+}
+
+/**
+ * The part of a graphic that a viewer sees at these seconds of its file: `box` (canvas px) shrunk to the pixels at least
+ * a quarter solid at one of them. Its box also holds shadows, glows and the way in. Null when no frame can be read.
+ */
+export function paintedBox(file, { width: w, height: h }, box, times) {
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (const alpha of times.map(at => alphaAt(file, at, w, h))) {
+    for (let i = 0; i < (alpha?.length || 0); i++) {
+      if (alpha[i] < 64) continue;
+      const x = i % w, y = (i - x) / w;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+  }
+  if (x1 < 0) return null;
+  const kx = box.w / w, ky = box.h / h;
+  return { x: box.x + x0 * kx, y: box.y + y0 * ky, w: (x1 + 1 - x0) * kx, h: (y1 + 1 - y0) * ky };
 }
 
 /** At most this many frames are read per file; a step of at most 0.25s (d/8 for a short clip). */
@@ -125,7 +170,7 @@ export function premultiplyFile(file, { force = false } = {}) {
  * Returns { leaks: [{ file, leak, ratio }], unchecked: [{ file, reason }] }: the leaking files,
  * and the used .mov/.mxf files that are missing or could not be read (never a silent pass).
  */
-const CACHE_VERSION = 'v2:';
+const CACHE_VERSION = 'v3:';
 
 export function projectAlphaLeaks(doc, projectDir, { resolve }) {
   const used = new Set((doc.tracks || []).flatMap(t => (t.segments || []).map(s => s.material_id)));

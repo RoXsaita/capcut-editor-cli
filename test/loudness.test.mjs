@@ -221,6 +221,19 @@ test('music vs speech vs sfx vs b-roll classification', () => {
   assert.equal(classifyLoudnessRole(d.tracks[3], sfx, audios.SFX), 'sfx');
   assert.equal(classifyLoudnessRole(d.tracks[4], mus, audios.BED), 'music');
   assert.equal(isMusicSegment(d.tracks[4], mus, audios.BED), true);
+  // A builder that names its tracks is believed, whatever the clips are labelled.
+  const named = (name, desc) => classifyLoudnessRole({ type: 'audio', name }, { ...sfx, desc }, audios.SFX);
+  assert.equal(named('Voice-2', 'sfx:file:line.wav'), 'speech');
+  assert.equal(named('Song', 'a song by the agents'), 'music');
+  assert.equal(named('Music', 'sfx:file:bed.wav'), 'music');
+  assert.equal(isMusicSegment({ type: 'audio', name: 'Voice' }, { ...sfx, desc: '' }, { type: 'music' }), false, 'CapCut files an imported voice as music');
+  // A track can hold two kinds of sound. A short one is an effect, for CapCut files every imported sound as music.
+  const mixed = (name, seconds, desc = 'pop') => classifyLoudnessRole({ type: 'audio', name },
+    { ...sfx, desc, target_timerange: { start: 0, duration: seconds * 1e6 } }, { ...audios.SFX, type: 'music' });
+  assert.deepEqual([mixed('Music & SFX', 0.4), mixed('Music & SFX', 30), mixed('Voice FX', 0.4), mixed('Voice', 0.4)], ['sfx', 'music', 'sfx', 'speech']);
+  assert.equal(mixed('Song', 2, 'a song by the agents'), 'music', 'a short piece of a song is no effect');
+  assert.deepEqual(['sfx:pop', 'polish:sfx:cut-1', 'callout'].map(desc => mixed('Music', 0.4, desc)), ['sfx', 'sfx', 'sfx'], 'a pop that somebody put on the music track');
+  assert.deepEqual([mixed('Music', 30, 'sfx:pop'), mixed('Music', 2, 'sfx:file:bed.wav')], ['music', 'music']);
   // a graphic's paired cue is an effect around the voice, not a second voice
   assert.equal(classifyLoudnessRole({ type: 'audio', name: 'mograph-sfx' }, { ...sfx, desc: 'mograph:sfx:kw-1' }, audios.SFX), 'sfx');
 });

@@ -50,6 +50,7 @@ POLICY = {
     "white_p01": 0.93,            # a frame whose 1st-percentile luma is above this is white
     "outlier_tile": 0.08,         # a tile must change at least this much into and out of a frame
     "outlier_return": 0.35,       # ...and its neighbours must agree within this fraction of that change
+    "glitch_share": 0.10,         # a one-frame flash is a fault from this share of the picture: the 5 real ones were 20% or more, 64 cursors and caption words 7.6% or less
     "cut_frac": 0.5,              # share of tiles that change for a cut
     "cut_jump": 0.06,             # global change for a cut, above the local median
     "static_d1": 0.004,           # below this the picture is not moving
@@ -790,6 +791,7 @@ def draft_events(project, export_duration):
                 ev["text"] = _material_text(mat)
                 pos = clip.get("transform") or {}
                 ev["pos"] = [round(pos.get("x", 0), 3), round(pos.get("y", 0), 3)]
+                ev["size"] = round((mat.get("font_size") or 1) * ((clip.get("scale") or {}).get("y") or 1), 3)
             events.append(ev)
     events.sort(key=lambda e: (e["t0"], e["track"]))
     draft_ident = file_identity(path)
@@ -998,7 +1000,7 @@ def text_pass(args, video, ledger, info, out, draft):
     import xray_text as xt
     authored = None
     if draft is not None:
-        authored = [{"t0": e["t0"], "t1": e["t1"], "text": e["text"], "track": e["track"], "pos": e.get("pos")}
+        authored = [{k: e.get(k) for k in ("t0", "t1", "text", "track", "pos", "size")}
                     for e in draft["events"] if e["type"] == "text" and e.get("text")]
     if getattr(args, "no_text", False):
         # --no-text skips the frame OCR only; --speech still transcribes (the gate's speech and
@@ -1084,6 +1086,11 @@ def proxy_notes(verdicts, fps):
     return verdicts
 
 
+def _is_flash(f):
+    """A one-frame change that a viewer sees as a fault: large, inside a shot, not part of a declared transition."""
+    return not f["near_cut"] and not f.get("declared") and f.get("tile_share", 1.0) >= POLICY["glitch_share"]
+
+
 def build_verdicts(vid, audio, draft, ledger, sx, dims=(0, 0)):
     P = POLICY
     v = []
@@ -1129,9 +1136,11 @@ def build_verdicts(vid, audio, draft, ledger, sx, dims=(0, 0)):
             verdict = "FAIL" if hard else "UNKNOWN"
             note = "" if hard else "; each sits inside a fade or at a cut (transition?), check it reads as intended"
         elif kind == "glitch":
-            hard = [h for h in hits if not h["near_cut"] and not h.get("declared")]
+            hard = [h for h in hits if _is_flash(h)]
+            hits = hard or hits
             verdict = "FAIL" if hard else "UNKNOWN"
-            note = "" if hard else "; each is a one-frame state at a change of shot (transition or a 1-frame clip sliver?)"
+            note = (f"; {max(h.get('tile_share', 1.0) for h in hard):.0%} of the picture for one or two frames" if hard else
+                    "; each is small (a cursor, a caption word?) or at a change of shot (a transition, a 1-frame clip sliver?)")
             if vid.get("moving_object_outliers"):
                 note += f"; {vid['moving_object_outliers']} more set aside as moving objects"
         else:
@@ -1276,7 +1285,7 @@ def build_queue(vid, ledger, ident, audio, text=None):
             label += " (inside a fade)"
         hard = not f.get("declared") and (
             (f["kind"] in ("black_frames", "white_frames") and not f.get("dip") and not f.get("near_cut")) or
-            (f["kind"] == "glitch" and not f.get("near_cut")))
+            (f["kind"] == "glitch" and _is_flash(f)))
         if f.get("declared"):
             label += f" (declared transition: {f['declared']})"
         if f.get("at_cut"):
@@ -1669,18 +1678,39 @@ def _selftest_text(check):
     xt._classify([sample], said, 1080, 1920)
     check("the same word in a title is not the caption", not title["caption"] and caption["caption"])
 
-    def judged(*boxes):
+    def judged(*boxes, authored=None):
         state = {"text": "كلود", "t": [0.5, 0.7], "frames": [15, 21], "dwell_s": [0.2, 0.4], "height_px": 125, "words": 1,
                  "contrast": 9, "box": xt._union(boxes), "boxes": list(boxes), "faces": sample["faces"]}
         zones = [{"name": "bottom-ui", "x": 0, "y": 1500, "w": 1080, "h": 420}]
-        return {v["property"]: v["verdict"] for v in xt._judge([state], [], None, None, zones, 1080, 1920)["verdicts"]}
-    def over(height):
+        return {v["property"]: v["verdict"] for v in xt._judge([state], [], authored, None, zones, 1080, 1920)["verdicts"]}
+    def over(height, *later):
         price = {"text": "20 JOD", "conf": 1.0, "caption": False, "box": [450, 1500, 180, height]}
         state = {"text": "كلود", "t": [0.5, 0.7], "frames": [15, 21], "dwell_s": [0.2, 0.4], "height_px": 125, "words": 1,
                  "contrast": 9, "box": caption["box"], "boxes": [caption["box"]], "faces": []}
-        got = xt._judge([state], [{"frame": 15, "t": 0.5, "lines": [price], "faces": []}], None, None, [], 1080, 1920)
+        got = xt._judge([state], [{"frame": 15, "t": 0.5, "lines": [price, caption], "faces": []}, *later], None, None, [], 1080, 1920)
         return {v["property"]: v["verdict"] for v in got["verdicts"]}["layout.caption_over_text"]
     check("covering a readable number fails, a tiny one asks for a look", (over(38), over(24)) == ("FAIL", "UNKNOWN"))
+    def at(t, text, box=(100, 900, 180, 38), *captions):
+        lines = [{"text": text, "conf": 1.0, "caption": False, "box": list(box)}]
+        lines += [{"text": "كلود", "conf": 1.0, "caption": True, "box": list(c)} for c in captions]
+        return {"frame": round(t * 30), "t": t, "lines": lines, "faces": []}
+    covered = (100, 890, 200, 60)
+    check("a number that two other frames show free may be covered for a moment",
+          over(38, at(1.5, "20 JOD"), at(2.5, "JOD 20")) == "UNKNOWN")
+    check("one free frame, another number, or one covered there too does not make it readable",
+          (over(38, at(1.5, "20 JOD")), over(38, at(1.5, "20 JOD"), at(2.5, "35 JOD")),
+           over(38, at(1.5, "20 JOD"), at(2.5, "20 JOD", (100, 900, 180, 38), covered)), over(38, at(8, "20 JOD"), at(9, "20 JOD")))
+          == ("FAIL",) * 4)
+    line = [{"t0": 0, "t1": 1, "text": "كلود", "pos": [0, 0.27]}]   # its centre: x 540, y 700
+    clear = ("layout.safe_zones", "layout.edge")
+    joined = judged([420, 640, 660, 900], authored=line)   # OCR joined a label at the right edge that runs down into the zone
+    check("text beside a caption, joined to its box, is not the caption", [joined[k] for k in clear] == ["PASS", "PASS"], f"{joined}")
+    wide = judged([2, 640, 1076, 125], authored=line)
+    check("a caption that is itself too wide still touches the edge", wide["layout.edge"] == "FAIL")
+    big = [{**line[0], "pos": [0, -0.6], "size": 72}, *[{**line[0], "t0": 5 + i, "t1": 6 + i, "size": 28} for i in range(4)]]
+    check("a word that is written bigger is judged at its own height", judged([300, 1270, 480, 320], authored=big)["layout.safe_zones"] == "FAIL")
+    low = judged([420, 1480, 240, 125], authored=[{**line[0], "pos": [0, -0.6]}])
+    check("a caption placed too low still fails with its draft", low["layout.safe_zones"] == "FAIL")
     check("text above and below a face does not cover it", judged(title["box"], caption["box"])["layout.caption_over_face"] == "PASS")
     check("a caption on the face still fails", judged([300, 900, 480, 260])["layout.caption_over_face"] == "FAIL")
     check("the house caption line is clear of the bottom UI", judged([420, 1340, 240, 125])["layout.safe_zones"] == "PASS")
@@ -1794,6 +1824,12 @@ def cmd_selftest(_args):
             bx = glitch[0]["box_scan"]
             ix = max(0, min(bx[2], 150) - max(bx[0], 90)) * max(0, min(bx[3], 260) - max(bx[1], 200))
             check("glitch region covers most of the corrupted square", ix / 3600 >= 0.75, f"{bx}, {ix / 3600:.0%}")
+        def flash(share):
+            sized = [{**f, "tile_share": share} if f["kind"] == "glitch" else f for f in vid["findings"]]
+            found = build_verdicts({**vid, "findings": sized}, {}, None, ledger, 1.0)
+            return next(v["verdict"] for v in found if v["property"] == "video.one_or_two_frame_glitch")
+        check("a cursor for one frame is worth a look, a flash of a fifth of the picture is a FAIL",
+              (flash(0.076), flash(0.2)) == ("UNKNOWN", "FAIL"), f"{(flash(0.076), flash(0.2))}")
         check("one cut, at 60", vid["cuts"] == [60], f"cuts {vid['cuts']}")
         check("the crossing object was seen and set aside as motion", vid["moving_object_outliers"] >= 1,
               f"{vid['moving_object_outliers']}")

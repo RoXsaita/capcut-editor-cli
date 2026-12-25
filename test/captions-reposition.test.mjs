@@ -6,7 +6,9 @@ import test from 'node:test';
 import { captionsOnFace } from '../src/gate.mjs';
 import { opCaptionsReposition } from '../src/captions.mjs';
 import { applySpec, loadProject } from '../src/core.mjs';
+import { opLayoutApply } from '../src/layouts.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 const face = (start, dur, y, scale = 1) => ({ id: `F${start}`, material_id: 'FACE', target_timerange: { start, duration: dur },
   source_timerange: { start, duration: dur }, clip: { scale: { x: scale, y: scale }, transform: { x: 0, y } } });
@@ -21,7 +23,7 @@ function doc(caps, { faces = [face(0, 5_000_000, 0), face(5_000_000, 5_000_000, 
     { type: 'text', name: 'captions:x', segments: caps },
   ];
   if (scene) {
-    videos.push({ id: 'SCENE', type: 'video', capcutctl_mograph: { scene: 'opener' } });
+    videos.push({ id: 'SCENE', type: 'video', width: 1080, height: 1920, capcutctl_mograph: { scene: true } });
     tracks.push({ type: 'video', name: 'mograph', segments: [{ id: 'S', material_id: 'SCENE',
       target_timerange: { start: scene[0], duration: scene[1] - scene[0] }, clip: {} }] });
   }
@@ -39,6 +41,20 @@ test('a centre word on a full face moves to the house line; a low word on a spli
   assert.equal(opCaptionsReposition(d).moved.length, 0, 'a second run moves nothing');
 });
 
+// 25 Dec 2026: our seam bar is a picture 1330 px high with the line at its top. Its middle was read as the seam, and
+// words on the eyes passed as "on the line".
+test('on the split that layout apply makes, a word on the eyes, the nose or the mouth is on the face, and moves to the line', () => {
+  const clip = (id, material_id) => ({ ...face(0, 10_000_000, 0), id, material_id, extra_material_refs: [] });
+  const d = { canvas_config: { width: 1080, height: 1920 }, materials: { videos: [{ id: 'FACE', type: 'video', path: '/x/face.mp4', width: 1080, height: 1920 },
+    { id: 'DEMO', type: 'video', path: '/x/demo.mp4', width: 1080, height: 1920 }], texts: [], audios: [], common_mask: [] },
+  tracks: [{ type: 'video', name: 'broll', segments: [clip('R', 'DEMO')] }, { type: 'video', name: 'content', segments: [clip('F', 'FACE')] },
+    { type: 'text', name: 'captions:x', segments: [960, 1100, 1250].map((y, i) => cap((i + 1) * 1_000_000, (960 - y) / 960)) }] };
+  opLayoutApply(d, { layout: 'split-screen', selector: { id: 'F' }, __seed: 'x' }, { projectDir: tmpDir('capcutctl-split-') });
+  assert.deepEqual(captionsOnFace(d).map(c => c.layout), ['split', 'split', 'split']);
+  assert.deepEqual(opCaptionsReposition(d).moved.map(m => m.position), [67, 67, 67]);
+  assert.deepEqual(captionsOnFace(d), []);
+});
+
 test('a word under the apps\' own text moves up, over a face, a scene or nothing', () => {
   const d = doc([cap(1_000_000, -0.6), cap(2_000_000, -0.6)], { scene: [1_900_000, 1_000_000] });
   assert.deepEqual(opCaptionsReposition(d).moved.map(m => m.position), [27, 27]);
@@ -46,6 +62,20 @@ test('a word under the apps\' own text moves up, over a face, a scene or nothing
   assert.deepEqual(opCaptionsReposition(bare).moved.map(m => m.position), [27]);
   const tall = doc([{ ...cap(1_000_000, -0.6), clip: { scale: { x: 2, y: 2 }, transform: { x: 0, y: -0.6 } } }]);
   assert.equal(opCaptionsReposition(tall).unresolved.length, 1, 'a word too big for the line is reported');
+});
+
+test('words leave every clip that may be the face: a take too short to be sure of, and one without a label above it', () => {
+  const words = () => [cap(1_000_000, 0), cap(12_000_000, 0)], demo = desc => ({ ...face(10_000_000, 24_000_000, 0), material_id: 'DEMO', desc });
+  const moved = (faces, above = []) => {
+    const d = doc(words(), { faces });
+    d.materials.videos[0].path = '/x/IMG_1.MOV';
+    d.materials.videos.push({ id: 'DEMO', type: 'video', path: '/x/demo.mp4', width: 1080, height: 1920 });
+    d.tracks.push({ type: 'video', name: 'over', segments: above });
+    return opCaptionsReposition(d).moved.map(m => m.t);
+  };
+  assert.deepEqual(moved([face(0, 10_000_000, 0), demo('')]), [1, 12]);
+  assert.deepEqual(moved([face(0, 34_000_000, 0)], [demo('')]), [1, 12]);
+  assert.deepEqual(moved([face(0, 34_000_000, 0)], [demo('scene: the app')]), [1], 'a scene hides the face');
 });
 
 test('a word already clear is left byte-identical', () => {

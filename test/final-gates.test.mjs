@@ -21,9 +21,14 @@ test('ending: a follow-ender clip or sig:endcard on the last frame passes; one t
   assert.ok(endingCard(docWith([{ type: 'video', segments: [seg(8_000_000, 2_000_000, { desc: 'repost:shared-visual-follow-ender' })] }]), end));
   assert.ok(endingCard(docWith([{ type: 'text', segments: [seg(7_500_000, 2_500_000, { desc: 'sig:endcard' })] }]), end));
   assert.ok(endingCard(docWith([{ type: 'video', segments: [seg(8_000_000, 2_000_000, { material_id: 'E' })] }]), end), 'by file name');
+  assert.ok(endingCard(docWith([{ type: 'video', segments: [seg(8_000_000, 2_000_000, { desc: 'H follow' })] }]), end), 'an ending somebody drew');
+  for (const desc of ['followers page', 'screen: the follow-up prompt', 'follow_along demo']) assert.equal(endingCard(docWith([{ type: 'video', segments: [seg(8_000_000, 2_000_000, { desc })] }]), end), null, desc);
   assert.equal(endingCard(docWith([{ type: 'video', segments: [seg(5_000_000, 2_000_000, { desc: 'sig:endcard' })] }]), end), null);
   assert.equal(endingCard(docWith([{ type: 'video', segments: [seg(8_000_000, 2_000_000, { desc: 'mograph:render' })] }]), end), null);
   assert.equal(endingCard(docWith([{ type: 'audio', segments: [seg(8_000_000, 2_000_000, { desc: 'sig:sfx:endcard' })] }]), end), null);
+  const arrow = { type: 'video', segments: [seg(8_500_000, 1_500_000, { desc: 'motion: follow arrow' })] }, card = { type: 'video', segments: [seg(7_000_000, 3_000_000, { desc: 'H follow' })] };
+  assert.equal(endingCard(docWith([arrow, card]), end).t, 7, 'the card, not the arrow on it');
+  assert.equal(endingCard(docWith([arrow]), end).t, 8.5, 'without a card the arrow is the ending');
 });
 
 const xray = (over = {}) => ({
@@ -52,10 +57,27 @@ test('slow start, a long gap, and a clipped last word fail from the audio, thoug
   assert.equal(c['speech-gaps'].ok, false);
   assert.match(c['speech-gaps'].message, /at 1s \(1s\)/);
   assert.equal(c['last-word'].ok, false);
+  assert.equal(c['last-word'].level, 'WARN', 'from the mix alone it is a doubt: music under the end is loud too');
   const paused = byId(exportGates(xray(), stretched, { profile, enderAt: 18, pauses: [1.5], envelope: envelope(20, [0.1, 1], [2, 5], [5.1, 17.5]) }));
   assert.equal(paused['speech-gaps'].ok, true);
   assert.equal(paused['last-word'].ok, true);
   assert.equal(byId(exportGates(xray(), stretched, { profile, enderAt: 18 })).speech.ok, false, 'no envelope is a FAIL, not a pass');
+});
+
+test('last-word goes by the voice clip\'s own file, and nothing after the voice counts as speech', () => {
+  // The voice ends at 15 s; music and effects go on to the ender at 18 s, and Whisper hears a word in them.
+  const said = words([0, 5], [5, 15], [17.2, 18]), mix = envelope(20, [0.1, 15], [16.5, 18]);
+  const judge = voice => byId(exportGates(xray(), said, { profile, enderAt: 18, envelope: mix, voice }));
+  const whole = judge({ end: 15, clipped: false, open: false });
+  assert.equal(whole['last-word'].ok, true);
+  assert.match(whole['last-word'].message, /"w1"/, 'the word in the music is not the last word');
+  assert.equal(whole['speech-gaps'].ok, true, 'the quiet after the voice is not a pause in it');
+  assert.equal(judge(null)['last-word'].ok, false, 'the mix alone cannot tell');
+  const cut = judge({ end: 15, clipped: true, open: false })['last-word'];
+  assert.deepEqual([cut.ok, cut.level], [false, 'FAIL']);
+  assert.match(cut.message, /^15s: the last word \("w1"\) is cut open: let the voice clip run longer$/);
+  const open = judge({ end: 15, clipped: false, open: true })['last-word'];
+  assert.deepEqual([open.ok, open.level], [false, 'WARN'], 'a file that stops while loud cannot run longer: a person listens');
 });
 
 test('wrong format, no audio, and no transcript fail by name rather than pass', () => {

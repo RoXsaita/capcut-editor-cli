@@ -1212,7 +1212,8 @@ export function materialIndex(doc) {
 /** CapCut stores in-draft media as `##_draftpath_placeholder_<uuid>_##/Resources/...`. */
 export function resolveMediaPath(raw, projectDir) {
   const p = typeof raw === 'string' ? raw : '';
-  if (!p) return null;
+  // A path inside the project means nothing to a caller that does not know the project's folder.
+  if (!p || (!projectDir && !p.startsWith('/'))) return null;
   const marker = '##/';
   const at = p.indexOf(marker);
   if (p.startsWith('##_draftpath_placeholder') && at >= 0) {

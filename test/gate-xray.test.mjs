@@ -33,7 +33,7 @@ test('an X-ray FAIL blocks the gate, an UNKNOWN warns, NOT CHECKED is listed and
   const report = foldXray(baseReport(), dir, project);
   assert.equal(report.verdict, 'FAIL');
   assert.deepEqual(report.failed, ['xray:audio.true_peak']);
-  assert.deepEqual(report.warned, ['xray:video.stutter']);
+  assert.deepEqual([report.warned, report.noted], [[], ['xray:video.stutter']], 'one repeated frame is usual: a note');
   assert.deepEqual(report.xray.notChecked, ['sync.lip']);
   assert.match(report.scope, /Not checked: sync\.lip/);
 });
@@ -51,7 +51,7 @@ test('an unreadable X-ray folder fails by name', () => {
   assert.deepEqual(report.failed, ['xray']);
 });
 
-test('a final export (gate --xray with the profile) blocks on a frozen picture the scan only warns on; stutter still warns', () => {
+test('a final export (gate --xray with the profile) blocks on a frozen picture the scan only warns on; what every video has is a note', () => {
   const dir = xrayDir({ export: {}, draft: null, info: { video: { width: 1080, height: 1920, avg_frame_rate: '30/1' }, format: { duration: '10' } },
     audio: { present: true, findings: [], loudness: { momentary: [] } }, verdicts: [
       { property: 'video.frozen', verdict: 'UNKNOWN', detail: 'still 4.2s' },
@@ -63,9 +63,24 @@ test('a final export (gate --xray with the profile) blocks on a frozen picture t
   const profile = { canvas: { width: 1080, height: 1920, fps: 30 }, final: {} };
   const report = foldXray(baseReport(), dir, null, { profile });
   assert.deepEqual(report.failed.filter(id => id.startsWith('xray:')), ['xray:video.frozen']);
-  assert.ok(report.warned.includes('xray:audio.loudness'), 'the scan\'s ±1 LU verdict only warns; export-loudness judges');
-  assert.ok(report.warned.includes('xray:audio.clicks') && report.warned.includes('xray:video.stutter'));
+  assert.ok(!report.checks.some(c => c.id === 'xray:audio.loudness'), 'export-loudness judges it, once');
+  assert.ok(report.noted.includes('xray:audio.clicks') && report.noted.includes('xray:video.stutter'));
   assert.equal(foldXray(baseReport(), dir, null).failed.length, 0, 'a plain scan fold still only warns');
+});
+
+test('the export settles what the draft could only guess: does the opening move, does a finished clip move', () => {
+  const guess = () => ({ ...baseReport(), checks: [
+    { id: 'hook', level: 'NOTE', ok: false, unseen: true, message: 'opens on a finished clip', value: null, target: 0.8 },
+    { id: 'max-static', level: 'NOTE', ok: false, unseen: true, message: '1 stretch(es) over 5s inside a finished clip', value: 8, target: 5 }] });
+  const fold = (still, draft = { project: '/p' }) => foldXray(guess(), xrayDir({ export: {}, draft, fps: 30, video: { static: still }, verdicts: [] }), '/p');
+  const moving = fold([[60, 200]]);
+  assert.deepEqual([moving.failed, moving.noted], [[], []], 'still only later: the opening moves');
+  assert.ok(moving.checks.filter(c => c.unseen).every(c => c.ok && /seen in the export X-ray/.test(c.message)));
+  const dead = fold([[0, 40]]);
+  assert.deepEqual(dead.failed, ['hook']);
+  assert.match(dead.checks[0].message, /stands still for its first 1\.37s/);
+  assert.deepEqual(fold([[0, 12]]).failed, [], 'still for less than the profile allows');
+  assert.deepEqual(fold([[60, 200]], null).noted, ['hook', 'max-static'], 'an X-ray that is not tied to this draft settles nothing');
 });
 
 test('a proxy-only X-ray NOTE neither blocks nor warns, and PROMOTE does not lift it', () => {

@@ -84,6 +84,40 @@ test('a seam-bar stacked above the face is not the principal', () => {
   assert.equal(principalTrack(d).index, 2);
 });
 
+test('a track or a clip that is switched off in CapCut is never the principal', () => {
+  // Both ways that CapCut writes it: the eye of the track, and a clip that is hidden by itself.
+  for (const off of [{ visible: false }, { hidden: true }]) {
+    const d = doc();
+    d.tracks.push({ ...track('video', [seg(0, 15), seg(15, 15)]), ...off });
+    assert.equal(principalTrack(d).index, 2, JSON.stringify(off));
+  }
+  const d = doc();
+  d.tracks.push(track('video', [seg(0, 30, 0, { visible: false })]));
+  assert.equal(principalTrack(d).index, 2);
+});
+
+// 25 Dec 2026: a clip at opacity 0 over the whole film was the main track, and nobody looked at the face under it.
+test('a track that never shows a clip is not the principal, unless only it carries the voice', () => {
+  const dark = { clip: { scale: { x: 1, y: 1 }, alpha: 0 } }, keys = (...values) => ({ common_keyframes: [{ property_type: 'KFTypeAlpha', keyframe_list: values.map((v, i) => ({ time_offset: US(i), values: [v] })) }] });
+  const over = (look, change = () => {}) => {
+    const d = doc();
+    d.materials.videos.push({ id: 'MUTE', type: 'video', has_audio: false });
+    d.tracks.push(track('video', [seg(0, 30, 0, look)]));
+    change(d.tracks[2].segments);
+    return principalTrack(d).index;
+  };
+  assert.equal(over(dark), 2);
+  assert.equal(over(keys(0, 0)), 2, 'the keyframes decide');
+  assert.equal(over({ ...dark, ...keys(0, 1) }), 4, 'it fades in');
+  assert.equal(over({ ...dark, screen_layout_hidden: true }), 4, 'our own screen layout hides the face for a while');
+  assert.equal(over(dark, face => face.forEach(s => { s.volume = 0; })), 4, 'the voice lies under muted pictures');
+  assert.equal(over({ ...dark, volume: 0 }, face => face.forEach(s => { s.volume = 0; })), 2, 'the voice is on its own track');
+  assert.equal(over({ ...dark, material_id: 'MUTE' }, face => face.forEach(s => { s.volume = 0; })), 2, 'full volume, but its file has no sound');
+  const only = doc();
+  only.tracks[2].segments = [seg(0, 30, 0, { ...dark, volume: 0 })];
+  assert.equal(principalTrack(only).index, 2, 'there is no other');
+});
+
 test('an endcard after the face does not disqualify the talking head', () => {
   const d = doc();
   d.duration = US(48);
