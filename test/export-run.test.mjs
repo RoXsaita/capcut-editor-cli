@@ -28,6 +28,8 @@ const SCRIPTS = {
   osascript: 'echo quit >> "$LAB/log"; echo "User canceled" >&2; exit 1',      // CapCut's "finished" window refuses it like this
   caffeinate: `echo "caffeinate $*" >> "$LAB/log"
     case $1 in -u) echo '{"accessibility":true}' > "$LAB/mac.json";; *) while kill -0 "$4" 2> /dev/null; do sleep 0.2; done;; esac`,
+  // The X-ray finds nothing, and writes no xray.json: the gate says no to that.
+  python3: `case "$*" in *version_info*) echo '{"v":[3,13,0],"x":"python3"}';; *find_spec*) echo '[]';; *xray.py*) if [ -e "$LAB/xray.sh" ]; then . "$LAB/xray.sh"; else echo '{"out":"here","verdicts":[]}'; fi;; *) exit 1;; esac`,
   bridge: 'case $1 in check) cat "$LAB/mac.json";; look) echo "AXWindow [CapCut] 0,0 9x9";; export) echo "export $2 $3" >> "$LAB/log"; . "$LAB/export.sh";; esac',
 };
 const ANSWER = `printf '{"output":"%s","steps":{"home":7},"quiet":true}\\n' "$LAB/exports/$3.mp4"`;
@@ -41,7 +43,7 @@ const files = dir => fs.readdirSync(dir).sort();
 function mac(t, { screen = {}, film = 'film', render = RENDER, more = {} } = {}) {
   const lab = fs.mkdtempSync(path.join(all, 'mac-')), at = (...names) => path.join(lab, ...names);
   const drafts = at('Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'), state = at('state');
-  for (const folder of ['exports', 'out', 'state/bin']) fs.mkdirSync(at(folder), { recursive: true });
+  for (const folder of ['exports', 'out', 'state/bin', 'tmp']) fs.mkdirSync(at(folder), { recursive: true });
   const project = writeCliProject(drafts, path.join(all, 'film.mp4'), { name: 'Take One' });
   fs.writeFileSync(path.join(drafts, 'root_meta_info.json'), JSON.stringify({ all_draft_store: ['Newer', 'Take One'].map((name, i) => (
     { draft_name: name, draft_fold_path: path.join(drafts, name), tm_draft_modified: 30 - i })) }));
@@ -49,7 +51,7 @@ function mac(t, { screen = {}, film = 'film', render = RENDER, more = {} } = {})
   fs.symlinkSync(path.join(all, `${film}.mp4`), at('film.mp4'));
   fs.writeFileSync(at('export.sh'), render);
   fs.writeFileSync(at('log'), '');
-  const env = { HOME: lab, LAB: lab, PATH: `${at('bin')}:${stubs}:/bin`, CAPCUTCTL_STATE_DIR: state, XDG_CONFIG_HOME: at('none'), NODE_OPTIONS: MAC, ...more };
+  const env = { HOME: lab, LAB: lab, PATH: `${at('bin')}:${stubs}:/bin`, CAPCUTCTL_STATE_DIR: state, XDG_CONFIG_HOME: at('none'), TMPDIR: at('tmp'), NODE_OPTIONS: MAC, ...more };
   const m = {
     at, project, folder: fs.realpathSync.native(project), out: at('out', 'final.mp4'), lock: at('state', 'export.lock'), owner: at('state', 'opened-capcut.json'),
     log: () => fs.readFileSync(at('log'), 'utf8').trim().split('\n').filter(Boolean),
@@ -73,18 +75,22 @@ function mac(t, { screen = {}, film = 'film', render = RENDER, more = {} } = {})
       return run;
     },
     export: (...args) => m.run('export', '--project', 'Take One', '--out', m.out, '--no-gate', ...args),
-    /** A rulebook whose checks block the film. */
-    book(...runs) { fs.writeFileSync(at('book.json'), JSON.stringify({ checks: runs.map((run, i) => ({ id: `check-${i}`, on: 'export', blocks: true, timeoutSeconds: 8, run })) })); return ['--rulebook', at('book.json')]; },
+    /** A rulebook whose checks block the film, and one that says no but blocks nothing. It would tell of an older X-ray. */
+    book(...runs) {
+      const checks = [...runs.map((run, i) => ({ id: `check-${i}`, blocks: true, run })), { id: 'other', run: ['sh', '-c', 'cat "$LAB/out/final.xray/text.json" 2> /dev/null; exit 1'] }];
+      fs.writeFileSync(at('book.json'), JSON.stringify({ checks: checks.map(check => ({ on: 'export', timeoutSeconds: 8, ...check })) }));
+      return ['--rulebook', at('book.json')];
+    },
   };
   m.screen(screen);
   return m;
 }
-/** What must be true after every export that ended, well or not: no CapCut of ours, no turn, no film that looks final. */
+/** What must be true after every export that ended, well or not: no CapCut of ours, no turn, no film that looks final, no captions. */
 function nothingLeft(m, exports = []) {
   if (fs.existsSync(m.at('pid'))) assert.equal(alive(m.pid()), false, 'its CapCut is closed');
   assert.equal(fs.existsSync(m.lock), false, 'its turn is over');
   assert.deepEqual(files(m.at('exports')).filter(name => !exports.some(kept => kept.test(name))), []);
-  assert.deepEqual(files(m.at('out')).filter(name => name.startsWith('.')), []);
+  assert.deepEqual([...files(m.at('out')).filter(name => name.startsWith('.')), ...files(m.at('tmp'))], []);
 }
 
 describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_000, skip: !(hasBinary('ffmpeg') && hasBinary('ffprobe')) && 'needs ffmpeg' }, () => {
@@ -121,6 +127,30 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
     assert.equal(m.first(), 'Take One', 'first on Home');
     nothingLeft(m, [/^Take One\.mp4$/, /^capcutctl-unchecked-f/]);
     assert.equal(files(m.at('exports')).length, 2, 'only its own files of more than a day ago are cleaned up');
+  });
+
+  it('a film that the gate refuses has its name: exit 1, the answers of all checks, and how long they took', async t => {
+    const m = mac(t);
+    fs.mkdirSync(m.at('out', 'final.xray'));
+    fs.writeFileSync(m.at('out', 'final.xray', 'text.json'), 'the text of an older film');
+    const { code, out, err } = await m.run('export', '--project', 'Take One', '--out', m.out, ...m.book(['sh', '-c', 'echo x >> "$LAB/asked"'])).done;
+    assert.equal(code, 1, err);
+    const { gate, timings, xray } = JSON.parse(out), rules = gate.checks.filter(check => /rule:|xray:/.test(check));
+    assert.deepEqual(rules.map(check => check.replace(/ (?:cannot read|\/).*/, '')), ['FAIL xray:', 'FAIL rule:other: exit 1: no output']);
+    assert.deepEqual([xray.dir, fs.readFileSync(m.at('asked'), 'utf8')], ['here', 'x\n'], 'the check that can block a film is asked once');
+    assert.ok(timings.gate > 0 && timings.total >= timings.gate + timings.checks, JSON.stringify(timings));
+    nothingLeft(m);
+  });
+
+  it('an X-ray that fails says why, and what the other checks found by then is not lost', async t => {
+    const m = mac(t);
+    fs.writeFileSync(m.at('xray.sh'), 'echo "Traceback" >&2; echo "TRANSCRIBER_MISSING: install one" >&2; exit 1');
+    const { code, err } = await m.run('export', '--project', 'Take One', '--out', m.out, ...m.book()).done;
+    assert.equal(code, 2, err);
+    assert.match(err, /^EXPORT_XRAY_FAILED: TRANSCRIBER_MISSING: install one/);
+    assert.match(err, /failures: \[\{"id":"other","ok":false/);
+    assert.ok(fs.existsSync(m.out));
+    nothingLeft(m);
   });
 
   it('waits for a locked Mac without lighting it, closes what an interrupted export left only then, and exports the project as it is by then', async t => {
@@ -283,8 +313,8 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
     assert.match(err, /^EXPORT_DAMAGED: [^]*failures: .*check-0.*a private name/);
   });
 
-  it('a good film passes when ffmpeg is told to write a report and cannot', async t => {
-    const { code, err } = await mac(t, { more: { FFREPORT: `file=${path.join(all, 'none', 'report.log')}` } }).export().done;
+  it('a good film passes when ffmpeg is told to write a report and cannot, and when there is no folder for temporary files', async t => {
+    const { code, err } = await mac(t, { more: { FFREPORT: `file=${path.join(all, 'none', 'report.log')}`, TMPDIR: path.join(all, 'none') } }).export().done;
     assert.equal(code, 0, err);
   });
 
@@ -315,14 +345,18 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
 
   it('a check that says no refuses the film with exit 6; one that cannot run is exit 2; one that reads its input does not hang', async t => {
     // The refusing check also takes CapCut's own file away, and the picture that is asked for cannot be made: it stays a "no".
-    const reads = ['cat'], broken = ['/no/such/check'], no = ['sh', '-c', 'rm "$LAB"/exports/capcutctl-unchecked-*; echo a private name >&2; exit 1'];
-    const [refused, unknown] = [mac(t), mac(t)];
-    const [a, b] = await Promise.all([refused.export('--grid', refused.at('film.mp4', 'grid.png'), ...refused.book(reads, broken, no)).done, unknown.export(...unknown.book(reads, broken)).done]);
+    const reads = ['sh', '-c', 'cat; test "$CAPCUTCTL_EXPORT_NAME" = final.mp4'], broken = ['/no/such/check'], no = ['sh', '-c', 'rm "$LAB"/exports/capcutctl-unchecked-*; echo a private name >&2; exit 1'];
+    const [refused, unknown, unread] = [mac(t), mac(t), mac(t)];
+    fs.writeFileSync(unread.at('book.json'), '{ broken');
+    const [a, b, c] = await Promise.all([refused.export('--grid', refused.at('film.mp4', 'grid.png'), ...refused.book(reads, broken, no)).done, unknown.export(...unknown.book(reads, broken)).done,
+      unread.export('--rulebook', unread.at('book.json')).done]);
     assert.equal(a.code, 6, a.err);
     assert.match(a.err, /^EXPORT_BLOCKED: check-2: exit 1: a private name The file is kept as \S+final\.BLOCKED\.mp4/);
     assert.equal(b.code, 2, b.err);
     assert.match(b.err, /^EXPORT_CHECK_FAILED: check-1: could not run \/no\/such\/check: ENOENT .*Repair the check, then export again/);
-    for (const m of [refused, unknown]) { assert.deepEqual(files(m.at('out')), ['final.BLOCKED.mp4']); nothingLeft(m); }
+    assert.equal(c.code, 2, c.err);
+    assert.match(c.err, /^EXPORT_CHECK_FAILED: rulebook: /, 'a rulebook that cannot be read is not "no rulebook"');
+    for (const m of [refused, unknown, unread]) { assert.deepEqual(files(m.at('out')), ['final.BLOCKED.mp4']); nothingLeft(m); }
   });
 
   it('a good film is not lost by a picture that cannot be made: it has its name, and the message says where', async t => {
@@ -347,7 +381,7 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
   // 25 Dec 2026: a stopped export left its bridge clicking in CapCut, and "Take One.mp4" still appeared.
   it('a stopped export ends its bridge, its CapCut and its turn at once, and its unchecked film goes too', async t => {
     const working = mac(t, { render: 'echo $$ > "$LAB/bridge"; exec sleep 30' }), rendering = mac(t, { render: `echo half > "$LAB/exports/$3.mp4"; ${ANSWER}; : > "$LAB/bridge"` });
-    const checking = mac(t), slow = checking.book(['sh', '-c', ': > "$LAB/bridge"; exec sleep 30']);
+    const checking = mac(t), slow = checking.book(['sh', '-c', 'ls "$LAB/tmp" > "$LAB/bridge"; exec sleep 30']);
     const [a, b, c] = await Promise.all([[working, 'SIGTERM'], [rendering, 'SIGINT'], [checking, 'SIGINT', slow]].map(async ([m, signal, more = []]) => {
       const run = m.export(...more);
       await until(() => fs.existsSync(m.at('bridge')), () => `the bridge never started: ${run.err}`);
@@ -357,6 +391,7 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
     }));
     assert.deepEqual([a.code, b.code, c.code], ['SIGTERM', 'SIGINT', 'SIGINT']);
     assert.equal(alive(fs.readFileSync(working.at('bridge'), 'utf8')), false, 'its bridge has ended');
+    assert.match(fs.readFileSync(checking.at('bridge'), 'utf8'), /^capcutctl-rulebook-/, 'the captions were there');
     for (const m of [working, rendering, checking]) { nothingLeft(m); assert.deepEqual(files(m.at('out')), []); }
   });
 

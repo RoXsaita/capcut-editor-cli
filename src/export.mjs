@@ -22,7 +22,7 @@ function stopwatch() {
   const from = performance.now(), ms = {};
   let at = from;
   return { ms, lap(name) { const now = performance.now(); ms[name] = Math.round((ms[name] || 0) + now - at); at = now; },
-    done() { ms.total = Math.round(performance.now() - from); return ms; } };
+    done(name) { this.lap(name); ms.total = Math.round(performance.now() - from); } };
 }
 export function checkExport(probe, expectedDuration, staged = null) {
   const duration = Number(probe?.format?.duration);
@@ -163,8 +163,11 @@ export async function exportXray(video, projectDir, outDir, { speech = false } =
   const argv = [path.join(HERE, '..', 'tools', 'xray.py'), 'scan', path.resolve(video),
     '--project', projectDir, '--json', ...(outDir ? ['--out', path.resolve(outDir)] : []), ...(speech ? ['--speech'] : [])];
   const result = await runAside(python.executable, argv, { timeoutMs: 900000 });
-  if (result.error || ![0, 1].includes(result.status)) stop('EXPORT_XRAY_FAILED', result.error?.message || result.stderr.trim().split('\n').pop());
-  const report = JSON.parse(result.stdout);
+  let report = null;
+  try { report = JSON.parse(result.stdout); } catch { /* Python ends with 1 for an error too, and then there is none */ }
+  if (!report || result.error || ![0, 1].includes(result.status)) {
+    stop('EXPORT_XRAY_FAILED', result.error?.message || result.stderr.trim().split('\n').pop() || `it ended with ${result.signal || result.status}`);
+  }
   const count = verdict => report.verdicts.filter(v => v.verdict === verdict).length;
   return { dir: report.out, score: report.score, sheets: report.sheets,
     fail: count('FAIL'), unknown: count('UNKNOWN'), note: count('NOTE'), notChecked: count('NOT CHECKED'), pass: count('PASS') };
@@ -209,11 +212,15 @@ export async function reviewCopy(video, duration) {
     '-maxrate', `${rate}k`, '-bufsize', `${rate}k`, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out], 600000);
   return out;
 }
-async function blockers(video, projectDir, args, name) {
-  const { blockingFailures } = await import('./rulebook.mjs');
-  try { return await blockingFailures(video, { projectDir, name, file: args.rulebook || null }); }
-  catch (error) { return [{ id: 'rulebook', message: error.message, notRun: true }]; }
+/** What the rulebook's checks say about a film: id → answer. `wanted` picks the checks, `about` is for askChecks. */
+async function askRulebook(args, wanted, about) {
+  if (args.noRulebook) return new Map();
+  try {
+    const { askChecks, loadRulebook } = await import('./rulebook.mjs');
+    return await askChecks((loadRulebook({ file: args.rulebook || null })?.checks || []).filter(wanted), about);
+  } catch (error) { return new Map([['rulebook', { ok: false, notRun: true, message: error.message }]]); }
 }
+const refusals = answers => [...answers].filter(([, answer]) => !answer.ok).map(([id, answer]) => ({ id, ...answer }));
 
 /**
  * Keep a refused export as NAME.BLOCKED.mp4 to look at, never under the name that was asked for. A
@@ -314,17 +321,19 @@ export async function exportProject(projectDir, args) {
       throw error;
     }
   };
-  const publish = async duration => {
+  const publish = async ({ doc, duration }) => {
     const staged = film, failed = (error, way) => stop('EXPORT_PUBLISH_FAILED', `${error.message}. ${out} was not written. Export again ${way}.`);
     try { fs.copyFileSync(staged, temp, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE); } catch (error) { failed(error, 'when that disk has room, or to another folder'); }
     // Every frame and sample must decode, and a rulebook check with `blocks: true` stops the file
-    // here, with or without the gate. Both only read the file, so they run side by side.
-    const [decoded, failures] = await Promise.all([
+    // here, with or without the gate: what it finds must never be posted. Both only read the file, so
+    // they run side by side.
+    const [decoded, answers] = await Promise.all([
       // Any word of ffmpeg counts as damage. With these two variables it also has words about itself.
       runAside('ffmpeg', ['-v', 'error', '-xerror', '-i', temp, '-f', 'null', '-'],
         { timeoutMs: 180000 + duration * 1000, env: { ...process.env, FFREPORT: undefined, AV_LOG_FORCE_COLOR: undefined } }),
-      args.noRulebook ? [] : blockers(temp, projectDir, args, path.basename(out)),
+      askRulebook(args, check => check.blocks, { doc, projectDir, video: temp, name: path.basename(out) }),
     ]);
+    const failures = refusals(answers);
     if (decoded.error) failures.push({ id: 'decode', message: decoded.error.message, notRun: true });
     else if (decoded.status !== 0 || decoded.stderr.trim()) {          // ffmpeg 6.1 says what is broken, stops there, and ends with 0
       stop('EXPORT_DAMAGED', `the film cannot be played to its end (${decoded.stderr.trim().split('\n').pop() || `ffmpeg ended with ${decoded.signal || decoded.status}`}). ${out} was not written. Export again.`, { staged, ...(failures.length ? { failures } : {}) });
@@ -334,14 +343,14 @@ export async function exportProject(projectDir, args) {
     film = out;
     fs.rmSync(staged, { force: true });
     clock.lap('checks');
+    return answers;
   };
-  const { doc, restored, quiet, duration } = await ending(async () => {
+  const { doc, restored, quiet, duration, answers } = await ending(async () => {
     const made = await withExportTurn(name, () => {
       clock.lap('turn');
       return againAfterLock(exportOnce, { deadline });
     }, { waitSeconds: wait });
-    await named(() => publish(made.duration));
-    return made;
+    return { ...made, answers: await named(() => publish(made)) };
   }, signal => {
     fs.rmSync(temp, { force: true });
     if (signal && film && film !== out) fs.rmSync(film, { force: true });      // nobody wants the film of an export that was stopped
@@ -350,13 +359,14 @@ export async function exportProject(projectDir, args) {
     const grid = args.grid ? await exportGrid(out, typeof args.grid === 'string' ? args.grid : `${out}.grid.png`, args.times) : null;
     const result = { video: out, duration, grid: grid?.grid || null, xray: null,
       renderer: 'CapCut native', uiBridge: true, quiet, capcutClosed: closed.closed, ...(closed.theirs ? { capcutLeftOpen: 'somebody was in it when the export ended' } : {}),
-      reviewCopy: args.reviewCopy ? await reviewCopy(out, duration) : null, timings: clock.done() };
+      reviewCopy: args.reviewCopy ? await reviewCopy(out, duration) : null, timings: clock.ms };
+    if (args.grid || args.reviewCopy) clock.lap('copies');
     if (args.noGate) {
       result.xray = args.xray ? await exportXray(out, projectDir, args.xray) : null;
       result.gate = { skipped: '--no-gate: not a final export' };
-      return result;
-    }
-    return finalGates(result, { projectDir, doc, args, metaRestored: restored.length });
+    } else await finalGates(result, { projectDir, doc, args, answers, metaRestored: restored.length });
+    clock.done('gate');
+    return result;
   });
 }
 
@@ -399,11 +409,21 @@ function reviewSkip(error) {
  * because a copy of the film leaves the Mac — the Gemini watch-review, folded back in.
  * A FAIL leaves the export in place and sets the verdict; the CLI exits 1 on it.
  */
-export async function finalGates(result, { projectDir, doc, args, xray = exportXray, gate = null, review = null, metaRestored = 0 }) {
+export async function finalGates(result, { projectDir, doc, args, answers = new Map(), xray = exportXray, gate = null, review = null, metaRestored = 0 }) {
   const { gateReport, foldXray, finaliseReport, writeGateRecord, noteRestoredMeta } = await import('./gate.mjs');
   const { profile, file: profileFile, style, warning } = await finalProfile(projectDir, args);
   const xrayDir = typeof args.xray === 'string' ? args.xray : `${result.video.replace(/\.mp4$/i, '')}.xray`;
-  result.xray = await xray(result.video, projectDir, xrayDir, { speech: true });
+  // The creator's own checks read the film while the X-ray measures it. The ones that can block a film have answered.
+  // What the X-ray of an older film left there goes first: no check may judge that one.
+  for (const name of ['xray.json', 'speech.json', 'text.json']) fs.rmSync(path.join(xrayDir, name), { force: true });
+  const asking = askRulebook(args, check => !answers.has(check.id), { doc, projectDir, video: result.video });
+  try { result.xray = await xray(result.video, projectDir, xrayDir, { speech: true }); }
+  catch (error) {
+    const failures = refusals(await asking);
+    if (failures.length) error.details = { ...error.details, failures };
+    throw error;
+  }
+  answers = new Map([...answers, ...await asking]);
   // The pauses edit.json declared (build.json records them) plus any --pause given here.
   const recorded = projectDir ? readBuildState(projectDir).pauses : null;
   const pauses = [...new Set([...(Array.isArray(recorded) ? recorded : []),
@@ -416,7 +436,7 @@ export async function finalGates(result, { projectDir, doc, args, xray = exportX
   if (!args.noRulebook) {
     // The creator's own corrections (rulebook.mjs): forbidden text, their check commands, the eye checklist.
     const { applyRulebook, readSpeech } = await import('./rulebook.mjs');
-    applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: result.video, speech: readSpeech(path.join(xrayDir, 'speech.json')) });
+    await applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: result.video, answers, speech: readSpeech(path.join(xrayDir, 'speech.json')) });
   }
   noteRestoredMeta(report, metaRestored);
   finaliseReport(report);

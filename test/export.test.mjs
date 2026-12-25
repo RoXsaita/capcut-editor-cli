@@ -88,6 +88,25 @@ test('a passing export goes to a Gemini that is switched on, the review folds in
   assert.match(broken.review.error, /REVIEW_LOGIN/);
 });
 
+test('the checks of the rulebook read the film beside the X-ray, and one that has let it through is not asked again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-final-')), at = name => path.join(dir, name);
+  fs.mkdirSync(at('project'));
+  fs.writeFileSync(at('final.mp4'), '');
+  // `beside` waits for a file that the X-ray writes, and the X-ray for one of `beside`.
+  const checks = [{ id: 'blocks', on: 'export', blocks: true, run: ['false'] },
+    { id: 'beside', on: 'export', timeoutSeconds: 20, run: ['sh', '-c', `touch "${at('asked')}"; until [ -e "${at('measured')}" ]; do sleep 0.05; done; echo a private name; exit 1`] }];
+  fs.writeFileSync(at('book.json'), JSON.stringify({ checks }));
+  const xray = async () => {
+    for (let i = 0; !fs.existsSync(at('asked')); i++) { assert.ok(i < 400, 'the check waits for the X-ray'); await new Promise(r => setTimeout(r, 25)); }
+    fs.writeFileSync(at('measured'), '');
+    return {};
+  };
+  const about = { projectDir: at('project'), doc: {}, args: { rulebook: at('book.json') }, answers: new Map([['blocks', { ok: true, message: 'passed' }]]), xray,
+    gate: () => ({ verdict: 'PASS', failed: [], warned: [], checks: [] }) };
+  assert.deepEqual((await finalGates({ video: at('final.mp4') }, about)).gate.checks, ['FAIL rule:beside: exit 1: a private name']);
+  await assert.rejects(finalGates({ video: at('final.mp4') }, { ...about, xray: async () => { fs.writeFileSync(at('measured'), ''); throw new Error('no numpy'); } }), /no numpy/);
+});
+
 /** A fake clock and file: `sizes` is what each poll reads, `probes` what each probe does. */
 function harness({ sizes = () => 1000, probes }) {
   let t = 0, polls = 0, probed = 0;

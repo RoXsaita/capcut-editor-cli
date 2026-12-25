@@ -78,19 +78,26 @@ export async function ending(work, end) {
 }
 
 /**
- * Run a program beside other work. It gets no input, it ends when this process ends, and `timeoutMs`
- * counts only while the Mac is awake. Never rejects: { status, signal, stdout, stderr, error }. That is
- * `run`, for a caller who has to know in the middle what the program has said so far.
+ * Run a program beside other work. It ends when this process ends, and `timeoutMs` counts only while the
+ * Mac is awake. `input` is an open file; without one it gets no input. Never rejects: { status, signal,
+ * stdout, stderr, error }. That is `run`, for a caller who has to know in the middle what it has said so far.
  */
-export function runAside(command, args, { timeoutMs, env, run = {} } = {}) {
-  const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'pipe'] }), until = awakeNow() + timeoutMs;
-  Object.assign(run, { stdout: '', stderr: '', error: null });
-  for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', data => { run[name] += data; });
+export async function runAside(command, args, { timeoutMs, env, input = 'ignore', run = {} } = {}) {
+  const failed = (code, how) => { run.error ||= Object.assign(new Error(`${path.basename(command)} ${how}`), { code }); };
+  let child, until = awakeNow() + timeoutMs;
+  Object.assign(run, { status: null, signal: null, stdout: '', stderr: '', error: null });
+  try { child = spawn(command, args, { env, stdio: [input, 'pipe', 'pipe'] }); }
+  catch (error) { return Object.assign(run, { error }); }          // a script without "#!", or a program for another processor
+  for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', data => {
+    if (run.error) return;
+    run[name] += data;
+    if (run[name].length > 64 * 2 ** 20) { failed('ENOBUFS', 'printed more than 64 MB'); until = 0; }
+  });
   child.on('error', error => { run.error ||= error; });
   const limit = setInterval(() => {
     const over = awakeNow() - until;
     if (over < 0) return;
-    run.error ||= Object.assign(new Error(`${path.basename(command)} did not end within ${timeoutMs / 1000} s`), { code: 'ETIMEDOUT' });
+    failed('ETIMEDOUT', `did not end within ${timeoutMs / 1000} s`);
     child.stdout.destroy(); child.stderr.destroy();        // a program it started itself can hold them open
     child.kill(over < 2000 ? 'SIGTERM' : 'SIGKILL');
   }, 250);

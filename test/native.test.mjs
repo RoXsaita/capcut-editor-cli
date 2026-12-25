@@ -14,7 +14,7 @@ process.env.CAPCUTCTL_STATE_DIR = state;
 const { awakeNow, bridge, bridgeBinary, runAside } = await import('../src/native.mjs');
 const { againAfterLock, waitForStagedExport } = await import('../src/export.mjs');
 const { macReady, withExportTurn } = await import('../src/export-guard.mjs');
-const { blockingFailures } = await import('../src/rulebook.mjs');
+const { askChecks } = await import('../src/rulebook.mjs');
 
 let count = 0;
 const script = body => { const file = path.join(dir, `bridge-${++count}`); fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return file; };
@@ -34,7 +34,7 @@ test('an hour with the lid closed counts for nothing, in every limit of an expor
   soon();
   assert.equal(await run('sleep 0.7; echo done', { timeoutMs: limit * 1000 }), 'done\n');
   soon();
-  assert.deepEqual(await blockingFailures('/x.mp4', { rulebook: { checks: [{ id: 'slow', on: 'export', blocks: true, timeoutSeconds: limit, run: ['sleep', '0.7'] }] } }), []);
+  assert.equal((await askChecks([{ id: 'slow', timeoutSeconds: limit, run: ['sleep', '0.7'] }], { doc: {} })).get('slow').ok, true);
   let polls = 0;
   assert.equal(await waitForStagedExport('/x.mp4', 3, { timeoutMs: limit * 1000, intervalMs: 1, size: () => { if (++polls === 5) sleep(); return polls < 9 ? 0 : 7; },
     probe: () => video, look: () => assert.fail('it gave up') }), video);
@@ -65,6 +65,8 @@ test('a bridge that hangs is stopped, also one that does not hear the first sign
   await assert.rejects(run('exec sleep 60', { timeoutMs: 300 }), { code: 'EXPORT_BRIDGE_FAILED', message: /did not end within 0\.3 s/ });
   const { error, signal } = await runAside('sh', ['-c', 'trap "" TERM; sleep 60 & wait; sleep 60'], { timeoutMs: 300 });
   assert.deepEqual([error.code, signal], ['ETIMEDOUT', 'SIGKILL']);
+  const loud = await runAside('yes', [], { timeoutMs: 15_000 });
+  assert.deepEqual([loud.error.code, loud.stdout.length < 2 ** 27], ['ENOBUFS', true], 'one that prints without end too');
 });
 
 /** A program that waits for a bridge inside two `ending`s, as an export does. */

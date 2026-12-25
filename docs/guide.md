@@ -427,8 +427,10 @@ One call does the whole job, so there is nothing to open, wait for or retry arou
    keys go to CapCut alone, so you can go on working. Only when CapCut ignores them it comes to the
    front, for about 10 seconds and after a notice on the screen (`quiet: false` in the result).
 3. **After the render** it ends the CapCut it opened, decodes every frame, runs your blocking
-   rulebook checks, and only then gives the file the name you asked for. `timings` in the result
-   says where the seconds went.
+   rulebook checks, and only then gives the file the name you asked for.
+4. **Then**, unless you say `--no-gate`, the X-ray measures the film while your other rulebook checks
+   read it, and the gate puts all the answers together. `timings` in the result says where the time
+   went, in milliseconds.
 
 | Exit | Meaning | What to do |
 |---|---|---|
@@ -441,8 +443,8 @@ One call does the whole job, so there is nothing to open, wait for or retry arou
 | 6 | `EXPORT_BLOCKED`: a rulebook check refused the film | fix the edit; exporting it again gives the same answer |
 | 6 | `EXPORT_NOT_OFFERED`, `EXPORT_WINDOW_IN_WAY`: CapCut shows a window of its own that only a person can answer | open the project in CapCut, answer that window, close CapCut |
 
-Until every check is done, the film is called `capcutctl-unchecked-….mp4`: never post a file with that
-name. After an error it stays in CapCut's export folder, and the message says where. The next export
+The film gets its name when it has been played to its end and the checks that can refuse it have
+answered. Until then it is called `capcutctl-unchecked-….mp4`: never post a file with that name. After an error it stays in CapCut's export folder, and the message says where. The next export
 removes the ones that are older than a day.
 
 An export never ends a CapCut that you opened. A CapCut that you are in when the export ends stays open
