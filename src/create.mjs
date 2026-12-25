@@ -6,8 +6,9 @@ import path from 'node:path';
 import {
   CapcutError, DEFAULT_ROOT, LIVE_FILE_NAMES, PRESET_PARK_GAP_US, activeStage, assertCapcutClosed,
   clone, copyTree, listProjects, loadPreset, readJson, resolveProject, stableJson, uuid, localizeMedia,
-  requireBinary
+  requireBinary, withProjectLock
 } from './core.mjs';
+import { STATE_DIR } from './export-guard.mjs';
 import { assertOrigin, stampOrigin } from './origin.mjs';
 import { annotateMediaSource } from './add.mjs';
 import { cloneDraft } from './stage.mjs';
@@ -329,33 +330,79 @@ function addScenes(doc, mediaPath, probe, scenes, ids, templates = {}, context =
   return doc.tracks.length - 1;
 }
 
-export function registerDraft(root, projectDir, name, draftId, durationUs) {
+/** CapCut's list of projects, or null when this drafts folder has none. */
+function readLibrary(root) {
   const file = path.join(root, 'root_meta_info.json');
-  if (!fs.existsSync(file)) return { registered: false };
+  if (!fs.existsSync(file)) return null;
   const meta = readJson(file);
-  const store = meta.all_draft_store || [];
-  const now = Date.now() * 1000;
-  const template = store.find(e => e.draft_fold_path?.endsWith(path.sep + DEFAULT_TEMPLATE)) || store[0] || {};
-  const entry = {
-    ...clone(template),
-    draft_name: name,
-    draft_fold_path: projectDir,
-    draft_root_path: root,
-    draft_id: draftId,
-    draft_cover: path.join(projectDir, 'draft_cover.jpg'),
-    draft_json_file: path.join(projectDir, 'draft_info.json'),
-    tm_duration: durationUs,
-    tm_draft_create: now,
-    tm_draft_modified: now,
-    tm_draft_removed: 0
-  };
-  meta.all_draft_store = store.filter(e => e.draft_fold_path !== projectDir).concat([entry]);
-  fs.copyFileSync(file, `${file}.bak_capcutctl`);
-  const staged = `${file}.capcutctl-staged`;
-  fs.writeFileSync(staged, stableJson(meta));
-  readJson(staged);
-  fs.renameSync(staged, file);
-  return { registered: true };
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta) || (meta.all_draft_store != null && !Array.isArray(meta.all_draft_store))) {
+    throw new CapcutError('Invalid draft registry.', { code: 'INVALID_REGISTRY' });
+  }
+  meta.all_draft_store ||= [];
+  return meta;
+}
+
+/** Put a changed list in place; the one before it stays as .bak_capcutctl. */
+function writeLibrary(root, meta) {
+  const file = path.join(root, 'root_meta_info.json'), staged = `${file}.capcutctl-staged`;
+  const fd = fs.openSync(staged, 'w');
+  try {
+    try { fs.writeFileSync(fd, stableJson(meta)); } finally { fs.closeSync(fd); }
+    readJson(staged);
+    fs.copyFileSync(file, `${file}.bak_capcutctl`);
+    fs.renameSync(staged, file);
+  } finally { fs.rmSync(staged, { force: true }); }
+}
+
+/**
+ * Read, change and write the list, one command at a time on this Mac. Several `new` that waited for the same
+ * export wake up together, and a project that another one overwrote is not in CapCut's list.
+ */
+const withLibrary = work => withProjectLock(STATE_DIR(), work);
+
+/** Drop every entry of `projectDir` from the list; returns how many there were. */
+function dropEntries(meta, projectDir) {
+  const before = meta?.all_draft_store.length || 0;
+  if (meta) meta.all_draft_store = meta.all_draft_store.filter(e => path.resolve(e.draft_fold_path || '') !== path.resolve(projectDir));
+  return before - (meta?.all_draft_store.length || 0);
+}
+
+export function registerDraft(root, projectDir, name, draftId, durationUs) {
+  return withLibrary(() => {
+    const meta = readLibrary(root);
+    if (!meta) return { registered: false };
+    const store = meta.all_draft_store;
+    const now = Date.now() * 1000;
+    const template = store.find(e => e.draft_fold_path?.endsWith(path.sep + DEFAULT_TEMPLATE)) || store[0] || {};
+    dropEntries(meta, projectDir);
+    meta.all_draft_store.push({
+      ...clone(template),
+      draft_name: name,
+      draft_fold_path: projectDir,
+      draft_root_path: root,
+      draft_id: draftId,
+      draft_cover: path.join(projectDir, 'draft_cover.jpg'),
+      draft_json_file: path.join(projectDir, 'draft_info.json'),
+      tm_duration: durationUs,
+      tm_draft_create: now,
+      tm_draft_modified: now,
+      tm_draft_removed: 0
+    });
+    writeLibrary(root, meta);
+    return { registered: true };
+  });
+}
+
+/**
+ * Undo registerDraft: drop `projectDir`'s library entry (the folder is the caller's business).
+ * For a copy that failed after it was registered, so CapCut never lists a draft with no folder.
+ */
+export function unregisterDraft(root, projectDir) {
+  return withLibrary(() => {
+    const meta = readLibrary(root), unregistered = dropEntries(meta, projectDir);
+    if (unregistered) writeLibrary(root, meta);
+    return { unregistered };
+  });
 }
 
 export function createProject(name, options = {}) {
@@ -575,36 +622,6 @@ function finishCreate(projectDir, { name, root, templateDir, options, probe, sce
   };
 }
 
-/** CapCut's draft library with every entry for `projectDir` dropped (nothing written). */
-function registryWithout(registry, projectDir) {
-  if (!fs.existsSync(registry)) return { meta: null, removedEntries: 0 };
-  const meta = readJson(registry);
-  if (!meta || typeof meta !== 'object' || Array.isArray(meta)
-      || (meta.all_draft_store != null && !Array.isArray(meta.all_draft_store))) {
-    throw new CapcutError('Invalid draft registry.', { code: 'INVALID_REGISTRY' });
-  }
-  const before = (meta.all_draft_store || []).length;
-  meta.all_draft_store = (meta.all_draft_store || [])
-    .filter(e => path.resolve(e.draft_fold_path || '') !== path.resolve(projectDir));
-  return { meta, removedEntries: before - meta.all_draft_store.length };
-}
-
-/**
- * Undo registerDraft: drop `projectDir`'s library entry (the folder is the caller's business).
- * For a copy that failed after it was registered, so CapCut never lists a draft with no folder.
- */
-export function unregisterDraft(root, projectDir) {
-  const registry = path.join(root, 'root_meta_info.json');
-  const { meta, removedEntries } = registryWithout(registry, projectDir);
-  if (!removedEntries) return { unregistered: 0 };
-  fs.copyFileSync(registry, `${registry}.bak_capcutctl`);
-  const staged = `${registry}.capcutctl-staged`;
-  fs.writeFileSync(staged, stableJson(meta));
-  readJson(staged);
-  fs.renameSync(staged, registry);
-  return { unregistered: removedEntries };
-}
-
 /**
  * Delete a draft the way CapCut does: move it to .recycle_bin and drop its registry
  * entry. Doing this by hand means `rm -rf` plus a hand-edited root_meta_info.json —
@@ -623,34 +640,22 @@ export function removeProject(name, options = {}) {
   let dest = path.join(bin, label);
   for (let n = 2; fs.existsSync(dest); n++) dest = path.join(bin, `${label} (${n})`);
 
-  const registry = path.join(root, 'root_meta_info.json');
-  const { meta, removedEntries } = registryWithout(registry, projectDir);
-  if (!options.dryRun) {
+  const removedEntries = options.dryRun ? dropEntries(readLibrary(root), projectDir) : withLibrary(() => {
+    // Read before anything moves: with a broken list, nothing is removed.
+    const meta = readLibrary(root), dropped = dropEntries(meta, projectDir);
     fs.mkdirSync(bin, { recursive: true });
     fs.renameSync(projectDir, dest);
-    const staged = `${registry}.capcutctl-staged`;
-    let stagedCreated = false;
-    try {
-      if (removedEntries) {
-        fs.copyFileSync(registry, `${registry}.bak_capcutctl`);
-        const fd = fs.openSync(staged, 'wx');
-        stagedCreated = true;
-        try { fs.writeFileSync(fd, stableJson(meta)); }
-        finally { fs.closeSync(fd); }
-        readJson(staged);
-        fs.renameSync(staged, registry);
-      }
-    } catch (error) {
+    try { if (dropped) writeLibrary(root, meta); }
+    catch (error) {
       try { fs.renameSync(dest, projectDir); }
       catch (rollbackError) {
         throw new CapcutError(`Registry update failed; draft remains at ${dest}: ${rollbackError.message}`,
           { code: 'REMOVE_ROLLBACK_FAILED', details: { cause: error.message, recycled: dest } });
       }
       throw error;
-    } finally {
-      if (stagedCreated && fs.existsSync(staged)) fs.unlinkSync(staged);
     }
-  }
+    return dropped;
+  });
   return { removed: projectDir, recycled: dest, registryEntriesRemoved: removedEntries,
            dryRun: Boolean(options.dryRun), restore: `mv "${dest}" "${projectDir}"` };
 }

@@ -784,6 +784,10 @@ test('layout screen validates new media bounds and fills a missing stored durati
   const added = short.materials.videos.find(m => m.path === media).id;
   const [clip] = short.tracks.flatMap(t => t.segments).filter(s => s.material_id === added);
   assert.deepEqual([clip.source_timerange.duration, clip.target_timerange.duration], [1_999_600, 2_000_000]);
+  // The command line reads the length before the operation does, with the same millisecond of room.
+  const typed = mediaDuration => buildScreenLayoutSpec({ media, at: 0, duration: 2, width: 720, height: 1050, mediaDuration });
+  assert.equal(typed(1_999_600).operations.length, 1);
+  assert.throws(() => typed(1_990_000), { code: 'BAD_SOURCE_WINDOW' });
 });
 
 test('layout screen is idempotent and buildLayoutSpec exposes the wiring operation', () => withPlate(() => {

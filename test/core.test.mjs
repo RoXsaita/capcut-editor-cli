@@ -1425,6 +1425,18 @@ test('dedupe merges loosely only media copies; speeds and texts must be byte-ide
   assert.equal(validateDocument(doc, { checkFiles: false }).filter(item => item.code === 'CONFLICTING_MATERIAL_ID').length, 2);
 });
 
+test('a write that waits for an export holds the project: a second one is refused, not mixed in', () => {
+  const fx = fixture(), mute = volume => ({ version: 1, operations: [{ op: 'segment.patch', selector: { id: 'SEGMENT-ONE' }, set: { volume } }] });
+  // The look at CapCut stands for the wait: what the first command picked must still be true after it.
+  let other = 'done';
+  const processProbe = () => {
+    try { applySpec(fx.project, mute(0.2), { forceRunning: true }); } catch (error) { other = error.code; }
+    return { running: false, verified: true, pids: [] };
+  };
+  applySpec(fx.project, mute(0.1), { processProbe });
+  assert.equal(other, 'LOCKED');
+});
+
 test('an edit after a CapCut save merges the media it repeated, and still refuses a real conflict', () => {
   const fx = fixture({ drift: false });
   const patch = { version: 1, operations: [{ op: 'timeline.set', duration: 5_000_000 }] };
@@ -1439,6 +1451,8 @@ test('an edit after a CapCut save merges the media it repeated, and still refuse
     assert.ok(doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
     applySpec(fx.project, patch, { forceRunning: true });
     assert.ok(!doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'), JSON.stringify(noise));
+    const kept = Object.values(readJson(path.join(fx.project, 'draft_info.json')).materials).flat().filter(m => m?.id === media.id);
+    assert.deepEqual(kept.map(m => m.duration), [noise.duration || media.duration], 'one entry, with the longer duration: a clip may run to its end');
   }
   // Each of these is an edit that somebody made to one of the two: choosing for them loses it without a word.
   for (const change of [{ width: 1, height: 1 }, { crop: { upper_left_x: 0.2 } }, { reverse_path: '/x/reversed.mp4' }, { stable: { stable_level: 2 } },

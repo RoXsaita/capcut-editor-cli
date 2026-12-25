@@ -1,9 +1,11 @@
 import './helpers/sfx-fixture.mjs';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 import { applySpec, doctor, readJson, stableJson } from '../src/core.mjs';
 import { normalizeHook, readHook, runVariant } from '../src/variant.mjs';
@@ -14,6 +16,7 @@ import { buildProject } from './helpers/polish-project.mjs';
 // Every write is tested as if CapCut were open (npm test sets CAPCUTCTL_ASSUME_RUNNING=1).
 const apply = (dir, spec) => applySpec(dir, spec, { forceRunning: true });
 
+const execFileAsync = promisify(execFile);
 const CLOSED = () => ({ running: false, verified: true, pids: [] });
 const MIRRORS = ['draft_info.json', 'draft_info.json.bak', 'template-2.tmp'];
 
@@ -235,6 +238,18 @@ test('unregisterDraft removes exactly that draft\'s entry', () => {
   assert.deepEqual(unregisterDraft(fx.root, other), { unregistered: 1 });
   assert.deepEqual(readJson(path.join(fx.root, 'root_meta_info.json')).all_draft_store.map(e => e.draft_fold_path), [fx.project]);
   assert.deepEqual(unregisterDraft(fx.root, other), { unregistered: 0 });
+});
+
+test('projects that are registered at the same moment all stay in the library', async () => {
+  const fx = signedOff(), names = ['A', 'B', 'C', 'D', 'E', 'F'], file = path.join(fx.root, 'root_meta_info.json');
+  // Big enough that reading and writing it takes a while, as in a real library.
+  const old = Array.from({ length: 5000 }, (_, i) => ({ draft_fold_path: path.join(fx.root, `old ${i}`), draft_name: 'x'.repeat(200) }));
+  fs.writeFileSync(file, stableJson({ all_draft_store: old }));
+  const at = Date.now() + 1000, module = new URL('../src/create.mjs', import.meta.url).href;
+  await Promise.all(names.map(name => execFileAsync(process.execPath, ['--input-type=module', '-e',
+    `const { registerDraft } = await import(${JSON.stringify(module)}); while (Date.now() < ${at});
+     registerDraft(${JSON.stringify(fx.root)}, ${JSON.stringify(path.join(fx.root, name))}, ${JSON.stringify(name)}, 'ID', 1);`])));
+  assert.deepEqual(readJson(file).all_draft_store.slice(old.length).map(e => e.draft_name).sort(), names);
 });
 
 test('variant refuses an --opening that is not a cut, and a hook past the end of the take', async () => {

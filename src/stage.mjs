@@ -22,7 +22,7 @@ import path from 'node:path';
 
 import {
   CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, assertCapcutClosed, commitProjectFiles, copyTree, isStageDir,
-  managedFile, readJson, repairProject, sha256, stableJson,
+  managedFile, readJson, repairProject, sha256, stableJson, withProjectLock,
 } from './core.mjs';
 
 const BIG_FILE = 8 * 1024 * 1024;
@@ -234,8 +234,17 @@ function conflictError(plan) {
 /** The swap: the one step of a staged edit that needs CapCut closed. */
 export function commitStage(liveDir, { dryRun = false, forceRunning = false, processProbe = null, backup = true } = {}) {
   liveDir = path.resolve(liveDir);
+  if (dryRun) return swapStage(liveDir, { dryRun });
+  // What can only be refused is refused now, not after the wait.
+  const early = stagePlan(liveDir);
+  if (early.conflicts.length) throw conflictError(early);
   // Wait for a running export before the copy is read: an edit made during the wait belongs to this swap.
-  if (!dryRun) assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
+  assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
+  // From reading the copy to deleting it, nobody else writes to it: that edit would say "done" and be gone.
+  return withProjectLock(readMarker(liveDir).stage, () => swapStage(liveDir, { forceRunning, processProbe, backup }));
+}
+
+function swapStage(liveDir, { dryRun = false, forceRunning = false, processProbe = null, backup = true } = {}) {
   const plan = stagePlan(liveDir);
   const writes = [...plan.changed, ...plan.added].sort().map(rel => {
     const source = path.join(plan.stage, rel);

@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { CapcutError, allSegments, capcutProcess, capcutStatus, closeCapcut, isCapCutCachePath, managedFile, resolveMediaPath } from './core.mjs';
 
-const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
+export const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
 const lockFile = () => path.join(STATE_DIR(), 'export.lock');
 const ownerFile = () => path.join(STATE_DIR(), 'opened-capcut.json');
 const VIDEO_EXT = /\.(mp4|mov|m4v|mkv|webm|avi)$/i;

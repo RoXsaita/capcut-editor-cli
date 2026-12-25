@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import test from 'node:test';
 
@@ -22,6 +23,12 @@ test('no unexpected CAPCUTCTL_* variable reaches the suite', () => {
   const extra = Object.keys(process.env).filter(key => key.startsWith('CAPCUTCTL_') && !ALLOWED.has(key));
   assert.deepEqual(extra, [], 'test/run.mjs allowlists the environment; these leaked in');
   assert.equal(process.env.CAPCUTCTL_ASSUME_RUNNING, '1', 'every write must be tested as if CapCut were open');
+});
+
+test('--as-linux: every Node process takes this machine for the Linux one that CI uses', async () => {
+  const { linuxEnv } = await import('./run.mjs');
+  const env = { ...process.env, ...linuxEnv(null) };
+  assert.equal(execFileSync(process.execPath, ['-p', 'process.platform'], { env, encoding: 'utf8' }).trim(), 'linux');
 });
 
 test('the runner keeps `--flag value` pairs together instead of running the value as a file', async () => {
