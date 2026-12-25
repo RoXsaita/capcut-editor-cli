@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-guard-'));
 process.env.CAPCUTCTL_STATE_DIR = state;
@@ -12,7 +12,7 @@ const { assertNoExportRunning, buildProblem, closeOwnCapcut, exportProblems, fir
 const { DEFAULT_ROOT, assertCapcutClosed, sleepSync } = await import('../src/core.mjs');
 const { againAfterLock, stageNative } = await import('../src/export.mjs');
 const quiet = { sleep: async () => {}, note: () => {} };
-const LOCK = path.join(state, 'export.lock'), OWNER = path.join(state, 'opened-capcut.json');
+const LOCK = path.join(state, 'export.lock'), OWNER = path.join(state, 'opened-capcut.json'), SHORT = path.join(state, '.capcutctl', 'write.lock');
 
 /** A fake Mac: which CapCut runs, since when, and whether it obeys a quit. */
 function mac({ pid = null, obeysQuit = false } = {}) {
@@ -187,6 +187,10 @@ test('a project without clips, or whose last build failed, is not exported', () 
   fs.writeFileSync(draft, fs.readFileSync(draft, 'utf8').replaceAll(dir, real));
   noteBuild(real, new Error('x'));
   assert.equal(buildProblem(link).code, 'EXPORT_BUILD_FAILED', 'the project is the same, however its path is typed');
+  const typed = path.join(path.dirname(real), path.basename(real).toUpperCase());
+  noteBuild(real, new Error('x'));
+  fs.writeFileSync(draft, fs.readFileSync(draft, 'utf8').replaceAll(real, typed));
+  assert.equal(buildProblem(real).code, 'EXPORT_BUILD_FAILED', 'also when a command wrote the path in the letters that it got');
   fs.appendFileSync(path.join(dir, 'draft_info.json'), ' ');
   assert.equal(buildProblem(dir), null, 'and so does any later change');
 });
@@ -207,7 +211,7 @@ test('a project that a build changes right now, or whose build was killed, is no
     fs.writeFileSync(note, JSON.stringify({ ...written, ...dead }));
     const killed = buildProblem(dir);
     assert.equal(killed.code, 'EXPORT_BUILD_FAILED');
-    assert.match(killed.message, /stopped in the middle .*Build again, or export it as it is with --as-is/);
+    assert.match(killed.message, /did not end .*it was stopped, or it still runs in a sandbox.*Build again, or export it as it is with --as-is/);
     assert.equal(buildProblem(dir, true), null);
   }
   noteBuild(dir);
@@ -490,25 +494,78 @@ test('a lock taken by another waiter in the meantime is handed back, not stolen'
   fs.unlinkSync(LOCK);
 });
 
+test('a waiting export waits as long as it was told, also when a dead lock cannot be taken away at once', async () => {
+  // A command that died in the first moment left the short lock empty, so nobody knows if it still works.
+  fs.mkdirSync(path.dirname(SHORT), { recursive: true });
+  fs.writeFileSync(SHORT, '');
+  const dead = JSON.stringify({ pid: 901, started: 'long ago', project: 'Dead' }), started = pid => (pid === process.pid ? 'me' : null), notes = [];
+  fs.writeFileSync(LOCK, dead);
+  await assert.rejects(withExportTurn('A', async () => {}, { ...quiet, started, waitSeconds: 0 }),
+    error => error.code === 'EXPORT_BUSY' && error.details.project === 'Dead' && error.details.lock.includes(SHORT));
+  assert.equal(fs.readFileSync(LOCK, 'utf8'), dead);
+  const turn = withExportTurn('A', async () => 'my turn', { started, note: text => notes.push(text), sleep: async () => fs.rmSync(SHORT) });
+  assert.equal(await turn, 'my turn');
+  assert.deepEqual(notes, ['waiting for the export of "Dead" to finish']);
+});
+
+test('what is in the place of the lock: a link that leads nowhere goes away, a file that nobody can read stays', () => {
+  const started = () => null;
+  fs.symlinkSync(path.join(state, 'gone'), LOCK);
+  assert.equal(retireDeadLock({ started }), null);
+  assert.equal(fs.lstatSync(LOCK, { throwIfNoEntry: false }), undefined);
+  fs.writeFileSync(LOCK, '{}', { mode: 0o000 });
+  assert.throws(() => retireDeadLock({ started }), { code: 'EACCES' }, 'no lock at all would be a wait at full speed');
+  fs.rmSync(LOCK);
+});
+
+test('a sandbox starts no `ps`: an export is not dead because nobody can look', () => {
+  const alive = JSON.stringify({ pid: process.pid, started: processStart(process.pid), project: 'Alive' }), { PATH } = process.env;
+  const { dir } = project();
+  fs.writeFileSync(LOCK, alive);
+  assert.equal(processStart(spawnSync('true').pid), null, 'a program that ended');
+  process.env.PATH = state;
+  try {
+    noteBuild(dir, null, { running: true });
+    assert.equal(buildProblem(dir).code, 'EXPORT_BUILD_FAILED', 'a build works there, and no export takes its half-written project');
+    assert.throws(() => processStart(process.pid), { code: 'PROCESS_LIST_REFUSED' });
+    assert.throws(() => retireDeadLock(), { code: 'PROCESS_LIST_REFUSED' });
+    assert.equal(fs.readFileSync(LOCK, 'utf8'), alive);
+    fs.writeFileSync(LOCK, alive.replace(process.pid, process.ppid));
+    assert.equal(runningExport({ status: () => ({ pids: [] }) }), null, 'an open CapCut then refuses the write');
+    assert.throws(() => assertNoExportRunning(), { code: 'PROCESS_LIST_REFUSED' }, 'and nobody closes a CapCut that may be in an export');
+  } finally { process.env.PATH = PATH; }
+  fs.rmSync(LOCK);
+});
+
+test('a full Mac that starts no `ps` for a moment is asked again, a sandbox is not', () => {
+  const failing = (code, times) => () => { if (times-- > 0) throw Object.assign(new Error(code), { code }); return 'then\n'; };
+  for (const code of ['EAGAIN', 'ENOMEM']) assert.equal(processStart(1, { ask: failing(code, 2) }), 'then', 'one such moment ended an export, and its film was lost');
+  assert.throws(() => processStart(1, { ask: failing('EAGAIN', 9), tries: 1 }), { code: 'PROCESS_LIST_REFUSED' });
+  assert.throws(() => processStart(1, { ask: failing('EPERM', 1) }), { code: 'PROCESS_LIST_REFUSED' });
+});
+
 test('the lock of a living export never leaves its place: a third waiter would take a turn beside it', () => {
   const winner = JSON.stringify({ pid: 900, started: 'alive', project: 'Winner' }), kept = {};
   const started = pid => {
     if (pid === 901) fs.writeFileSync(LOCK, winner);      // the first waiter has its turn while we still ask about the dead one
     return pid === 900 ? 'alive' : null;
   };
-  let away = false;
+  let away = null;      // at the moment when the lock leaves its place: is the short lock ours?
   fs.writeFileSync(LOCK, JSON.stringify({ pid: 901, started: 'long ago', project: 'Dead' }));
   for (const name of ['renameSync', 'unlinkSync', 'rmSync']) {
     kept[name] = fs[name];
-    fs[name] = (...args) => { const result = kept[name](...args); away ||= !fs.existsSync(LOCK); return result; };
+    fs[name] = (...args) => { const result = kept[name](...args); if (!fs.existsSync(LOCK)) away ??= fs.existsSync(SHORT); return result; };
   }
-  try { assert.equal(retireDeadLock({ started }), null); } finally { Object.assign(fs, kept); }
-  assert.equal(away, false);
-  assert.equal(fs.readFileSync(LOCK, 'utf8'), winner);
-  assert.equal(retireDeadLock({ started }).project, 'Winner');
-  fs.writeFileSync(LOCK, '{"pid":');
-  assert.equal(retireDeadLock({ started }), null);
+  try {
+    assert.equal(retireDeadLock({ started }), null);
+    assert.equal(away, null);
+    assert.equal(fs.readFileSync(LOCK, 'utf8'), winner);
+    assert.equal(retireDeadLock({ started }).project, 'Winner');
+    fs.writeFileSync(LOCK, '{"pid":');
+    assert.equal(retireDeadLock({ started }), null);
+  } finally { Object.assign(fs, kept); }
   assert.equal(fs.existsSync(LOCK), false, 'half a file is the lock of nobody');
+  assert.equal(away, true, 'two that take it away at the same time could take the lock of a third one');
 });
 
 test('a CapCut that survives both the quit and the signal is reported open, without throwing', () => {

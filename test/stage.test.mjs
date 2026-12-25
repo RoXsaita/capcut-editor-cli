@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 
 import { applySpec, doctor, listSnapshots, loadWorkingDoc, readJson, repairProject, resolveProject, restoreProjectSnapshot, stableJson } from '../src/core.mjs';
@@ -321,6 +322,46 @@ test('stage: a project renamed while it is staged is told the way back', () => {
   fs.rmSync(fx.project, { recursive: true });
   fs.renameSync(renamed, fx.project);
   assert.equal(resolveProject('Hook Edit', fx.root), stage);
+});
+
+test('stage: projects that had one name, one after the other, each keep their own staged copy', () => {
+  const fx = fixture(), start = () => startStage(fx.project, { root: fx.stages, repair: false }).stage;
+  const volume = dir => segment(live(dir), 'POP-1').volume, edit = (dir, set) => applySpec(dir, patch('POP-1', { volume: set }), { processProbe: CLOSED });
+  const place = start(), aside = n => `${place}.old${n > 1 ? `-${n}` : ''}`;
+  edit(place, 0.1);
+  for (const n of [1, 2, 3]) {      // the line of the message is right each time, and never puts one copy inside another
+    fs.renameSync(fx.project, path.join(fx.root, `Take ${n}`));
+    writeDraft(fx.project, fx.doc);
+    let line = null;
+    assert.throws(start, error => { line = /mv .*/.exec(error.message)?.[0]; return error.code === 'STAGE_LEFT' && /give it that name back/.test(error.message); });
+    execFileSync('sh', ['-c', line]);
+    assert.equal(start(), place);
+    edit(place, (n + 1) / 10);
+  }
+  assert.deepEqual([aside(1), aside(2), aside(3), place].map(volume), [0.1, 0.2, 0.3, 0.4]);
+
+  // The first project gets its name back. In the place of its copy is the one of the last project.
+  fs.renameSync(fx.project, path.join(fx.root, 'Take 4'));
+  fs.renameSync(path.join(fx.root, 'Take 1'), fx.project);
+  assert.throws(() => commitStage(fx.project, { processProbe: CLOSED }), error => error.code === 'STAGE_MISMATCH' && /swap the two folders/.test(error.message));
+  assert.equal(volume(fx.project), 0.35, 'nothing of another project is in it');
+  fs.renameSync(place, `${place} last`);
+  fs.renameSync(aside(1), place);
+  assert.equal(commitStage(fx.project, { processProbe: CLOSED }).committed, true);
+  assert.equal(volume(fx.project), 0.1);
+});
+
+test('stage: a commit whose undo history cannot be carried puts the copy aside, so the next start works', () => {
+  const fx = fixture(), { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  applySpec(stage, patch('POP-1', { volume: 0.5 }), { processProbe: CLOSED });
+  const broken = path.join('.capcutctl', 'history', 'broken', 'manifest.json');
+  fs.mkdirSync(path.dirname(path.join(stage, broken)), { recursive: true });
+  fs.writeFileSync(path.join(stage, broken), '{');
+  const done = commitStage(fx.project, { processProbe: CLOSED });
+  assert.equal(segment(live(fx.project), 'POP-1').volume, 0.5);
+  assert.ok(done.historyCarried.error);
+  assert.ok(fs.existsSync(path.join(done.historyCarried.stage, broken)), 'the answer names the folder that has the history');
+  assert.equal(startStage(fx.project, { root: fx.stages, repair: false }).stage, stage);
 });
 
 test('a draft with a link inside a folder of capcutctl is refused before anything is written', () => {

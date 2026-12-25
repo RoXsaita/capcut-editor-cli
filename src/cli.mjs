@@ -1425,16 +1425,17 @@ export async function main(argv, dependencies = {}) {
   }
   if (command === 'close') {
     const { assertNoExportRunning, closeOwnCapcut, retireDeadLock } = await import('./export-guard.mjs');
-    try { retireDeadLock(); } catch { /* then the lock stays: that is no reason not to close */ }
+    let lock;                                      // why the lock of a dead export stays: that is no reason not to close
+    try { lock = retireDeadLock()?.lock; } catch (error) { lock = error.message; }
     assertNoExportRunning();
     try {
       // A CapCut that an export started and left behind is ours to end; any other only gets a quit request.
       const own = closeOwnCapcut();
       if (own.ours) {
         if (!own.closed) process.exitCode = 2;
-        return print({ wasRunning: true, closed: own.closed, reason: own.closed ? 'closed' : 'timeout', startedByExport: true }, true);
+        return print({ wasRunning: true, closed: own.closed, reason: own.closed ? 'closed' : 'timeout', startedByExport: true, lock }, true);
       }
-      return print(closeCapcut({ timeoutMs: args.timeout ? Number(args.timeout) : 25000 }), true);
+      return print({ ...closeCapcut({ timeoutMs: args.timeout ? Number(args.timeout) : 25000 }), lock }, true);
     } catch (error) {
       if (!args.json) throw error;
       const payload = statusPayload(capcutStatus({ root }), { waitForClose: true });

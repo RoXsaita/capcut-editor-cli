@@ -116,7 +116,7 @@ func play(_ name: String, quiet: Bool, _ set: (PretendMac) -> Void, _ work: (Pre
         play("in front: CapCut has to come forward, twice", quiet: false, { $0.inFront = [false, true, true, true, false, true] }) { mac, node in click(mac, node) && mac.tap(.escape, command: false) }
         play("in front: he keeps the front", quiet: false, { _ in }, click)
         play("in front: somebody records the screen", quiet: false, { $0.recorded = true }, click)
-        play("in front: the end", quiet: false, { $0.inFront = [false, true] }) { mac, _ in mac.tap(.tab, command: false) && { mac.finish(); return true }() }
+        play("in front: the end, and his app does not come", quiet: false, { $0.inFront = [false, true] }) { mac, _ in mac.tap(.tab, command: false) && { mac.finish(); return true }() }
         play("in front: the end, and macOS needs a moment", quiet: false, { $0.inFront = [false, true, true, true, false] }) { mac, _ in mac.tap(.tab, command: false) && { mac.finish(); return mac.frontApp() == PretendMac.user }() }
         play("in front: the end, and he is in his app", quiet: false, { $0.inFront = [false, true, false] }) { mac, _ in mac.tap(.tab, command: false) && { mac.finish(); return true }() }
     }

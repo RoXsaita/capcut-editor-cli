@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { stageDirFor } from '../src/stage.mjs';
 import { writeCliProject } from './helpers/cli-project.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -60,6 +61,7 @@ test('a run that ends badly leaves one line with its kind; a good run leaves non
     [['split', ...at, '--at', '1'], { cmd: 'split', kind: 'busy', code: 'CAPCUT_RUNNING', exit: 3 }, /CapCut/],
     [['stage', 'commit', ...at], { cmd: 'stage commit', kind: 'refused', code: 'NO_STAGE', exit: 2 }, /^No active stage for …/],
     [['gate', ...at], { cmd: 'gate', kind: 'verdict', code: undefined, exit: 1 }, null],
+    [['split', ...at, '--segment', 'x'.repeat(40_000)], { cmd: 'split', kind: 'usage', code: 'UNKNOWN_OPTION', exit: 2 }, null],      // too long to search for
     [['init-spec', '--output', path.join(b.home, 'none', 'spec.json')], { cmd: 'init-spec', kind: 'crash', code: 'ENOENT', exit: 1 }, /^no such file or directory, open …$/],
   ];
   for (const [index, [args, expected, message]] of cases.entries()) {
@@ -295,8 +297,8 @@ test('the last 7 days: repeated failures first, with their fix, and how the expo
 });
 
 test('what needs action: the lock of a dead export, an old staged copy, little disk, a crash', async () => {
-  const b = box(), stage = (name, live, startedAt, touched) => {
-    const dir = path.join(b.state, 'stage', name);
+  const b = box(), folder = live => stageDirFor(live, path.join(b.state, 'stage')), stage = (live, startedAt, touched) => {
+    const dir = folder(live);
     fs.mkdirSync(path.join(dir, '.capcutctl'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.capcutctl', 'stage-of.json'), JSON.stringify({ version: 1, live, startedAt }));
     if (fs.existsSync(live)) {
@@ -313,18 +315,26 @@ test('what needs action: the lock of a dead export, an old staged copy, little d
   for (const started of [() => null, () => 'tue']) {      // gone, or its number belongs to another program
     assert.deepEqual(await what({ started }), ['An export of "Demo" died and left its lock. capcutctl close']);
   }
+  assert.deepEqual(await what({ started: () => { throw new Error('ps does not start in a sandbox'); } }), [], 'nobody knows');
   fs.rmSync(path.join(b.state, 'export.lock'));
 
-  stage('new', b.project, ago(1), ago(90));               // a fresh copy keeps the old dates of its files
-  stage('used', b.project, ago(20), ago(2));
+  stage(b.project, ago(1), ago(90));               // a fresh copy keeps the old dates of its files
   fs.mkdirSync(path.join(b.state, 'stage', 'no-note'));
   assert.deepEqual(await what(), []);
-  stage('old', b.project, ago(20), ago(4.5));
-  stage('orphan', path.join(b.drafts, 'gone'), ago(9.5), ago(30));
+  stage(b.project, ago(20), ago(2));               // an old one in use
+  assert.deepEqual(await what(), []);
+  stage(b.project, ago(20), ago(4.5));
+  stage(path.join(b.drafts, 'gone'), ago(9.5), ago(30));
   assert.deepEqual((await what()).sort(), [
-    `Nobody has touched the staged copy of "gone" for 9 days, and no project belongs to it. Only ${path.join(b.state, 'stage', 'orphan')} has its edits. `
+    `Nobody has touched the staged copy of "gone" for 9 days, and no project belongs to it. Only ${folder(path.join(b.drafts, 'gone'))} has its edits. `
       + 'If you renamed the project, give it that name back and the stage works again.',
     'Nobody has touched the staged copy of "project" for 4 days. capcutctl stage commit --project project']);
+  // The project has a newer copy in another folder (CAPCUTCTL_STAGE_DIR): `stage commit` would write that one.
+  const newer = path.join(b.home, 'stages', 'copy'), startedAt = ago(5);
+  fs.cpSync(folder(b.project), newer, { recursive: true });
+  fs.writeFileSync(path.join(newer, '.capcutctl', 'stage-of.json'), JSON.stringify({ version: 1, live: b.project, startedAt }));
+  fs.writeFileSync(path.join(b.project, '.capcutctl', 'stage.json'), JSON.stringify({ version: 1, stage: newer, startedAt }));
+  assert.doesNotMatch((await what()).join('\n'), /stage commit/);
   fs.rmSync(path.join(b.state, 'stage'), { recursive: true });
 
   assert.deepEqual(await what({ statfs: () => ({ bavail: 9.94e6, bsize: 1000 }) }), ['Only 9.9 GB of disk space is free. make room; an export stops below 5 GB']);
@@ -348,7 +358,14 @@ test('the staged copy of a renamed project: the advice brings its edits back, an
   assert.doesNotMatch(told[0], /delete|discard|capcutctl stage/);
   writeCliProject(b.drafts, path.join(b.home, 'take.mp4'), { name: 'Demo' });
   assert.deepEqual(await later(), told, 'a new project with the old name has no part in it');
+  // The new project is staged too, so the first copy is put aside. The advice is about the new one, and only that.
+  const [, from, to] = /mv (\S+) (\S+)$/m.exec(b.cli('stage', 'start', ...at('Demo')).stderr);
+  fs.renameSync(from, to);
+  assert.equal(b.cli('stage', 'start', ...at('Demo')).status, 0);
+  assert.deepEqual(await later(), ['Nobody has touched the staged copy of "Demo" for 5 days. capcutctl stage commit --project Demo']);
+  assert.equal(b.cli('stage', 'discard', ...at('Demo')).status, 0);
   fs.rmSync(b.project, { recursive: true });
+  fs.renameSync(to, from);
 
   fs.renameSync(renamed, b.project);
   assert.equal(b.cli('stage', 'commit', ...at('Demo'), '--force-running').status, 0);
@@ -376,6 +393,15 @@ test('--brief: no line when nothing needs action, else at most 5; a crash one ti
   assert.deepEqual(quiet.brief(machine), [...[3, 4, 5, 6].map(n => `capcutctl add crashed: x is not iterable Fix: repair the tool at src/add.mjs:${n}`),
     'and 2 more: capcutctl preflight'], 'what it says only one time comes first');
   assert.deepEqual(quiet.brief(machine), [lock, ffmpeg], 'never the same five lines each day');
+
+  b.write(...[7, 8, 9, 10, 11, 12].map(crash));      // more places than it has lines: the full report has the rest, and so has the next brief
+  const places = text => [...text.matchAll(/src\/add\.mjs:(\d+)/g)].map(([, line]) => Number(line));
+  const [first, open, second] = [quiet.brief().join('\n'), quiet.text(), quiet.brief().join('\n')];
+  assert.match(first, /\nand 3 more: capcutctl preflight$/);
+  assert.deepEqual([first, open, second].map(places), [[7, 8, 9, 10], [11, 12], [11, 12]]);
+  assert.deepEqual(quiet.brief(), [lock]);
+  b.write(crash(7));
+  assert.deepEqual(places(quiet.brief().join()), [7], 'it crashed again after it was shown');
 });
 
 test('capcutctl preflight shows the section, and --brief is silent or ends with 1', () => {
@@ -410,10 +436,12 @@ test('close takes the lock of a dead export away, and never the lock of one that
   program('pgrep', `[ -f '${opened}' ] && echo ${capcut.pid}`);
   program('osascript', `echo asked >> '${trace}'; exit 1`);
   program('ps', `exec ${['/bin/ps', '/usr/bin/ps'].find(file => fs.existsSync(file))} "$@"`);
+  let why;      // what `close` says about a lock that stays
   const close = (more = {}) => {
     const env = { ...b.env, PATH: bin, ...more };
     delete env.CAPCUTCTL_ASSUME_RUNNING;
-    const { status, stderr } = spawnSync(process.execPath, [CLI, 'close'], { env, encoding: 'utf8' });
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, 'close'], { env, encoding: 'utf8' });
+    why = stdout && JSON.parse(stdout).lock;
     return [status, stderr.split(':')[0], fs.existsSync(lock)];
   };
   const locked = (pid, started) => JSON.stringify({ pid, started, project: 'Demo' }), dead = spawnSync('true').pid;
@@ -423,10 +451,13 @@ test('close takes the lock of a dead export away, and never the lock of one that
   fs.writeFileSync(lock, locked(dead, 'Mon Jan  1 00:00:00 2024'));
   fs.chmodSync(b.state, 0o555);
   try { assert.deepEqual(close(), [0, '', true], 'a lock that it cannot remove is no reason not to close'); } finally { fs.chmodSync(b.state, 0o755); }
-  assert.deepEqual(close(), closed);
+  assert.match(why, /EACCES|permission/i, 'and it says why the lock stays');
+  assert.deepEqual([close(), why], [closed, undefined]);
   fs.writeFileSync(lock, locked(process.pid, processStart(process.pid)));
   fs.writeFileSync(opened, itsCapcut(processStart(capcut.pid)));
   for (const TZ of ['Asia/Tokyo', 'America/New_York']) assert.deepEqual(close({ TZ }), busy, `a shell in the time zone ${TZ}`);
+  fs.rmSync(path.join(bin, 'ps'));
+  assert.deepEqual(close(), [2, 'PROCESS_LIST_REFUSED', true], 'a sandbox starts no `ps`: that does not mean that the export died');
 
   // An export begins at the worst moment: `close` has read the dead lock, and asks if that program still lives.
   fs.writeFileSync(lock, locked(dead, 'long ago'));

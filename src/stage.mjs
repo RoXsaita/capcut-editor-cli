@@ -81,9 +81,16 @@ function isDocument(rel) {
 
 export const isText = rel => /\.(json|bak|tmp)$/.test(rel) || LIVE_FILE_NAMES.includes(path.basename(rel));
 
-function stageDirFor(liveDir, root) {
+export function stageDirFor(liveDir, root) {
   const name = path.basename(liveDir).replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 80) || 'project';
   return path.join(root, `${name}-${crypto.createHash('sha1').update(path.resolve(liveDir)).digest('hex').slice(0, 8)}`);
+}
+
+/** The name for a staged copy that is put aside. It is free: `mv` would put the copy inside a folder that is there. */
+function asideName(stage) {
+  let name = `${stage}.old`;
+  for (let n = 2; fs.existsSync(name); n++) name = `${stage}.old-${n}`;
+  return name;
 }
 
 function readMarker(liveDir) {
@@ -145,10 +152,10 @@ export function startStage(liveDir, { root = stageRoot(), repair = true } = {}) 
     throw new CapcutError('The stage must live outside CapCut\'s drafts folder; set CAPCUTCTL_STAGE_DIR elsewhere.',
       { code: 'STAGE_INSIDE_DRAFTS', exitCode: 2 });
   }
-  // Another project had this name, and its edits may exist in this copy alone.
+  // Mostly another project had this name, and its edits exist in this copy alone.
   if (isStageDir(stage)) {
-    throw new CapcutError(`${stage} is the staged copy of another project that had this name, and only it has the edits. ${STAGE_RENAMED} `
-      + `Or put the copy aside, then start again: mv ${shq(stage)} ${shq(`${stage}.old`)}`, { code: 'STAGE_LEFT', exitCode: 2 });
+    throw new CapcutError(`${stage} is left from an earlier stage with this name, and it can have edits that are nowhere else. ${STAGE_RENAMED} `
+      + `Or put the copy aside, then start again: mv ${shq(stage)} ${shq(asideName(stage))}`, { code: 'STAGE_LEFT', exitCode: 2 });
   }
   // CapCut may be open and saving. Fingerprint, copy, fingerprint again: two equal reads around
   // the copy mean the copy is one consistent save, and that save is the base the swap checks.
@@ -246,7 +253,14 @@ export function commitStage(liveDir, { dryRun = false, forceRunning = false, pro
   // Wait for a running export before the copy is read: an edit made during the wait belongs to this swap.
   assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
   // From reading the copy to deleting it, nobody else writes to it: that edit would say "done" and be gone.
-  return withProjectLock(readMarker(liveDir).stage, () => swapStage(liveDir, { forceRunning, processProbe, backup }));
+  const done = withProjectLock(readMarker(liveDir).stage, () => swapStage(liveDir, { forceRunning, processProbe, backup }));
+  const { historyCarried } = done;
+  if (historyCarried.error) {
+    // The copy stays, for its undo history. In its old place it would look like edits that are not in the project.
+    const aside = asideName(done.stage);
+    try { fs.renameSync(done.stage, aside); historyCarried.stage = aside; } catch { /* it stays in its place */ }
+  }
+  return done;
 }
 
 function swapStage(liveDir, { dryRun = false, forceRunning = false, processProbe = null, backup = true } = {}) {

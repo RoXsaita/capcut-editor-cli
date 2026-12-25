@@ -59,9 +59,10 @@ if (process.platform === 'darwin') {
     assert.deepEqual([did('in front: he keeps the front').said, did('in front: he keeps the front').held], [false, "the user's app"]);
     const recorded = did('in front: somebody records the screen');
     assert.deepEqual([recorded.said, recorded.acts, recorded.held], [false, [], 'a recording of the screen']);
-    assert.deepEqual(did('in front: the end').acts.slice(-2), ["front: the user's app", 'guard']);
-    assert.equal(did('in front: the end, and macOS needs a moment').said, true, 'an app that has not come forward yet looks like a user in CapCut');
-    assert.deepEqual(did('in front: the end, and he is in his app').acts.slice(-2), ['screen: key up 48 \t', 'guard'], 'nobody pulls him out of it');
+    assert.deepEqual(did('in front: the end, and his app does not come').acts.slice(-2), ["front: the user's app", 'guard'], 'it never says BACK: CapCut is in front because of us');
+    const end = did('in front: the end, and macOS needs a moment');
+    assert.deepEqual([end.said, end.acts.slice(-3)], [true, ["front: the user's app", 'says BACK', 'guard']], 'an app that has not come forward yet looks like a user in CapCut');
+    assert.deepEqual(did('in front: the end, and he is in his app').acts.slice(-3), ['screen: key up 48 \t', 'says BACK', 'guard'], 'nobody pulls him out of it');
   });
 
   // The proof that the right project is open: CapCut writes these three files each time, and `capcutctl` never does.

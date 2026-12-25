@@ -115,9 +115,11 @@ export function bridgeBinary({ sources = BRIDGE_SOURCES, dir = path.join(STATE_D
   return binary;
 }
 
-const FRONT = /^FRONT$/m;        // the bridge says this line before it brings CapCut to the front
-/** Is CapCut in front because the bridge brought it there? Before the bridge ends it gives the front back; one that was stopped or crashed did not. */
-export const tookFront = run => FRONT.test(run.stderr) && ![0, 2].includes(run.status);
+/**
+ * Is CapCut in front because the bridge brought it there? The bridge says FRONT before it does that, and BACK
+ * when another app is in front again. One that was stopped or crashed never says BACK.
+ */
+export const tookFront = run => /^FRONT$/m.test(run.stderr) && !/^BACK$/m.test(run.stderr);
 
 /**
  * Run the bridge. Resolves with what it printed; a failure keeps the bridge's own code
@@ -128,7 +130,7 @@ export const tookFront = run => FRONT.test(run.stderr) && ![0, 2].includes(run.s
 export async function bridge(args, { binary = bridgeBinary, timeoutMs = 300000, run } = {}) {
   const { status, signal, stdout, stderr, error } = await runAside(binary(), args, { timeoutMs, run });
   if (!error && status === 0) return stdout;
-  const why = error?.message || stderr.replace(FRONT, '').trim().split('\n').pop() || `it ended with ${signal || `exit ${status}`}`;
+  const why = error?.message || stderr.replace(/^(FRONT|BACK)$/gm, '').trim().split('\n').pop() || `it ended with ${signal || `exit ${status}`}`;
   const [, code, text] = /^(EXPORT_[A-Z_]+): (.+)/.exec(why) || [null, 'EXPORT_BRIDGE_FAILED', `the bridge to CapCut failed: ${why}. Export again.`];
   return stop(code, text);
 }
