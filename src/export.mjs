@@ -8,7 +8,8 @@ import { reviewContentRange } from './review.mjs';
 import { pythonForTool } from './python.mjs';
 import { closeOwnCapcut, exportProblems, openCapcut, screenLocked, withExportTurn } from './export-guard.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const fail = (message) => { throw new CapcutError(message, { exitCode: 2 }); };
+// `CODE: what to do` carries its own code; any other message is a plain refusal.
+const fail = (message) => { throw new CapcutError(message, { code: /^[A-Z][A-Z0-9_]+(?=: )/.exec(message)?.[0], exitCode: 2 }); };
 /** The code leads the message too, so a caller matching the text keeps working. */
 const failCode = (code, message, details) => { throw new CapcutError(`${code}: ${message}`, { code, exitCode: 2, details }); };
 const r3 = n => Math.round(n * 1000) / 1000;
@@ -131,7 +132,7 @@ export function stageNative(project, { drive = (name, stage) => run('swift', [pa
     try {
       // Finding an older project scrolls CapCut Home step by step, so allow more than a minute.
       const staged = drive(project, stageName);
-      if (path.basename(staged) !== `${stageName}.mp4` || !path.isAbsolute(staged)) fail('EXPORT_BAD_STAGE_PATH');
+      if (path.basename(staged) !== `${stageName}.mp4` || !path.isAbsolute(staged)) fail('EXPORT_BAD_STAGE_PATH: CapCut was asked to write somewhere else; run the export again');
       return { stageName, staged };
     } catch (error) {
       if (attempt > 1 || !RETRY.test(error.message)) throw error;
@@ -182,7 +183,7 @@ export async function exportProject(projectDir, args) {
     return { doc, restored, expected };
   };
   prepare();
-  if (process.platform !== 'darwin') fail('EXPORT_MACOS_ONLY');
+  if (process.platform !== 'darwin') fail('EXPORT_MACOS_ONLY: the export drives CapCut itself, so it needs a Mac');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   // ponytail: CapCut has no public headless renderer; a bounded native UI bridge uses its real engine.
   let closed = null;
@@ -191,7 +192,7 @@ export async function exportProject(projectDir, args) {
     if (screenLocked()) fail('EXPORT_SESSION_LOCKED: unlock the Mac before native export');
     closeOwnCapcut();          // one an interrupted export left open
     const state = capcutStatus();
-    if (state.unknown) fail('EXPORT_APP_STATE_UNKNOWN');
+    if (state.unknown) fail('EXPORT_APP_STATE_UNKNOWN: cannot tell whether CapCut is open; run the export again');
     if (state.openDraft && !state.openDraft.startsWith(projectDir + path.sep)) fail('EXPORT_WRONG_PROJECT: another project is open');
     openCapcut(projectDir);
     try {
