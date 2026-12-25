@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-guard-'));
 process.env.CAPCUTCTL_STATE_DIR = state;
-const { assertNoExportRunning, closeOwnCapcut, exportProblems, noteBuild, openCapcut, ownCapcut, repairMediaPanel, runningExport, staleMediaPanel, withExportTurn } = await import('../src/export-guard.mjs');
+const { assertNoExportRunning, closeOwnCapcut, exportProblems, noteBuild, openCapcut, ownCapcut, processStart, repairMediaPanel, runningExport, staleMediaPanel, withExportTurn } = await import('../src/export-guard.mjs');
+const { assertCapcutClosed } = await import('../src/core.mjs');
 const { stageNative } = await import('../src/export.mjs');
 const quiet = { sleep: async () => {}, note: () => {} };
 const LOCK = path.join(state, 'export.lock'), OWNER = path.join(state, 'opened-capcut.json');
@@ -105,6 +107,7 @@ test('media CapCut would stop on is named before CapCut opens', () => {
 test('a project without clips, or whose last build failed, is not exported', () => {
   const { dir, doc } = project();
   assert.deepEqual(codes({ ...doc, tracks: [] }, dir), ['EXPORT_PROJECT_EMPTY']);
+  assert.deepEqual(codes({ ...doc, tracks: [{ type: 'text', segments: [{ id: 'T', material_id: 'X' }] }] }, dir), [], 'a title on black is a film too');
   noteBuild(dir, new Error('Cue 7 is bad\nmore'));
   const [problem] = exportProblems(doc, dir, { freeBytes: 1e11 });
   assert.equal(problem.code, 'EXPORT_BUILD_FAILED');
@@ -115,6 +118,44 @@ test('a project without clips, or whose last build failed, is not exported', () 
   noteBuild(dir, new Error('x'));
   fs.appendFileSync(path.join(dir, 'draft_info.json'), ' ');
   assert.deepEqual(codes(doc, dir), [], 'and so does any later change');
+});
+
+test('a build that failed in a staged copy is still known after the commit put the paths back', () => {
+  const { dir } = project(), live = `${dir}-live`;
+  noteBuild(dir, new Error('x'));
+  const text = fs.readFileSync(path.join(dir, 'draft_info.json'), 'utf8').replaceAll(dir, live);
+  fs.cpSync(dir, live, { recursive: true });
+  fs.writeFileSync(path.join(live, 'draft_info.json'), text);
+  fs.mkdirSync(path.join(live, 'Resources', 'CapcutctlMedia'), { recursive: true });
+  assert.deepEqual(codes(JSON.parse(text), live), ['EXPORT_BUILD_FAILED']);
+});
+
+test('the disk advice names no folder to clear: CapCut keeps its sounds and effects next to its previews', () => {
+  const { dir, doc } = project();
+  const [low] = exportProblems(doc, dir, { freeBytes: 2e9 });
+  assert.match(low.message, /2\.0 GB free/);
+  assert.doesNotMatch(low.message, /Cache/i);
+});
+
+test('a write waits for the real export of another process, by its own lock and CapCut', () => {
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  const before = process.env.CAPCUTCTL_ASSUME_RUNNING;
+  process.env.CAPCUTCTL_ASSUME_RUNNING = '1';
+  try {
+    fs.writeFileSync(LOCK, JSON.stringify({ pid: other.pid, started: processStart(other.pid), project: 'Busy' }));
+    fs.writeFileSync(OWNER, JSON.stringify({ pid: 'test', started: null }));
+    let slept = 0;
+    const open = { running: true, verified: true, pids: ['test'] }, closed = { running: false, verified: true, pids: [] };
+    assert.equal(assertCapcutClosed({ probe: () => (slept ? closed : open), sleep: () => { slept++; } }).running, false);
+    assert.equal(slept, 1);
+    fs.rmSync(LOCK);
+    assert.throws(() => assertCapcutClosed({ probe: () => open, sleep: () => { slept++; } }), { code: 'CAPCUT_RUNNING' });
+    assert.equal(slept, 1, 'no export holds the lock: no waiting');
+  } finally {
+    other.kill();
+    if (before == null) delete process.env.CAPCUTCTL_ASSUME_RUNNING; else process.env.CAPCUTCTL_ASSUME_RUNNING = before;
+    fs.rmSync(LOCK, { force: true }); fs.rmSync(OWNER, { force: true });
+  }
 });
 
 test('only another process with its own CapCut open counts as a running export', () => {

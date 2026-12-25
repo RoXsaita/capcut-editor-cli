@@ -724,6 +724,10 @@ test('replace-media and trim refuse upfront instead of rolling the transaction b
     { op: 'replace.media', selector: { id }, path: short, mediaDuration: 3_999_600 }] }, { forceRunning: true });
   const cut = readJson(path.join(f.project, 'draft_info.json')).tracks.find(t => t.name === 'broll').segments[0];
   assert.equal(cut.source_timerange.start + cut.source_timerange.duration, 3_999_600);
+  const ends = ops => { applySpec(f.project, { version: 1, operations: ops }, { forceRunning: true });
+    return readJson(path.join(f.project, 'draft_info.json')).tracks.find(t => t.name === 'broll').segments.map(s => s.source_timerange.start + s.source_timerange.duration); };
+  assert.deepEqual(ends([{ op: 'clip.trim', selector: { id }, src: [1, 4] }]), [3_999_600], 'trim');
+  assert.deepEqual(ends([addOp(f, { media: short, at: 6, src: 2, duration: 2, mediaDuration: 3_999_600, desc: 'last second' })]), [3_999_600, 3_999_600], 'add');
 
   // and a trim past the end of the material
   assert.throws(

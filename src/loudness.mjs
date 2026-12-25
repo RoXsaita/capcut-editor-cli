@@ -76,7 +76,7 @@ export function volumeForLufs(measuredLufs, targetLufs = DEFAULT_TARGET_LUFS) {
 /** What to do about a voice under the target: a clip volume above 1 has never been proven in CapCut. */
 export function raiseAdvice(dB) {
   const gain = `volume=${r1(dB)}dB,alimiter=limit=0.85:level=false`;
-  return `Raise the file by ${r1(dB)} dB: ffmpeg -i IN -c:v copy -af ${gain} OUT, then capcutctl replace-media --all.`;
+  return `Raise the file by ${r1(dB)} dB: ffmpeg -i IN -c:v copy -af ${gain} OUT, then capcutctl replace-media --project NAME --file OUT --at SECONDS --track TRACK --all.`;
 }
 
 /** The whole mix ended too far under the target: the final gate's rule as a skipped build stage, so it is known before the export. */

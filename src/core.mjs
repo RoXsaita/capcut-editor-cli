@@ -896,16 +896,19 @@ export function closeCapcut({
   throw failure;
 }
 
-export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess, exporting = runningExport, waitSeconds = 900,
+export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess, exporting = runningExport, waitSeconds = 900, now = Date.now,
   sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } = {}) {
   let state = probe();
   // The CapCut of a running `export` closes by itself in a minute or two. Refusing for it left
   // builds half done, so wait for that one. A CapCut the user opened still refuses at once.
   // ponytail: nothing stops an export from starting inside the write that follows (under a second).
-  for (let i = 0, by; state.running && !forceRunning && i < waitSeconds && (by = exporting()); i++, state = probe()) {
+  const deadline = now() + waitSeconds * 1000;
+  for (let i = 0, by; state.running && !forceRunning && now() < deadline && (by = exporting()); i++, state = probe()) {
     if (!i) process.stderr.write(`waiting for the export of "${by.project}" to finish\n`);
     sleep(1000);
   }
+  // The export can end between the look at CapCut and the look at the export: look once more before refusing.
+  if (state.running && !forceRunning) state = probe();
   if ((state.running !== false || state.verified === false) && !forceRunning) {
     const unknown = state.running == null || state.verified === false;
     throw new CapcutError(
@@ -4126,7 +4129,8 @@ export function executeTransaction(projectDir, mutator, {
 export function commitProjectFiles(projectDir, { writes = [], removes = [] } = {}, {
   forceRunning = false, processProbe = null, backup = true, label = 'commit', check = null,
 } = {}) {
-  assertCapcutClosed({ forceRunning, probe: processProbe || capcutProcess });
+  // No waiting here: the caller has read `writes` already, and an edit made during a wait would be lost.
+  assertCapcutClosed({ forceRunning, probe: processProbe || capcutProcess, waitSeconds: 0 });
   const lock = acquireLock(projectDir);
   let snapshot = null;
   let journal = null;
@@ -4390,7 +4394,7 @@ export function restoreProjectSnapshot(projectDir, snapshotNameOrPath, options =
  * them — but only when they are the same LOGICAL material, so a genuine id collision
  * between two different clips is still reported rather than silently merged.
  *
- * The loose test (same file, same frame size and type, duration within a frame) is only for
+ * The loose test (same file, same frame size and type, duration within 0.1 s) is only for
  * MEDIA copies: both carry the same non-empty `path`. A speed, a text, a fade has no file to
  * vouch for it, and two speeds 1.0 and 2.5 under one id agree on every loose key — merging
  * them silently picked one clip's speed for both. Those merge only when byte-identical, the
@@ -4401,6 +4405,9 @@ export function restoreProjectSnapshot(projectDir, snapshotNameOrPath, options =
 export function dedupeMaterials(doc, { identical: mergeIdentical = true } = {}) {
   // CapCut writes a full crop back as 0.9999999999999997; a crop that really differs is somebody's edit.
   const crop = value => JSON.stringify(value.crop, (_, v) => (typeof v === 'number' ? Math.round(v * 1e6) : v));
+  // The only fields that differ in the 90 pairs of 15,306 real drafts: crop, duration, audio_fade. Anything
+  // else (reversed, stabilised, background removed) is somebody's edit, and so is a fade of another length.
+  const rest = ({ crop: _c, duration: _d, audio_fade: fade, ...value }) => JSON.stringify([value, fade?.fade_in_duration || 0, fade?.fade_out_duration || 0]);
   const merged = [];
   const unmerged = [];
   for (const [kind, values] of Object.entries(doc.materials || {})) {
@@ -4413,13 +4420,13 @@ export function dedupeMaterials(doc, { identical: mergeIdentical = true } = {}) 
       if (!prev) { seen.set(value.id, value); keep.push(value); continue; }
       const identical = JSON.stringify(prev) === JSON.stringify(value);
       const media = typeof prev.path === 'string' && prev.path !== '' && prev.path === value.path;
-      // CapCut's re-probe can also move a duration by a frame (135000000 vs 135033333 on one
-      // stream-copied mp4); within a frame it is the same file, and the first copy is kept.
+      // CapCut's re-probe can also move a duration by a frame or two (135000000 vs 135033333 on one
+      // stream-copied mp4, 1393266666 vs 1393200000 on a long one); it is the same file, and the first copy is kept.
       const sameMedia = media
         && ['width', 'height', 'type', 'material_name']
           .every(k => JSON.stringify(prev[k]) === JSON.stringify(value[k]))
-        && crop(prev) === crop(value)
-        && (prev.duration === value.duration || Math.abs((prev.duration || 0) - (value.duration || 0)) <= 34_000);
+        && crop(prev) === crop(value) && (mergeIdentical || rest(prev) === rest(value))
+        && (prev.duration === value.duration || Math.abs((prev.duration || 0) - (value.duration || 0)) <= 100_000);
       if (identical ? mergeIdentical : sameMedia) merged.push({ kind, id: value.id });
       else if (identical) keep.push(value);
       else {

@@ -237,15 +237,12 @@ export function captionsOnFace(doc) {
   return out.sort((a, b) => a.t - b.t);
 }
 
-/**
- * A shot that opens on one framing and snaps to another a few frames later: the first frames
- * show the wrong crop. A deliberate punch lands later in the shot; a snap inside the opening
- * 0.6s is a framing bug (a real edit, 2026-10-04: every terminal shot opened mis-cropped).
- */
 /** Moments inside the edit that no video clip on any track covers: the canvas shows, black. */
 export function blankMoments(doc, end) {
+  const shown = s => { const keys = (s.common_keyframes || []).filter(g => g.property_type === 'KFTypeAlpha').flatMap(g => g.keyframe_list || []);
+    return keys.length ? keys.some(k => (k.values || []).some(v => Number(v) > 0)) : Number(s.clip?.alpha ?? 1) > 0; };
   const spans = allSegments(doc).filter(({ track, segment: s }) => track.type === 'video' && s.target_timerange
-    && Number(s.clip?.alpha ?? 1) > 0 && s.visible !== false && s.screen_layout_hidden !== true)
+    && shown(s) && s.visible !== false && s.screen_layout_hidden !== true)
     .map(({ segment: s }) => [S(s.target_timerange.start), S(s.target_timerange.start + s.target_timerange.duration)])
     .sort((a, b) => a[0] - b[0]);
   const out = [];
@@ -302,6 +299,11 @@ export function cardsOverBlack(doc) {
   return out.sort((a, b) => a.t - b.t);
 }
 
+/**
+ * A shot that opens on one framing and snaps to another a few frames later: the first frames
+ * show the wrong crop. A deliberate punch lands later in the shot; a snap inside the opening
+ * 0.6s is a framing bug (a real edit, 2026-10-04: every terminal shot opened mis-cropped).
+ */
 export function openingSnaps(doc, { within = 0.6, snap = 0.15 } = {}) {
   const out = [];
   for (const { track, segment } of allSegments(doc)) {
@@ -535,9 +537,11 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
       + 'nothing under them but the canvas — set brand.background.plate in your profile, then capcutctl layout background '
       + '--project NAME (circles) or --at SECONDS (a card)'
     : 'every card and circle has the room plate under it');
-  const blank = blankMoments(doc, end);
-  add('blank-picture', 'FAIL', !blank.length, blank.length
-    ? `no picture at all at ${blank.slice(0, 4).map(b => `${b.t}–${b.end}s`).join(', ')}${blank.length > 4 ? `, +${blank.length - 4} more` : ''}: a black flash — lengthen the clip before it or close the gap`
+  const blank = blankMoments(doc, end), flash = blank.some(b => b.end - b.t < 0.5);
+  // A short gap is a black flash; a longer one may be wanted (a title on black), so it is only named.
+  add('blank-picture', flash ? 'FAIL' : 'WARN', !blank.length, blank.length
+    ? `no picture at all at ${blank.slice(0, 4).map(b => `${b.t}–${b.end}s`).join(', ')}${blank.length > 4 ? `, +${blank.length - 4} more` : ''}: `
+      + `${flash ? 'a black flash' : 'black, fine only if a title stands there'} — lengthen the clip before it or close the gap`
     : 'there is a picture at every moment');
   const empty = splitGaps(doc, projectDir).filter(g => g.t < end);
   add('layout-filled', 'FAIL', !empty.length, empty.length

@@ -374,6 +374,14 @@ test('CapCut probe errors are unknown and only verified no-match is closed', t =
   polls = 0;
   assert.throws(() => assertCapcutClosed({ ...own, exporting: () => null }), { code: 'CAPCUT_RUNNING' });
   assert.equal(polls, 0);
+  // The export ended between the look at CapCut and the look at the export: CapCut is closed by now.
+  let looks = 0;
+  assert.equal(assertCapcutClosed({ probe: () => (looks++ ? noMatch : open), exporting: () => null }).running, false);
+  // The wait goes by the clock: slow looks do not make it longer than 15 minutes.
+  let clock = 0;
+  assert.throws(() => assertCapcutClosed({ probe: () => { clock += 400_000; return open; }, sleep() {}, now: () => clock,
+    exporting: () => ({ project: 'Other' }) }), { code: 'CAPCUT_RUNNING' });
+  assert.ok(clock <= 2_000_000, `gave up after ${clock / 1000} s`);
 
   const throwing = capcutProcess({
     spawn: () => { throw Object.assign(new Error('pgrep unavailable'), { code: 'ENOENT' }); },
@@ -1425,13 +1433,18 @@ test('an edit after a CapCut save merges the media it repeated, and still refuse
     const media = doc.materials[kind].find(m => m.path);
     doc.materials[kind] = [...doc.materials[kind].filter(m => m.id !== media.id), media, { ...media, ...change }];
   });
-  repeat({ audio_fade: { id: 'noise' } });
-  assert.ok(doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
-  applySpec(fx.project, patch, { forceRunning: true });
-  assert.ok(!doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
-  for (const change of [{ width: 1, height: 1 }, { crop: { upper_left_x: 0.2 } }]) {
+  const media = Object.values(readJson(path.join(fx.project, 'draft_info.json')).materials).flat().find(m => m?.path);
+  for (const noise of [{ audio_fade: { id: 'noise' } }, { duration: (media.duration || 0) + 66_667 }]) {
+    repeat(noise);
+    assert.ok(doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
+    applySpec(fx.project, patch, { forceRunning: true });
+    assert.ok(!doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'), JSON.stringify(noise));
+  }
+  // Each of these is an edit that somebody made to one of the two: choosing for them loses it without a word.
+  for (const change of [{ width: 1, height: 1 }, { crop: { upper_left_x: 0.2 } }, { reverse_path: '/x/reversed.mp4' }, { stable: { stable_level: 2 } },
+    { matting: { flag: 1 } }, { audio_fade: { fade_in_duration: 500_000 } }, { duration: (media.duration || 0) + 500_000 }]) {
     repeat(change);
-    assert.throws(() => applySpec(fx.project, patch, { forceRunning: true }), { code: 'VALIDATION_FAILED' });
+    assert.throws(() => applySpec(fx.project, patch, { forceRunning: true }), { code: 'VALIDATION_FAILED' }, JSON.stringify(change));
   }
 });
 

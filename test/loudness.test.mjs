@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   volumeForLufs, playbackLufs, classifyLoudnessRole, isMusicSegment,
-  opLoudness, DEFAULT_TARGET_LUFS, analyzeAudio, quietMix,
+  opLoudness, DEFAULT_TARGET_LUFS, analyzeAudio, quietMix, raiseAdvice,
 } from '../src/loudness.mjs';
 import { opDuckMusic } from '../src/duck.mjs';
 
@@ -27,6 +27,7 @@ test('edited-range measurement, peak-limited gain, mixed clipping and mute prese
   const short = quietMix(opLoudness(structuredClone(d), { target: -14, peak: -1 }, { projectDir: root }));
   assert.equal(short.code, 'VOLUME_BOOST_UNVERIFIED');
   assert.match(short.reason, new RegExp(`the whole mix is ${quiet.mix.lufs} LUFS, the target -14\\. Raise the file by \\d.*ffmpeg`));
+  assert.match(raiseAdvice(3), /replace-media --project NAME --file OUT --at SECONDS --track TRACK --all/, 'the command runs as it is written');
   assert.equal(quietMix({ target: -14, afterMix: { lufs: -16 } }), null, 'inside the tolerance of the final gate');
   // a volume block with no keys is no automation: the static volume plays
   const automated = structuredClone(d);

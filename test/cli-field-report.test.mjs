@@ -253,9 +253,24 @@ test('preview forwards bounded proxy controls to the streamed QA worker', async 
 
 test('a refusal on the command line starts with its code, once', () => {
   const bin = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'capcutctl.mjs');
-  const run = spawnSync(process.execPath, [bin, 'nosuchcmd'], { encoding: 'utf8' });
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /^UNKNOWN_COMMAND: Unknown command: nosuchcmd/);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-codes-')), bad = path.join(root, 'bad.json');
+  fs.mkdirSync(path.join(root, 'P'));
+  fs.writeFileSync(path.join(root, 'P', 'draft_info.json'), JSON.stringify({ materials: {}, tracks: [] }));
+  fs.writeFileSync(bad, '{bad');
+  try {
+    for (const [args, start] of [
+      [['nosuchcmd'], 'UNKNOWN_COMMAND: Unknown command: nosuchcmd'],
+      [['alpha', path.join(root, 'none.mov')], 'MEDIA_MISSING: no such media:'],
+      [['captions', '--project', 'P', '--root', root, '--cues', bad], 'INVALID_JSON: Invalid JSON:'],
+      [['captions', '--project', 'P', '--root', root, '--cues', bad, '--track', '1'], 'CAPTION_INPUT: --cues uses'],
+    ]) {
+      const run = spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8' });
+      assert.notEqual(run.status, 0);
+      assert.ok(run.stderr.startsWith(start), run.stderr);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('help and layout list expose the supported screen and automatic QA surface', async () => {

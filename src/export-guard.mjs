@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { CapcutError, allSegments, capcutStatus, closeCapcut, isCapCutCachePath, resolveMediaPath } from './core.mjs';
+import { CapcutError, allSegments, capcutProcess, capcutStatus, closeCapcut, isCapCutCachePath, managedFile, resolveMediaPath } from './core.mjs';
 
 const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
 const lockFile = () => path.join(STATE_DIR(), 'export.lock');
@@ -79,8 +79,8 @@ function timelineMedia(doc, projectDir) {
     .filter(({ file }) => path.isAbsolute(file) && !isCapCutCachePath(file)));
 }
 
-const failedBuildFile = projectDir => path.join(projectDir, '.capcutctl', 'build-failed.json');
-const draftHash = projectDir => crypto.createHash('sha256').update(fs.readFileSync(path.join(projectDir, 'draft_info.json'))).digest('hex');
+const failedBuildFile = projectDir => managedFile(projectDir, '.capcutctl/build-failed.json');
+const draftHash = projectDir => crypto.createHash('sha256').update(fs.readFileSync(path.join(projectDir, 'draft_info.json'), 'utf8').replaceAll(path.resolve(projectDir), '')).digest('hex');
 
 /**
  * Keep that the last build failed (`error`), or forget it (null). A failed build leaves the version
@@ -97,7 +97,7 @@ export function noteBuild(projectDir, error = null) {
 /** Every reason this export would stop, each with its fix. Empty = go. */
 export function exportProblems(doc, projectDir, { out = null, freeBytes = null, asIs = false } = {}) {
   const problems = [];
-  if (!allSegments(doc).some(({ track }) => track.type === 'video')) {
+  if (!allSegments(doc).length) {
     return [{ code: 'EXPORT_PROJECT_EMPTY', message: 'The project has no clips: nothing was built into it. Build it, then export.' }];
   }
   const failed = asIs ? null : readJsonFile(failedBuildFile(projectDir));
@@ -116,8 +116,7 @@ export function exportProblems(doc, projectDir, { out = null, freeBytes = null, 
   const stale = new Set(staleMediaPanel(projectDir).filter(file => !missing.has(file)));
   if (stale.size) problems.push({ code: 'EXPORT_MEDIA_PANEL', message: `CapCut's media panel lists ${stale.size} file(s) that are gone: ${names(stale)}. Run capcutctl localize --project NAME.` });
   const free = (bytes => bytes == null ? null : bytes / 1e9)(freeBytes ?? freeSpace(out ? path.dirname(path.resolve(out)) : projectDir));
-  if (free != null && free < MIN_FREE_GB) problems.push({ code: 'EXPORT_DISK_LOW', message: `${free.toFixed(1)} GB free; CapCut needs ${MIN_FREE_GB} GB. `
-    + 'Its cache, ~/Movies/CapCut/User Data/Cache, holds only previews it makes again: clear it with CapCut closed, once the owner agrees.' });
+  if (free != null && free < MIN_FREE_GB) problems.push({ code: 'EXPORT_DISK_LOW', message: `${free.toFixed(1)} GB free; CapCut needs ${MIN_FREE_GB} GB.` });
   return problems;
 }
 
@@ -174,7 +173,7 @@ export async function withExportTurn(project, work, { waitSeconds = 900, sleep =
 }
 
 /** Another process's export that has its own CapCut open right now, or null. That CapCut closes by itself. */
-export function runningExport({ status = capcutStatus, started = processStart } = {}) {
+export function runningExport({ status = capcutProcess, started = processStart } = {}) {
   const holder = readJsonFile(lockFile());
   return holder && holder.pid !== process.pid && started(holder.pid) === holder.started && ownCapcut({ status, started }) ? holder : null;
 }

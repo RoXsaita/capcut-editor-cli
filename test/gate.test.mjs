@@ -40,6 +40,22 @@ function draft(look, fills = [], extra = {}) {
 
 const check = (doc, id) => gateReport(doc).checks.find(c => c.id === id);
 
+test('blank-picture: a flash of black FAILs, a longer gap is only named, and what is really shown counts', () => {
+  const blank = change => { const doc = { ...draft('split'), duration: US(10) }; change(doc.tracks[1].segments, doc); return check(doc, 'blank-picture'); };
+  assert.equal(blank(() => {}).ok, true);
+  const flash = blank(([a]) => { a.target_timerange.duration = US(1.9); });
+  assert.deepEqual([flash.ok, flash.level], [false, 'FAIL']);
+  assert.match(flash.message, /at 1\.9–2s: a black flash/);
+  const long = blank(([a]) => { a.target_timerange.duration = US(1); });
+  assert.deepEqual([long.ok, long.level], [false, 'WARN'], 'a title on black can be wanted');
+  assert.equal(blank(([a], doc) => { a.target_timerange.duration = US(1.9);
+    doc.tracks[0].segments.push({ id: 'U', material_id: 'PHOTO', target_timerange: range(1, 3) }); }).ok, true, 'another track shows a picture');
+  // The keyframes decide what is seen, not the opacity the clip was saved with.
+  const fade = values => [{ property_type: 'KFTypeAlpha', keyframe_list: values.map((v, i) => ({ time_offset: US(i), values: [v] })) }];
+  assert.equal(blank(([a]) => { a.clip.alpha = 0; a.common_keyframes = fade([0, 1]); }).ok, true, 'fades in');
+  assert.equal(blank(([a]) => { a.common_keyframes = fade([0, 0]); }).ok, false, 'never shown');
+});
+
 test('layout-filled: a split with nothing behind the face FAILs and names the stretch', () => {
   assert.deepEqual(splitGaps(draft('split')), [{ id: 'B', look: 'split-screen', t: 2, end: 8 }]);
   const row = check(draft('split'), 'layout-filled');

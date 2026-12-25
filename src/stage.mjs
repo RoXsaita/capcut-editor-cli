@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, commitProjectFiles, copyTree, isStageDir,
+  CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, assertCapcutClosed, commitProjectFiles, copyTree, isStageDir,
   managedFile, readJson, repairProject, sha256, stableJson,
 } from './core.mjs';
 
@@ -234,6 +234,8 @@ function conflictError(plan) {
 /** The swap: the one step of a staged edit that needs CapCut closed. */
 export function commitStage(liveDir, { dryRun = false, forceRunning = false, processProbe = null, backup = true } = {}) {
   liveDir = path.resolve(liveDir);
+  // Wait for a running export before the copy is read: an edit made during the wait belongs to this swap.
+  if (!dryRun) assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
   const plan = stagePlan(liveDir);
   const writes = [...plan.changed, ...plan.added].sort().map(rel => {
     const source = path.join(plan.stage, rel);

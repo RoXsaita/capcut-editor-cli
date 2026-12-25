@@ -839,7 +839,7 @@ export function buildScreenLayoutSpec({
       + 'capcutctl layout broll --at SECONDS --track N --row R --scale S.',
       { code: 'SCREEN_NEEDS_PORTRAIT_WINDOW', exitCode: 2, details: { width: Number(width), height: Number(height) } });
   }
-  if (mediaDuration != null && src + srcDur > Number(mediaDuration) / 1e6 + 1e-6) {
+  if (mediaDuration != null && src + srcDur > Number(mediaDuration) / 1e6 + 0.001 + 1e-6) {
     throw new CapcutError('layout screen source window exceeds the probed media duration.', {
       code: 'BAD_SOURCE_WINDOW', exitCode: 2,
       details: { sourceStart: src, sourceDuration: srcDur, mediaDuration: Number(mediaDuration) / 1e6 }
@@ -1588,6 +1588,7 @@ export async function main(argv, dependencies = {}) {
     const files = args._.slice(1);
     if (!files.length && !args.project) throw new CapcutError('alpha takes FILE… or --project NAME.', { exitCode: 2 });
     let targets = files.map(f => path.resolve(f));
+    for (const file of targets) if (!fs.existsSync(file)) throw new CapcutError(`no such media: ${file}`, { code: 'MEDIA_MISSING', exitCode: 2 });
     if (args.project) {
       const { resolveMediaPath } = await import('./core.mjs');
       const dir = resolveProject(args.project, root);
@@ -2503,7 +2504,8 @@ export async function main(argv, dependencies = {}) {
     if (wantMusic) {
       const { prepareMusic, DEFAULT_MUSIC_VOLUME } = await import('./music.mjs');
       if (!args.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
-      const prepared = await prepareMusic(projectDir, doc, {
+      // Read again: that can wait minutes for an export, and the music is cut to the picture's length.
+      const prepared = await prepareMusic(projectDir, await loadWorking(projectDir), {
         regen: Boolean(args.regen),
         volume: num(args, 'volume', { min: 0, def: DEFAULT_MUSIC_VOLUME }),
         prompt: args.prompt || undefined,

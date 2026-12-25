@@ -778,6 +778,12 @@ test('layout screen validates new media bounds and fills a missing stored durati
   doc.materials.videos.push({ id: 'NEW', type: 'video', path: media });
   opLayoutScreen(doc, { ...op, src: 0 }, { projectDir: f.project });
   assert.equal(doc.materials.videos.find(m => m.id === 'NEW').duration, 2_000_000);
+  // Lengths are typed in milliseconds: a window that ends 0.4 ms past the file ends with the file.
+  const short = activeDoc(f);
+  opLayoutScreen(short, { ...op, src: 0, mediaDuration: 1_999_600 }, { projectDir: f.project });
+  const added = short.materials.videos.find(m => m.path === media).id;
+  const [clip] = short.tracks.flatMap(t => t.segments).filter(s => s.material_id === added);
+  assert.deepEqual([clip.source_timerange.duration, clip.target_timerange.duration], [1_999_600, 2_000_000]);
 });
 
 test('layout screen is idempotent and buildLayoutSpec exposes the wiring operation', () => withPlate(() => {

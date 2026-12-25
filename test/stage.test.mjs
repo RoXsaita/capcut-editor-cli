@@ -212,6 +212,16 @@ test('stage: a draft from someone else cannot use a marker or a snapshot to writ
   assert.equal(fs.existsSync(path.join(fx.project, '.capcutctl', 'history', 'note.txt')), false);
 });
 
+test('stage: an edit made while the commit waits for an export is in the swap', () => {
+  const fx = fixture(), { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  const file = path.join(stage, 'draft_info.json'), name = text => { const doc = readJson(file); doc.name = text; fs.writeFileSync(file, stableJson(doc)); };
+  name('first');
+  // The look at CapCut stands for the wait: another command edits the staged copy at that moment.
+  let looks = 0;
+  commitStage(fx.project, { processProbe: () => { if (!looks++) name('second'); return CLOSED(); } });
+  assert.equal(readJson(path.join(fx.project, 'draft_info.json')).name, 'second');
+});
+
 test('stage: a snapshot carries its own files, and writes only into its own folder', () => {
   // One at a time: the first one that is refused stops the ones after it.
   const plant = (name, relative, link) => {

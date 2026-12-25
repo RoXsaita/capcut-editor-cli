@@ -159,6 +159,10 @@ test('variant duplicates the project with the hook as its opening; body shifts, 
   // A second variant of the same hook gets its own name.
   const again = await runVariant(fx.project, { hook: readHook(fx.hooks, 'b'), words: fx.words, processProbe: CLOSED, gate: false });
   assert.equal(again.name, 'Launch hook-b 2');
+  // The third name is taken by another variant while this one waits for an export.
+  const wait = () => { fs.mkdirSync(path.join(fx.root, 'Launch hook-b 3'), { recursive: true }); return CLOSED(); };
+  const third = await runVariant(fx.project, { hook: readHook(fx.hooks, 'b'), words: fx.words, processProbe: wait, gate: false });
+  assert.equal(third.name, 'Launch hook-b 4');
 });
 
 test('variant --dry-run plans on the original and writes nothing; a shorter hook pulls the body in', async () => {

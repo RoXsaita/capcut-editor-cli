@@ -190,6 +190,8 @@ export function planEnding(doc, projectDir, fingerprint, file, { noSfx = false }
 export async function runEnding(projectDir, options = {}) {
   let doc = null, captured = null;
   if (projectDir) {
+    // Before the project is read: this can wait minutes for an export, and an edit made meanwhile moves the end.
+    if (!options.dryRun) assertCapcutClosed({ forceRunning: options.forceRunning, probe: options.processProbe });
     const loaded = loadProject(projectDir);
     doc = (loaded.groups.find(g => g.name.startsWith('timeline:')) || loaded.groups[0]).doc;
     if (!options.frame) captured = captureLastFrame(doc, projectDir, { fps: doc.fps || 30 });
@@ -205,7 +207,6 @@ export async function runEnding(projectDir, options = {}) {
     file = managedFile(projectDir, `mograph/ending-${fingerprint}.mov`);
     format = 'prores';
     placement = planEnding(doc, projectDir, fingerprint, file, options);
-    if (!options.dryRun) assertCapcutClosed({ forceRunning: options.forceRunning, probe: options.processProbe });
   } else {
     if (typeof options.out !== 'string' || !/\.(mov|mp4)$/i.test(options.out)) fail('ENDING_OUT', 'ending --out must end in .mov or .mp4.');
     file = path.resolve(options.out);

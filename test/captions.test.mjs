@@ -8,6 +8,8 @@ import { main, setOutput } from '../src/cli.mjs';
 import { opCaptions, captionDisplayText } from '../src/captions.mjs';
 import { captionStyleKey, captionStyleDrift } from '../src/house-rules.mjs';
 import { captionLayers } from '../src/gate.mjs';
+import { runCaptions } from '../src/captions-run.mjs';
+import { resetPythonCache } from '../src/python.mjs';
 
 const cues = [
   {id: 1, start: 0, end: .5, text: 'خليت', position: 20},
@@ -130,6 +132,34 @@ test('CLI generation dry-run needs no ASR or source reads and writes nothing', a
   try {await main(['captions','--project',project,'--dry-run']);assert.equal(JSON.parse(output).planOnly,true);
     assert.equal(fs.existsSync(path.join(project,'.capcutctl')),false);}
   finally {restore();fs.rmSync(path.dirname(project),{recursive:true,force:true});}
+});
+
+test('captions listen to the edit as it is after the wait for an export, not as it was before', async () => {
+  const project = buildProject(), dir = path.dirname(project), log = path.join(dir, 'request.json'), python = path.join(dir, 'python3');
+  fs.writeFileSync(python, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === '-c') { process.stdout.write(args.length === 2 ? JSON.stringify({ v: [3, 12, 0], x: process.argv[1] }) : '[]'); process.exit(0); }
+let text = ''; process.stdin.on('data', d => { text += d; }).on('end', () => {
+  require('node:fs').writeFileSync(${JSON.stringify(log)}, text);
+  process.stdout.write(${JSON.stringify(JSON.stringify({ version: 1, cues }))});
+});
+`, { mode: 0o755 });
+  const before = process.env.CAPCUTCTL_PYTHON;
+  process.env.CAPCUTCTL_PYTHON = python; resetPythonCache();
+  // The first look at CapCut stands for the wait: another command makes the edit shorter meanwhile.
+  let looks = 0;
+  const processProbe = () => {
+    if (!looks++) applySpec(project, { version: 1, operations: [{ op: 'segment.remove', selector: { id: 'B' } }] }, { forceRunning: true });
+    return { running: false, verified: true, pids: [] };
+  };
+  try {
+    await runCaptions(project, {}, { processProbe });
+    assert.equal(JSON.parse(fs.readFileSync(log, 'utf8')).duration, 4);
+    assert.equal(captionTrack(loadProject(project).groups[0].doc).segments.length, 2);
+  } finally {
+    if (before == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = before;
+    resetPythonCache(); fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('CLI cues dry-run validates without snapshots, font copies, or draft writes', async () => {
