@@ -23,16 +23,16 @@ test('native export rejects partial, wrong-duration and non-video files', () => 
 });
 
 
-test('export refuses the version from before a failed build, and --as-is takes it', { skip: process.platform !== 'darwin' && 'the export is macOS only' }, () => {
+test('export refuses the version from before a failed build, and --as-is takes it', () => {
   const project = buildProject(), file = path.join(path.dirname(project), 'a file');
   fs.writeFileSync(file, '');
   applySpec(project, { version: 1, operations: [{ op: 'timeline.set', duration: 8 }] }, { forceRunning: true });
   noteBuild(project, new Error('Cue 7 is bad'));
-  // The output folder cannot be made (a file has its name), so this never comes near CapCut.
+  // The output folder cannot be made (a file has its name), so this never comes near CapCut; Linux stops one step earlier.
   const go = (...more) => spawnSync(process.execPath, [path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'capcutctl.mjs'), 'export', '--project', project,
     '--out', path.join(file, 'x', 'o.mp4'), ...more], { encoding: 'utf8' }).stderr;
   assert.match(go(), /^EXPORT_BUILD_FAILED: .*Cue 7 is bad/);
-  assert.match(go('--as-is'), /^E(NOTDIR|EXIST): /);
+  assert.match(go('--as-is'), process.platform === 'darwin' ? /^E(NOTDIR|EXIST): / : /^EXPORT_MACOS_ONLY/);
 });
 
 test('every export is X-rayed with its transcript and gated; Gemini only reviews an export that passes', async () => {

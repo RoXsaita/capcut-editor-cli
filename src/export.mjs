@@ -164,7 +164,6 @@ export function blockExport(temp, out, failures, done = () => {}) {
 }
 
 export async function exportProject(projectDir, args) {
-  if (process.platform !== 'darwin') fail('EXPORT_MACOS_ONLY');
   if (!args.out || path.extname(args.out).toLowerCase() !== '.mp4') fail('export requires --out FILE.mp4');
   const out = path.resolve(args.out);
   if (fs.existsSync(out) && !args.overwrite) fail('EXPORT_EXISTS: use --overwrite to replace the requested output');
@@ -183,6 +182,7 @@ export async function exportProject(projectDir, args) {
     return { doc, restored, expected };
   };
   prepare();
+  if (process.platform !== 'darwin') fail('EXPORT_MACOS_ONLY');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   // ponytail: CapCut has no public headless renderer; a bounded native UI bridge uses its real engine.
   let closed = null;
