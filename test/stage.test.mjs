@@ -313,6 +313,12 @@ test('stage: a project renamed while it is staged is told the way back', () => {
   const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
   fs.renameSync(fx.project, renamed);
   assert.throws(() => resolveProject('New Name', fx.root), error => error.code === 'STAGE_MISMATCH' && error.message.includes(`staged copy of ${fx.project}`));
+  // A new project with the old name must not take the place of the copy: nothing else has its edits.
+  applySpec(stage, patch('POP-1', { volume: 0.5 }), { processProbe: CLOSED });
+  writeDraft(fx.project, fx.doc);
+  assert.throws(() => startStage(fx.project, { root: fx.stages }), error => error.code === 'STAGE_LEFT' && error.message.includes(`mv '${stage}'`));
+  assert.equal(segment(live(stage), 'POP-1').volume, 0.5);
+  fs.rmSync(fx.project, { recursive: true });
   fs.renameSync(renamed, fx.project);
   assert.equal(resolveProject('Hook Edit', fx.root), stage);
 });

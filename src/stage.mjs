@@ -21,8 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, assertCapcutClosed, commitProjectFiles, copyTree, isStageDir,
-  managedFile, readJson, repairProject, sha256, stableJson, withProjectLock,
+  CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, STAGE_RENAMED, activeStage, assertCapcutClosed, commitProjectFiles, copyTree,
+  isStageDir, managedFile, readJson, repairProject, sha256, shq, stableJson, withProjectLock,
 } from './core.mjs';
 
 const BIG_FILE = 8 * 1024 * 1024;
@@ -144,6 +144,11 @@ export function startStage(liveDir, { root = stageRoot(), repair = true } = {}) 
   if (path.resolve(stage).startsWith(path.dirname(liveDir) + path.sep)) {
     throw new CapcutError('The stage must live outside CapCut\'s drafts folder; set CAPCUTCTL_STAGE_DIR elsewhere.',
       { code: 'STAGE_INSIDE_DRAFTS', exitCode: 2 });
+  }
+  // Another project had this name, and its edits may exist in this copy alone.
+  if (isStageDir(stage)) {
+    throw new CapcutError(`${stage} is the staged copy of another project that had this name, and only it has the edits. ${STAGE_RENAMED} `
+      + `Or put the copy aside, then start again: mv ${shq(stage)} ${shq(`${stage}.old`)}`, { code: 'STAGE_LEFT', exitCode: 2 });
   }
   // CapCut may be open and saving. Fingerprint, copy, fingerprint again: two equal reads around
   // the copy mean the copy is one consistent save, and that save is the base the swap checks.

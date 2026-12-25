@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 import {
   BUNDLED_ASSET_DIR, assetSearchRoots, loadPreset, preflight, presetFile, hasBinary,
 } from '../src/core.mjs';
+import { tilde } from '../src/health.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 /**
@@ -92,12 +94,15 @@ test('preflight names every environment problem and the command that fixes it', 
   const report = preflight();
   const byName = new Map(report.checks.map(c => [c.name, c]));
 
-  for (const basename of [
-    'asset: suheilai-rect-indigo-1080x1920 (2).png',
-    'asset: suheilai-circle-white-1080x1920.png',
+  // The row says what the picture is for, from the preset, and names the file without its folder.
+  for (const [name, file] of [
+    ['picture for split screen seam bar, screen frame', 'suheilai-rect-indigo-1080x1920 (2).png'],
+    ['picture for circle white ring', 'suheilai-circle-white-1080x1920.png'],
   ]) {
-    assert.equal(byName.get(basename)?.ok, true, 'bundled assets resolve with no setup at all');
+    assert.equal(byName.get(name)?.ok, true, 'bundled assets resolve with no setup at all');
+    assert.equal(byName.get(name).detail, file);
   }
+  assert.ok(!JSON.stringify(report.checks).includes(BUNDLED_ASSET_DIR), 'no row shows the folder of a picture');
 
   assert.ok(byName.has('ffmpeg') && byName.has('ffprobe'));
   assert.equal(byName.get('ffmpeg').ok, hasBinary('ffmpeg'));
@@ -200,6 +205,57 @@ test('preflight requires the declared Python runtime even when mlx_whisper itsel
   assert.equal(report.ok, false);
   assert.equal(report.checks.find(c => c.name === 'Python runtime')?.ok, false);
   assert.equal(report.checks.find(c => c.name === 'Whisper/MLX transcription')?.ok, false);
+});
+
+test('a machine without Whisper is ready: the row is optional and says who needs it', () => {
+  const root = tmpDir('capcutctl-preflight-whisper-');
+  const run = error => {
+    const report = preflight({
+      root,
+      binaryCheck: name => name !== 'mlx_whisper',
+      pythonCheck: () => [{ name: 'Python runtime', ok: true, detail: 'stub', interpreter: '/opt/declared/python3.12' }],
+      commandRunner: (command, args) => (args.includes('import whisper')
+        ? { ok: false, detail: `exited with status 1: Traceback (most recent call last): File "<string>", line 1, in <module> ${error}` }
+        : { ok: true, stdout: command === 'ffprobe' ? '2,2\n' : '' }),
+      statfs: () => ({ bsize: 4096, bavail: 1024 * 1024 }),
+    });
+    return { ready: report.ok, ...report.checks.find(check => check.name === 'Whisper/MLX transcription') };
+  };
+  const absent = run("ModuleNotFoundError: No module named 'whisper'");
+  assert.deepEqual([absent.ready, absent.ok, absent.blocking], [true, false, false]);
+  assert.equal(absent.detail, 'not installed (`cut` needs it; `captions` from sound has its own row above)');
+  assert.match(absent.fix, /`uv tool install mlx-whisper`.*openai-whisper/);
+  assert.match(run("ModuleNotFoundError: No module named 'torch'").detail, /openai-whisper: exited .* No module named 'torch'/,
+    'a module that is there and does not start keeps its message');
+});
+
+test('preflight checks the pictures of the preset in use, and its text does not show the home folder', () => {
+  const home = path.join(tmpDir('capcutctl-preflight-home-'), 'ann (b.c)'), presets = path.join(home, 'presets');
+  const layouts = loadPreset('layouts');
+  layouts.layouts.circle.overlay.asset = 'my-ring.png';
+  fs.mkdirSync(path.join(home, 'drafts'), { recursive: true });
+  fs.mkdirSync(presets);
+  fs.writeFileSync(path.join(presets, 'layouts.json'), JSON.stringify(layouts));
+  fs.mkdirSync(path.join(home, '.capcutctl'));      // more failures than the table has place for: it names the log file
+  fs.writeFileSync(path.join(home, '.capcutctl', 'log.jsonl'), Array.from({ length: 9 }, (_, i) =>
+    `${JSON.stringify({ at: new Date().toISOString(), cmd: 'add', kind: 'refused', code: `X${i}` })}\n`).join(''));
+  const stage = path.join(home, '.capcutctl', 'stage', 'demo', '.capcutctl');      // its project is gone: the report names the folder
+  fs.mkdirSync(stage, { recursive: true });
+  fs.writeFileSync(path.join(stage, 'stage-of.json'), JSON.stringify({ live: path.join(home, 'drafts', 'demo'), startedAt: '2024-01-01' }));
+  fs.writeFileSync(path.join(stage, '..', 'draft_info.json'), '{}');
+  fs.utimesSync(path.join(stage, '..', 'draft_info.json'), 0, 0);
+  const text = (HOME, ...args) => spawnSync(process.execPath, [new URL('../bin/capcutctl.mjs', import.meta.url).pathname, 'preflight', ...args],
+    { encoding: 'utf8', env: { ...process.env, HOME, CAPCUTCTL_STATE_DIR: '', CAPCUTCTL_STAGE_DIR: '', CAPCUTCTL_PRESET_DIR: presets } }).stdout;
+  // Without --root there is no drafts folder here, and the disk row names the home folder itself.
+  const table = text(home, '--root', path.join(home, 'drafts')), bare = text(home), brief = text(`${home}/`, '--brief');
+  assert.match(table, /-- {3}picture for circle white ring: my-ring\.png is not there\n +fix: /);
+  assert.match(table, /CapCut drafts folder: ~\/drafts\n/);
+  assert.match(table, /and 3 more in ~\/\.capcutctl\/log\.jsonl\n/);
+  assert.match(bare, /free disk space: .* available at ~ \(/);
+  assert.match(brief, /^Nobody has touched .* Only ~\/\.capcutctl\/stage\/demo has its edits\. Fix: /);
+  const shown = [...`${table}${bare}`.split('\n').filter(line => !/^ +fix: /.test(line)), ...brief.split('\n').map(line => line.split(' Fix: ')[0])];
+  for (const line of shown) assert.ok(!line.includes(home), line);
+  assert.equal(tilde(`${os.homedir()}2/x, ${os.homedir()}.`), `${os.homedir()}2/x, ~.`, 'the folder of another user is not ours');
 });
 
 test('preflight reports malformed presets instead of aborting the diagnostic', () => {

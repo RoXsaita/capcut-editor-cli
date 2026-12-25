@@ -13,7 +13,7 @@ refuse while CapCut is open, and take `--dry-run` (resolve, validate, report, wr
 | `contract` | The machine-readable command surface; --markdown renders the skill reference. | `capcutctl contract --markdown` |
 | `inspect` | Tracks, canvas and active timeline as JSON. | `capcutctl inspect --project NAME` |
 | `new` **T** | Create a project (clone of Preset 3, --blank, or --from a draft). | `capcutctl new --project NAME --blank --dry-run` |
-| `preflight` | Will this machine work: deps, artwork, SFX palette, drafts folder. | `capcutctl preflight` |
+| `preflight` | Will this machine work: deps, artwork, SFX palette, drafts folder. And what failed in the last 7 days. | `capcutctl preflight` |
 | `profile` init\|show\|where | The effective style profile, its layers (bundled → yours → --profile), and init for your own. | `capcutctl profile where` |
 | `projects` | List CapCut drafts. | `capcutctl projects --json` |
 | `scenes` | Every clip: time, track, desc, media, source; --transcript adds what is said. | `capcutctl scenes --project NAME --transcript` |
@@ -191,7 +191,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `oracle`: `--after` `--baseline` `--before` `--json` `--label` `--out` `--project` `--resource-noop` `--values`
 - `pace`: `--at` `--auto` `--cover` `--dry-run` `--max` `--min-gap` `--project` `--speed` `--track`
 - `polish`: `--dry-run` `--lead` `--motivated` `--no-interactions` `--no-sfx` `--no-transitions` `--project` `--track`
-- `preflight`: `--json` `--root`
+- `preflight`: `--brief` `--json` `--root`
 - `preview`: `--fps` `--from` `--max-minutes` `--native` `--no-cache` `--no-grade` `--out` `--project` `--resolution` `--to`
 - `profile`: `--dry-run` `--force` `--json` `--profile`
 - `projects`: `--json` `--root`

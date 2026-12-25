@@ -375,7 +375,10 @@ function preflightWhisper({ binaryCheck, commandRunner, interpreter = null }) {
   } else if (whisperReady) {
     detail = 'openai-whisper is importable; use a supported local/official --model because the default MLX model is unavailable';
   } else {
-    detail = `mlx_whisper: ${mlx.detail}; openai-whisper: ${whisper.detail}`;
+    // For a program or a module that is not there, "not installed" says it all. Any other failure keeps its message.
+    const broken = [mlxOnPath && `mlx_whisper: ${mlx.detail}`,
+      !/No module named 'whisper'/.test(whisper.detail) && `openai-whisper: ${whisper.detail}`].filter(Boolean);
+    detail = `${broken.join('; ') || 'not installed'} (\`cut\` needs it; \`captions\` from sound has its own row above)`;
   }
   return {
     // tools/aroll.py's default is the Hugging Face `mlx-community/...` id.  The Python
@@ -387,7 +390,7 @@ function preflightWhisper({ binaryCheck, commandRunner, interpreter = null }) {
       : mlxReady ? null
       : whisperReady
         ? 'install mlx-whisper (`uv tool install mlx-whisper`) for the default model, or pass an official plain --model such as `base`'
-        : 'install mlx-whisper (`uv tool install mlx-whisper`) or openai-whisper, then retry',
+        : '`uv tool install mlx-whisper` (Apple silicon), or install openai-whisper into the Python above and use `cut --model small`',
     mlxReady,
     whisperReady,
   };
@@ -476,6 +479,12 @@ export class CapcutError extends Error {
 }
 
 export const clone = value => JSON.parse(JSON.stringify(value));
+
+/** POSIX shell quoting for a command line we print for an agent to paste. */
+export function shq(value) {
+  const text = String(value);
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+}
 export const uuid = () => crypto.randomUUID().toUpperCase();
 /** A UUID derived from an op's seed, so both mirror documents mint the same one. */
 export const seededId = (seed, key) => {
@@ -1098,11 +1107,14 @@ export function activeStage(projectDir) {
   try { live = readJson(path.join(marker.stage, STAGE_OF)).live; } catch { /* not a staged copy */ }
   if (!path.isAbsolute(marker.stage) || typeof live !== 'string' || real(live) !== real(projectDir)) {
     throw new CapcutError(`The stage marker of ${path.basename(projectDir)} names ${marker.stage}, which `
-      + (typeof live === 'string' ? `is the staged copy of ${live}. If you renamed the project, give it that name back and the stage works again. ` : 'is no staged copy. ')
+      + (typeof live === 'string' ? `is the staged copy of ${live}. ${STAGE_RENAMED} ` : 'is no staged copy. ')
       + `If the project came from someone else, delete ${file}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
   return marker;
 }
+
+/** The way back to a staged copy without its project. `preflight` says it too (health.mjs). */
+export const STAGE_RENAMED = 'If you renamed the project, give it that name back and the stage works again.';
 
 /** A staged copy lives outside CapCut's drafts folder, so CapCut can neither see nor save it. */
 export function isStageDir(projectDir) {
@@ -1771,7 +1783,7 @@ export function preflight({
     ? 'probe returned no valid stream dimensions'
     : ffprobeProbe.detail;
   const ffprobeDetail = ffprobeOk
-    ? `executed a media probe${probeAsset ? ` on ${probeAsset}` : ''}`
+    ? `executed a media probe${probeAsset ? ` on ${path.basename(probeAsset)}` : ''}`
     : ffprobeFailure;
   add('ffprobe probe', ffprobeOk, ffprobeDetail,
       ffprobeOk ? null : 'repair or reinstall ffprobe, then retry `capcutctl preflight`');
@@ -1789,8 +1801,9 @@ export function preflight({
   const whisper = preflightWhisper({
     binaryCheck: available, commandRunner: command, interpreter: resolvedInterpreter,
   });
+  // Optional (SETUP.md): only `cut` and `xray --speech` transcribe with it.
   add('Whisper/MLX transcription', whisper.ok, whisper.detail, whisper.fix,
-      { mlxReady: whisper.mlxReady, whisperReady: whisper.whisperReady });
+      { blocking: false, mlxReady: whisper.mlxReady, whisperReady: whisper.whisperReady });
 
   // mograph renders its HTML/JS graphics in headless Chromium. Optional: every other command
   // works without it, so a missing browser is reported, never blocking.
@@ -1819,11 +1832,15 @@ export function preflight({
   }
   for (const { name, ok, detail, fix } of backgroundRows || []) add(name, ok, detail, fix, { blocking: false });
 
-  const assets = ['suheilai-rect-indigo-1080x1920 (2).png', 'suheilai-circle-white-1080x1920.png'];
-  for (const basename of assets) {
-    const roots = assetSearchRoots(layouts.assetSearchPaths || []);
-    const found = roots.map(assetRoot => path.join(assetRoot, basename)).find(file => fs.existsSync(file));
-    add(`asset: ${basename}`, Boolean(found), found || `not found in ${roots.join(', ')}`,
+  // The pictures that the layouts put over the video, named by what the preset uses them for. Only the
+  // file name is shown: people paste this table into a bug report, and a path holds their name.
+  const uses = new Map();
+  const use = (file, name) => { if (file) uses.set(file, [...(uses.get(file) || []), name.replaceAll('-', ' ')]); };
+  for (const [name, layout] of Object.entries(layouts.layouts || {})) use(layout?.overlay?.asset, `${name} ${layout?.overlay?.role ?? 'overlay'}`);
+  use(layouts.screenRecording?.frame?.asset, 'screen frame');
+  for (const [file, names] of uses) {
+    const found = Boolean(preflightAssetPath(layouts, file));
+    add(`picture for ${names.join(', ')}`, found, found ? file : `${file} is not there`,
       found ? null : 'reinstall, or set CAPCUTCTL_ASSET_DIR to a directory holding your own overlay');
   }
 
@@ -3640,7 +3657,7 @@ export function listSnapshots(projectDir) {
     .sort((a, b) => b.name.localeCompare(a.name));
 }
 
-function pidAlive(pid) {
+export function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
   catch (error) { return error.code !== 'ESRCH'; }

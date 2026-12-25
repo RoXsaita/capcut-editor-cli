@@ -828,9 +828,10 @@
     },
     "preflight": {
       "group": "start",
-      "summary": "Will this machine work: deps, artwork, SFX palette, drafts folder.",
+      "summary": "Will this machine work: deps, artwork, SFX palette, drafts folder. And what failed in the last 7 days.",
       "example": "capcutctl preflight",
       "options": [
+        "--brief",
         "--json",
         "--root"
       ],

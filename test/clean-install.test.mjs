@@ -103,7 +103,7 @@ test('the packed tarball runs help and preflight from a sandboxed HOME', t => {
   assert.equal(byName.get('background plate')?.blocking, false);
   assert.equal(byName.get('Caption generation')?.blocking, false);
   // The bundled overlays are in the tarball, so these pass with no setup whatsoever.
-  assert.equal(byName.get('asset: suheilai-circle-white-1080x1920.png')?.ok, true,
+  assert.equal(byName.get('picture for circle white ring')?.ok, true,
     'the overlay artwork must ship in the package');
 
   // A missing CapCut library is reported as missing — never as ready.

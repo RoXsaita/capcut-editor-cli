@@ -30,6 +30,7 @@ import {
   repairProject,
   resolveProject,
   restoreProjectSnapshot,
+  shq,
   stableJson,
   syncMirrors
 } from './core.mjs';
@@ -79,7 +80,9 @@ Usage:
   capcutctl xray jev-setup
   capcutctl xray selftest
 
-  capcutctl preflight [--root PATH] [--json]   — will this work on this machine? deps, assets, tools, disk
+  capcutctl preflight [--root PATH] [--brief] [--json]   — will this work on this machine? deps, assets, tools, disk
+                      — And what failed in the last 7 days (~/.capcutctl/log.jsonl), and what needs action now. --brief
+                        is for a scheduled job: silent and exit 0 when nothing needs action, else at most 5 lines and exit 1.
   capcutctl projects [--root PATH] [--json]
   capcutctl rm --project NAME [--dry-run] [--force-running]   — to .recycle_bin, registry entry dropped
   capcutctl close [--timeout MS] [--json]      — quit CapCut and wait for it to exit. A CapCut that an interrupted
@@ -646,12 +649,6 @@ function singleSegment(command, args) {
   return ids[0] ?? null;
 }
 
-/** POSIX shell quoting for a command line we print for an agent to paste. */
-export function shq(value) {
-  const text = String(value);
-  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
-}
-
 /**
  * The first build never writes captions, so its gate always FAILs on `captions` and the exit
  * code 1 reads like a broken build. When that is the ONLY failure (and there is no caption
@@ -1041,7 +1038,7 @@ export function contentRangeEnv(projectDir) {
 }
 
 /** A value flag in a raw argv (`--flag X` or `--flag=X`), or null. */
-function rawValueArg(argv, flag) {
+export function rawValueArg(argv, flag) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === flag) return argv[i + 1] ?? null;
     if (argv[i].startsWith(`${flag}=`)) return argv[i].slice(flag.length + 1);
@@ -1417,7 +1414,8 @@ export async function main(argv, dependencies = {}) {
                    brands: rows }, true);
   }
   if (command === 'close') {
-    const { assertNoExportRunning, closeOwnCapcut } = await import('./export-guard.mjs');
+    const { assertNoExportRunning, closeOwnCapcut, retireDeadLock } = await import('./export-guard.mjs');
+    try { retireDeadLock(); } catch { /* then the lock stays: that is no reason not to close */ }
     assertNoExportRunning();
     try {
       // A CapCut that an export started and left behind is ours to end; any other only gets a quit request.
@@ -1603,21 +1601,28 @@ export async function main(argv, dependencies = {}) {
   if (command === 'preflight') {
     // --project is accepted and ignored: preflight checks the machine, not a project, and an
     // agent that passes it out of habit should get the report, not an error.
-    const unknown = Object.keys(args).find(key => !['_', 'root', 'json', 'project'].includes(key));
-    if (unknown) throw unknownOptionError('preflight', unknown, ['--json', '--root']);
+    const unknown = Object.keys(args).find(key => !['_', 'root', 'json', 'brief', 'project'].includes(key));
+    if (unknown) throw unknownOptionError('preflight', unknown, ['--brief', '--json', '--root']);
     if (args._.length !== 1) {
       throw new CapcutError('preflight does not take positional arguments.', { exitCode: 2 });
     }
-    const report = preflight({ root });
+    const { health, healthText, briefText, tilde } = await import('./health.mjs');
+    const report = { ...preflight({ root }), health: health() };
+    if (args.brief && !args.json) {
+      const todo = briefText(report);
+      if (!todo.length) return;
+      process.exitCode = 1;
+      return print(todo.join('\n'));
+    }
     if (!report.ok) process.exitCode = 1;
     if (args.json) return print(report, true);
     const lines = [`capcutctl preflight — ${report.ok ? 'ready' : 'NOT ready'}`, ''];
     for (const c of report.checks) {
       const optional = c.blocking === false ? ' (optional)' : '';
-      lines.push(`${c.ok ? '  ok  ' : '  --  '} ${c.name}${optional}: ${c.detail}`);
+      lines.push(tilde(`${c.ok ? '  ok  ' : '  --  '} ${c.name}${optional}: ${c.detail}`));
       if (c.fix) lines.push(`         fix: ${c.fix}`);
     }
-    emit(`${lines.join('\n')}\n`);
+    emit(`${[...lines, ...healthText(report.health)].join('\n')}\n`);
     return;
   }
   if (command === 'projects') return print(listProjects(root), args.json);

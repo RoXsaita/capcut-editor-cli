@@ -27,7 +27,7 @@ export const GROUPS = Object.freeze([
 const doc = (group, summary, example, transactional = false) => Object.freeze({ group, summary, example, transactional });
 
 export const COMMAND_DOCS = Object.freeze({
-  preflight: doc('start', 'Will this machine work: deps, artwork, SFX palette, drafts folder.', 'capcutctl preflight'),
+  preflight: doc('start', 'Will this machine work: deps, artwork, SFX palette, drafts folder. And what failed in the last 7 days.', 'capcutctl preflight'),
   projects: doc('start', 'List CapCut drafts.', 'capcutctl projects --json'),
   new: doc('start', 'Create a project (clone of Preset 3, --blank, or --from a draft).', 'capcutctl new --project NAME --blank --dry-run', true),
   inspect: doc('start', 'Tracks, canvas and active timeline as JSON.', 'capcutctl inspect --project NAME'),
