@@ -115,12 +115,12 @@ uv tool install mlx-whisper          # the fast path on Apple silicon, and the d
 .venv/bin/python -m pip install -e '.[whisper]'   # portable fallback; use --model small (or another plain name)
 ```
 
-Caption generation (`captions` without `--cues`) needs the `[captions]` extra plus one
-speech-recognition module, and both must be importable by the interpreter `capcutctl`
-resolves (the one `preflight` names), not just installed somewhere:
+Caption generation (`captions` without `--cues`) needs one speech-recognition module, and
+it must be importable by the interpreter `capcutctl` resolves (the one `preflight` names),
+not just installed somewhere:
 
 ```bash
-.venv/bin/python -m pip install -e '.[captions]' mlx-whisper   # or faster-whisper off Apple silicon
+.venv/bin/python -m pip install mlx-whisper   # or faster-whisper off Apple silicon
 ```
 
 A `uv tool install mlx-whisper` alone puts the module in its own tool environment, so it

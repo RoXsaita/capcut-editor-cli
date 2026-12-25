@@ -62,10 +62,6 @@ def get_script_config(language: str) -> tuple[str, ScriptConfig]:
     return "unknown", _DEFAULT
 
 
-def is_latin_language(language: str) -> bool:
-    return get_script_config(language)[0] == "latin"
-
-
 def is_rtl_language(language: str) -> bool:
     return get_script_config(language)[1].is_rtl
 
@@ -97,10 +93,3 @@ def strip_emojis(text: str) -> str:
         flags=re.UNICODE,
     )
     return emoji_pattern.sub("", text or "").strip()
-
-
-def escape_ass_text(text: str) -> str:
-    text = (text or "").replace("\\", "\\\\")
-    text = text.replace("{", "\\{").replace("}", "\\}")
-    text = text.replace("\n", " ")
-    return text

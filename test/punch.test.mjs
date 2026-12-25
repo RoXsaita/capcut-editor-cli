@@ -5,14 +5,12 @@ import {
   opPunch, DEFAULT_ZOOM, CLICK_LEAD, CHANGE_HIGH, wordTime,
 } from '../src/punch.mjs';
 import { UPSCALE_REFUSE } from '../src/crispness.mjs';
-import { cameraValue } from '../src/add.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { main, setOutput } from '../src/cli.mjs';
 
 const US = s => Math.round(s * 1e6);
-const value = (segment, property, t, fallback = 0) => cameraValue(segment, property, US(t), fallback);
 
 function doc({
   srcIn = 0, srcDur = 10, timelineDur = 10, scale = 1, keys = null,

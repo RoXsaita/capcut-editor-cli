@@ -14,7 +14,6 @@ and nothing here becomes a FAIL on a classifier's word.
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -224,7 +223,3 @@ def intent_pass(text_result, speech, authored, unknown_items, use_jev):
 
 def _fmt(t):
     return f"{int(t // 60):02d}:{t % 60:05.2f}"
-
-
-def which_python():
-    return shutil.which("python3")

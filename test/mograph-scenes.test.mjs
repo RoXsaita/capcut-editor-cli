@@ -139,7 +139,7 @@ for (const [id, c] of Object.entries(CASES)) {
   test(`${id}: whole half-beats, a declared hand-off, cues inside the clip, readable text clear of the UI`, async t => {
     const b = await sharedBrowser();
     if (b.skip) return t.skip(b.skip);
-    const { context, page, meta } = await openPage(b.browser, id, c.params);
+    const { context, meta } = await openPage(b.browser, id, c.params);
     try {
       assert.equal(meta.beats, c.beats);
       assert.ok(Math.abs(meta.duration - c.beats * BEAT) < 1e-9);

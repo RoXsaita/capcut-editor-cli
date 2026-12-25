@@ -7,7 +7,7 @@ a split that was 900/1020 instead of 960/960, and an indigo frame 47px off its c
 This script resolves every segment to its on-canvas rect so those show up as numbers
 and as pixels.
 
-CapCut geometry model (verified against the suheil-vertical preset to 1px):
+CapCut geometry model (verified against a measured card layout to 1px):
     scale 1.0  == FIT the whole source inside the canvas (k0 = min(W/sw, H/sh))
     displayed  == (sw*k0*scale.x,  sh*k0*scale.y)
     centre     == (W/2 + tx*(W/2),  H/2 - ty*(H/2))      <- y is positive UP
@@ -54,7 +54,6 @@ _DEFAULT_FRAME_PERIOD = 1.0 / 30.0
 _SEEK_PREROLL = 2.0
 _PREVIEW_COMPOSITOR_VERSION = "preview-v6"
 _DEFAULT_PREVIEW_BOUNDS = (360, 640)
-_DEFAULT_CUT_OFFSET = None  # one timeline frame, resolved from the draft FPS
 _PREVIEW_HWACCEL = None
 
 

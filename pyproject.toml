@@ -26,9 +26,6 @@ dependencies = [
 # Neither is installed by default: they pull large wheels and download model weights on
 # first use, which must stay an explicit choice rather than a side effect of `pip install`.
 whisper = ["openai-whisper>=20231117"]
-# Caption import needs no Python. Generation uses the pinned Staging cue engine.
-# Install an ASR backend separately: mlx-whisper (Apple Silicon) or faster-whisper.
-captions = ["pysubs2>=1.8", "arabic-reshaper>=3", "python-bidi>=0.6"]
 
 [project.urls]
 Homepage = "https://github.com/RoXsaita/capcut-editor-cli"
@@ -64,7 +61,9 @@ ignore = [
 ]
 
 [tool.vulture]
-min_confidence = 80
+# vulture gives an unused function, class, constant or field a confidence of 60; at 80 it hides them.
+min_confidence = 60
 paths = ["tools"]
-# Unmodified, hash-pinned Staging snapshot; lint the adapter, not the vendored source.
-exclude = ["tools/caption_engine"]
+# Only a library uses these: unittest the test classes, pydantic the questions and answers of xray_jev.py.
+exclude = ["tools/watcher/test_privacy.py"]
+ignore_names = ["support", "supported", "contradicted", "unrelated", "noticeable", "likely", "possible", "unlikely", "insufficient_evidence"]

@@ -102,11 +102,6 @@
     const n = parseInt(hex.slice(1), 16);
     return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
   };
-  const mix = (h1, h2, p) => {
-    const a = parseInt(h1.slice(1), 16), b = parseInt(h2.slice(1), 16);
-    const ch = s => Math.round(lerp((a >> s) & 255, (b >> s) & 255, p));
-    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
-  };
 
   // ---- drawing helpers -----------------------------------------------------------------------
   const font = (weight, size, family = INTER, style = '') => `${style} ${weight} ${size}px ${family}`.trim();
@@ -301,7 +296,7 @@
   // ==============================================================================================
   // 02 TYPOGRAPHY  1.5 – 4.0
   // ==============================================================================================
-  function scene1(ctx, t, T) {
+  function scene1(ctx, t) {
     ctx.fillStyle = C.orange; ctx.fillRect(0, 0, W, H);
     const { F, ls, A, B, x0A, x0B, BL, cap, O } = M;
     const move = E.inOutExpo(prog(t, 0.64, 0.96));
@@ -547,7 +542,7 @@
   // ==============================================================================================
   // 05 TIMING  9.0 – 11.5
   // ==============================================================================================
-  function scene4(ctx, t, T) {
+  function scene4(ctx, t) {
     ctx.fillStyle = C.ink2; ctx.fillRect(0, 0, W, H);
     const ui = 1 - E.inCubic(prog(t, 1.7, 1.92));
     const gp = prog(t, 0, 0.3) * ui;

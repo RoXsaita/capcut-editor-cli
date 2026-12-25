@@ -39,6 +39,3 @@ for (const name of ['sfx', 'signature']) {
 
 // Every other preset still falls back to the bundled one.
 process.env.CAPCUTCTL_PRESET_DIR = dir;
-
-export const SFX_FIXTURE_DIR = dir;
-export const SFX_FIXTURE_FILE = stand_in;

@@ -61,15 +61,6 @@ export const STRESS_RAMP = profileValue('camera.stress.rampSeconds');
 export const STRESS_HOLD = profileValue('camera.stress.holdSeconds');
 export const DEFAULT_ENERGY_BIN = 0.01;
 
-function materialFor(doc, id) {
-  for (const values of Object.values(doc.materials || {})) {
-    if (!Array.isArray(values)) continue;
-    const found = values.find(item => item && item.id === id);
-    if (found) return found;
-  }
-  return null;
-}
-
 function masksOn(doc, segment) {
   const masks = doc.materials?.common_mask || [];
   if (segment.enable_video_mask === false) return [];

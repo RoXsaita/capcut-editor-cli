@@ -1,4 +1,4 @@
-"""Standalone adapter contract; run with the optional captions dependencies installed."""
+"""Standalone adapter contract."""
 import hashlib
 import json
 import sys
@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 
 class CaptionGenerationTests(unittest.TestCase):
-    def test_staging_snapshot_is_bundled_and_hash_pinned(self):
+    def test_engine_is_bundled_and_hash_pinned(self):
         vendor = ROOT / 'tools' / 'caption_engine'
         self.assertTrue((vendor / 'provenance.json').is_file(), 'Staging engine not bundled')
         manifest = json.loads((vendor / 'provenance.json').read_text())

@@ -623,11 +623,6 @@ export function discoverOpenDraftInfo({ root = DEFAULT_ROOT, processes = undefin
   return null;
 }
 
-/** Return only the discovered draft path for callers that do not need process evidence. */
-export function discoverOpenDraft(options = {}) {
-  return discoverOpenDraftInfo(options)?.path || null;
-}
-
 /** Machine-readable CapCut/process state used by status and by other agents. */
 export function capcutStatus({ root = DEFAULT_ROOT, processState = null, processes = undefined } = {}) {
   const state = processState || capcutProcess();

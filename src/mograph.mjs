@@ -359,7 +359,7 @@ export async function renderMograph({ template, params = {}, out, format = 'pror
   } finally { await browser.close(); }
 }
 
-/** Specific frames as PNG buffers, for determinism tests and QA. */
+/** Specific frames as PNG buffers. Only tests call it: they check single frames of the live renderer with it. */
 export async function renderFrames({ template, params = {}, times, profile = loadProfile(), fps } = {}) {
   const playwright = await loadPlaywright();
   const browser = await launch(playwright);

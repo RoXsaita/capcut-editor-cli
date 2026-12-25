@@ -23,8 +23,6 @@ import { pythonForTool } from './python.mjs';
 const r3 = n => Math.round(n * 1000) / 1000;
 const S = us => (us || 0) / 1e6;
 
-export const VERDICTS = Object.freeze(['SUPPORTED', 'CONTRADICTED', 'INSUFFICIENT']);
-
 /** Keys a blind checker must never see. `changeScore` is evidence, not a matcher score. */
 export const BLIND_FORBIDDEN_KEYS = Object.freeze([
   'score', 'scores', 'runnerUp', 'margin', 'reasons', 'ops', 'punchOn',

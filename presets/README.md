@@ -22,7 +22,6 @@ want it versioned; it never goes in this repo.
 | `adjust-layer.json` | harvested Custom adjustment lane that `grade --layer` clones |
 | `volume-keyframes.json` | harvested `KFTypeVolume` block + its units/time base, for `music --duck` |
 | `blank-draft.json` | the empty 1080×1920 draft `new --blank` starts from |
-| `suheil-vertical.json` | measured card-layout geometry (documentation; its editing rules now live in `profile.json`) |
 
 Paths are written `~/…` and expanded at load. CapCut still needs a real
 absolute path inside `draft_info.json`.

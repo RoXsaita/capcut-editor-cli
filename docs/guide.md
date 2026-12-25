@@ -108,7 +108,7 @@ capcutctl captions --project "My Edit" --cues captions.json
 
 Uses the Staging word-cue engine and local Whisper, then writes ordinary editable
 text clips. No paid CapCut recognition and no burned-in caption media. Caption
-import needs no Python; generation needs the optional caption/ASR dependencies.
+import needs no Python; generation needs a speech-recognition module (see SETUP.md).
 **Native visual parity and the complete Staging review loop are not yet certified.**
 See [setup, safety, tested behaviour, and remaining gates](native-captions.md).
 

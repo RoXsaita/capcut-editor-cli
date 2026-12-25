@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import test from 'node:test';
@@ -18,7 +17,6 @@ import {
   createSnapshot,
   dedupeMaterials,
   deepMerge,
-  discoverOpenDraft,
   draftEndUs,
   doctor,
   durationInfo,
@@ -743,7 +741,6 @@ test('status backend discovers an open draft, reports lock ownership, and waits 
   assert.equal(status.state, 'running');
   assert.deepEqual(status.pids, ['4242']);
   assert.equal(status.openDraft, fx.project);
-  assert.deepEqual(discoverOpenDraft({ root: fx.temp, processes }), fx.project);
 
   const unlocked = projectLockStatus(fx.project);
   assert.equal(unlocked.status, 'unlocked');

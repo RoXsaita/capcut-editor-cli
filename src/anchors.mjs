@@ -46,11 +46,6 @@ export function findWords(doc, principalIndex = null, { projectDir = null, cache
   return { file: null, offset: 0, reason: reason || 'no index file' };
 }
 
-/** The transcript file alone (callers that only hash or display it). */
-export function findWordsFile(doc, principalIndex = null, options = {}) {
-  return findWords(doc, principalIndex, options).file;
-}
-
 /** Load the words of a Whisper transcript file as [{ text, start, end }], source seconds. */
 export function loadWords(file) {
   const transcript = readJson(file);

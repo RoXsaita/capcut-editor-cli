@@ -64,7 +64,7 @@ For generation, use the CLI's Python environment:
 
 ```sh
 uv venv .venv
-uv pip install --python .venv/bin/python -e '.[captions]' mlx-whisper
+uv pip install --python .venv/bin/python -e . mlx-whisper
 ```
 
 On non-Apple hardware, install `faster-whisper` instead. FFmpeg is required.
@@ -74,9 +74,9 @@ paid transcription API. Native UI acceptance currently targets macOS CapCut.
 
 ## Staging behaviour retained
 
-- Hash-pinned snapshot of `dashboard/caption_engine`, including its license and
-  Changa ExtraBold font. No dashboard server, database, or local dashboard path is
-  required. The source Staging system is untouched.
+- The word-cue, spelling, and placement parts of `dashboard/caption_engine`, with its
+  license and the Changa ExtraBold font. No dashboard server, database, or local
+  dashboard path is required. The source Staging system is untouched.
 - One word per cue, with Staging's two-token particle exception.
 - Script-aware monotonic alignment and the deterministic برومبت spelling guard.
 - Staging's bounded sparse typo-correction prompt and validation, when a model
@@ -92,12 +92,9 @@ paid transcription API. Native UI acceptance currently targets macOS CapCut.
   multi-layer projects, actual timeline layouts supply the shot presets, rather
   than trying to infer them again from a low-quality proxy.
 
-This is a **pinned port**, not an automatically synchronized engine. Its original
-NOTICE/font README describe the larger Staging package; only active Changa is
-bundled here, not legacy Alexandria. `provenance.json` hashes every vendored file.
-Keep adapter changes outside that directory; deliberately repin and rerun parity
-tests when adopting future Staging changes. Ruff/Vulture exclude the immutable
-vendor snapshot, not the new adapter.
+This is a **cut-down port**, not an automatically synchronized engine: the code that burned
+text into a video is gone. `provenance.json` hashes every file. Keep adapter changes outside
+that directory; after a change inside it, write the new hash and run the caption tests.
 
 ## Model typo pass
 

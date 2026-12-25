@@ -1,7 +1,4 @@
-"""Fast, fail-open caption layout helpers.
-
-The layout pass is a single captioned-grid review after 20/50 scene placement. It is not a second caption product and it does not seed 34%.
-"""
+"""Caption positions for a finished picture: sample frames, find faces (Apple Vision), place each shot."""
 
 from __future__ import annotations
 
@@ -17,20 +14,12 @@ import tempfile
 from pathlib import Path
 from typing import Iterable
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
-
 DEFAULT_LAYOUT_POSITION = 34
 # 26 is the lowest line that stays above the platforms' own text (y 1500), 81 the highest under the top bar.
 ALLOWED_LAYOUT_POSITIONS = (27, 28, 34, 42, 50, 55, 60, 67, 81)
 MIN_LAYOUT_POSITION = 5
 MAX_LAYOUT_POSITION = 85
-# Vision timestamps are rounded to storyboard labels; allow a 50 ms tolerance
-# around the nominal ~0.75s sustained-interval rule.
-MIN_OVERRIDE_DURATION = 0.70
-MAX_LAYOUT_OVERRIDES = 8
 DEFAULT_GRID_FRAMES = 32
-DEFAULT_GRID_COLUMNS = 8
-DEFAULT_GRID_TILE_WIDTH = 200
 CAPTION_FACE_GUARD_HALF_HEIGHT = 0.035
 # Vision's face rectangle excludes much of the forehead/hair. Expand it into a
 # conservative head-safety rectangle before accepting a caption anchor.
@@ -188,19 +177,6 @@ def _faces_for_entry(entry: dict, faces_by_path: dict[str, list[dict]]) -> list[
     return faces
 
 
-def choose_scene_caption_preset(faces: list[dict]) -> int:
-    """Map Suheil's two recurring compositions to their approved anchors."""
-    if not faces:
-        return FULL_SCREEN_CAPTION_POSITION
-    primary = max(
-        faces,
-        key=lambda face: float(face.get("w", 1.0)) * float(face.get("h", 0.0)),
-    )
-    if float(primary.get("y", 0.0)) <= SPLIT_SCREEN_FACE_BOTTOM_THRESHOLD:
-        return SPLIT_SCREEN_CAPTION_POSITION
-    return FULL_SCREEN_CAPTION_POSITION
-
-
 def detect_scene_boundaries(video_path: str | Path) -> list[float]:
     """Find visual cuts independently of face detection and spoken words."""
     result = subprocess.run(
@@ -259,86 +235,6 @@ def build_cue_preset_overrides(
                               reason="shot_locked_scene_layout", confidence=1.0 if bottoms else 0.0,
                               position_source="auto", scene_id=scene_id,
                               scene_start=start, scene_end=end))
-    return intervals
-
-
-def build_cue_face_safe_overrides(
-    cues: list[dict],
-    frame_entries: list[dict],
-    faces_by_path: dict[str, list[dict]],
-    *,
-    preferred_position: int = DEFAULT_LAYOUT_POSITION,
-    allowed_positions: Iterable[int] | None = None,
-) -> list[dict]:
-    """Build face-safe overrides from one exact midpoint frame per cue."""
-    if len(cues) != len(frame_entries):
-        raise ValueError("cue face guard requires exactly one frame per cue")
-    targets: list[int | None] = []
-    for cue, entry in zip(cues, frame_entries, strict=True):
-        faces = _faces_for_entry(entry, faces_by_path)
-        if not faces:
-            targets.append(None)
-            continue
-        current_position = int(cue.get("position", preferred_position))
-        targets.append(
-            choose_face_safe_position(
-                faces,
-                preferred_position=current_position,
-                allowed_positions=allowed_positions,
-            )
-        )
-
-    # One isolated detector miss inside a stable run should not reopen the face.
-    for idx in range(1, len(targets) - 1):
-        if targets[idx] is None and targets[idx - 1] is not None and targets[idx - 1] == targets[idx + 1]:
-            targets[idx] = targets[idx - 1]
-
-    # Small head motion can alternate between adjacent safe anchors every word.
-    # Keep each contiguous side-of-face run at the conservative anchor that was
-    # safe for every cue: lowest below the face, highest above it.
-    idx = 0
-    while idx < len(targets):
-        target = targets[idx]
-        if target is None or target == preferred_position:
-            idx += 1
-            continue
-        direction = -1 if target < preferred_position else 1
-        end_idx = idx + 1
-        while end_idx < len(targets):
-            candidate = targets[end_idx]
-            if candidate is None or candidate == preferred_position:
-                break
-            candidate_direction = -1 if candidate < preferred_position else 1
-            if candidate_direction != direction:
-                break
-            end_idx += 1
-        stable = min(item for item in targets[idx:end_idx] if item is not None) if direction < 0 else max(
-            item for item in targets[idx:end_idx] if item is not None
-        )
-        targets[idx:end_idx] = [stable] * (end_idx - idx)
-        idx = end_idx
-
-    intervals: list[dict] = []
-    for cue, target in zip(cues, targets, strict=True):
-        if target is None or target == int(cue.get("position", preferred_position)):
-            continue
-        start = round(float(cue["start"]), 3)
-        end = round(float(cue["end"]), 3)
-        if end <= start:
-            continue
-        if intervals and intervals[-1]["position"] == target and abs(intervals[-1]["end"] - start) <= 0.002:
-            intervals[-1]["end"] = end
-            continue
-        intervals.append(
-            {
-                "start": start,
-                "end": end,
-                "position": target,
-                "reason": "deterministic_cue_face_guard",
-                "confidence": 1.0,
-                "position_source": "auto",
-            }
-        )
     return intervals
 
 
@@ -677,99 +573,6 @@ def build_video_face_guard_overrides(
         return build(entries)
 
 
-def _font(size: int):
-    for candidate in (
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-    ):
-        path = Path(candidate)
-        if path.exists():
-            try:
-                return ImageFont.truetype(str(path), size)
-            except OSError:
-                pass
-    return ImageFont.load_default()
-
-
-def _timestamp_label(value: float) -> str:
-    seconds = max(0.0, float(value))
-    minutes = int(seconds // 60)
-    remainder = seconds - (minutes * 60)
-    return f"{minutes:02d}:{remainder:05.2f}"
-
-
-def build_contact_sheet_from_frames(
-    frame_entries: list[dict],
-    output_path: str | Path,
-    *,
-    columns: int = 8,
-    tile_width: int = 200,
-) -> Path:
-    """Build a readable landscape storyboard with timestamp labels."""
-    if not frame_entries:
-        raise ValueError("frame_entries must not be empty")
-    cols = max(1, int(columns))
-    width = max(120, int(tile_width))
-    label_height = max(24, width // 8)
-    tile_height = round(width * 16 / 9)
-    cell_height = tile_height + label_height
-    rows = math.ceil(len(frame_entries) / cols)
-    sheet = Image.new("RGB", (cols * width, rows * cell_height), (10, 12, 20))
-    draw = ImageDraw.Draw(sheet)
-    label_font = _font(max(11, width // 16))
-
-    for idx, entry in enumerate(frame_entries):
-        path = Path(entry["path"])
-        with Image.open(path) as raw:
-            image = ImageOps.contain(raw.convert("RGB"), (width - 4, tile_height - 4))
-        x = (idx % cols) * width
-        y = (idx // cols) * cell_height
-        paste_x = x + (width - image.width) // 2
-        paste_y = y + (tile_height - image.height) // 2
-        sheet.paste(image, (paste_x, paste_y))
-        draw.rectangle((x, y + tile_height, x + width - 1, y + cell_height - 1), fill=(18, 21, 34))
-        label = f"#{idx + 1:02d}  {_timestamp_label(float(entry['timestamp']))}"
-        draw.text((x + 6, y + tile_height + 5), label, fill=(235, 240, 255), font=label_font)
-        draw.rectangle((x, y, x + width - 1, y + cell_height - 1), outline=(58, 65, 92), width=1)
-
-    out = Path(output_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(out, format="JPEG", quality=88, optimize=True)
-    return out
-
-
-def build_video_contact_sheet(
-    video_path: str | Path,
-    output_path: str | Path,
-    *,
-    duration: float,
-    max_frames: int = DEFAULT_GRID_FRAMES,
-    columns: int = DEFAULT_GRID_COLUMNS,
-    tile_width: int = DEFAULT_GRID_TILE_WIDTH,
-) -> dict:
-    """Extract and persist a full-video storyboard for the layout agent."""
-    timestamps = uniform_sample_times(duration, max_frames=max_frames)
-    with tempfile.TemporaryDirectory(prefix="caption-layout-frames-") as temp_dir:
-        entries = extract_storyboard_frames(
-            video_path,
-            timestamps,
-            temp_dir,
-            exact=True,
-        )
-        build_contact_sheet_from_frames(
-            entries,
-            output_path,
-            columns=columns,
-            tile_width=tile_width,
-        )
-    return {
-        "path": str(Path(output_path)),
-        "frame_count": len(entries),
-        "timestamps": [entry["timestamp"] for entry in entries],
-    }
-
-
 def parse_layout_agent_output(output: str) -> object:
     """Parse JSON from a bounded Hermes response, tolerating code fences."""
     cleaned = str(output or "").strip()
@@ -791,91 +594,6 @@ def parse_layout_agent_output(output: str) -> object:
             if isinstance(payload, (dict, list)):
                 return payload
     raise ValueError("No JSON layout payload found")
-
-
-def _canonical_position(value: object, *, allowed_positions: Iterable[int] | None = None) -> int | None:
-    aliases = {
-        "lower": 28,
-        "lower_clear": 28,
-        "default": 34,
-        "lower_mid": 34,
-        "mid": 42,
-        "middle": 42,
-        "split_center": 50,
-        "center": 50,
-        "upper": 55,
-        "upper_clear": 55,
-    }
-    candidates = tuple(sorted({int(item) for item in (allowed_positions or ALLOWED_LAYOUT_POSITIONS)}))
-    if not candidates:
-        candidates = ALLOWED_LAYOUT_POSITIONS
-    if isinstance(value, str) and value.strip().lower() in aliases:
-        numeric = aliases[value.strip().lower()]
-        return min(candidates, key=lambda candidate: abs(candidate - numeric))
-    numeric = _finite_float(value)
-    if numeric is None:
-        return None
-    bounded = max(MIN_LAYOUT_POSITION, min(MAX_LAYOUT_POSITION, numeric))
-    return min(candidates, key=lambda candidate: abs(candidate - bounded))
-
-
-def normalize_layout_overrides(
-    payload: object,
-    *,
-    duration: float,
-    min_confidence: float = 0.70,
-    min_duration: float = MIN_OVERRIDE_DURATION,
-    max_overrides: int = MAX_LAYOUT_OVERRIDES,
-    allowed_positions: Iterable[int] | None = None,
-) -> list[dict]:
-    """Validate agent output and return sparse, non-overlapping-ish overrides."""
-    raw = payload.get("overrides") if isinstance(payload, dict) else payload
-    if not isinstance(raw, list):
-        return []
-    dur = max(0.0, _finite_float(duration) or 0.0)
-    candidates: list[dict] = []
-    for item in raw[: max(1, int(max_overrides) * 4)]:
-        if not isinstance(item, dict):
-            continue
-        start = _finite_float(item.get("start"))
-        end = _finite_float(item.get("end"))
-        confidence = _finite_float(item.get("confidence"))
-        position = _canonical_position(
-            item.get("position", item.get("zone")),
-            allowed_positions=allowed_positions,
-        )
-        if start is None or end is None or position is None:
-            continue
-        confidence = 0.0 if confidence is None else max(0.0, min(1.0, confidence))
-        start = max(0.0, start)
-        end = min(dur, end) if dur else end
-        if end - start < float(min_duration) or confidence < float(min_confidence):
-            continue
-        candidates.append(
-            {
-                "start": round(start, 3),
-                "end": round(end, 3),
-                "position": position,
-                "reason": str(item.get("reason") or "agent_override")[:160],
-                "confidence": round(confidence, 3),
-                "position_source": "auto",
-            }
-        )
-
-    candidates.sort(key=lambda item: (-item["confidence"], item["start"], item["end"]))
-    accepted: list[dict] = []
-    for candidate in candidates:
-        overlaps = any(
-            candidate["start"] < existing["end"] and candidate["end"] > existing["start"]
-            for existing in accepted
-        )
-        if overlaps:
-            continue
-        accepted.append(candidate)
-        if len(accepted) >= max(1, int(max_overrides)):
-            break
-    accepted.sort(key=lambda item: (item["start"], item["end"]))
-    return accepted
 
 
 def apply_layout_overrides(
@@ -914,96 +632,3 @@ def apply_layout_overrides(
                         updated[key] = selected[key]
         output.append(updated)
     return output
-
-
-def apply_reference_positions(
-    cues: list[dict],
-    reference_cues: list[dict],
-    *,
-    timing_tolerance: float = 0.25,
-    minimum_match_ratio: float = 0.80,
-) -> tuple[list[dict], bool]:
-    """Seed a fresh cue track from a trusted same-source position map.
-
-    Text remains from the fresh ASR track. Only positions are borrowed, and the
-    source is marked ``reference`` so the visual pass may improve it while UI
-    edits marked ``manual`` remain protected.
-    """
-    if not cues or not reference_cues or len(cues) != len(reference_cues):
-        return [dict(cue) for cue in cues], False
-    seeded = [dict(cue) for cue in cues]
-    matches = 0
-    for cue, reference in zip(seeded, reference_cues):
-        start = _finite_float(cue.get("start"))
-        end = _finite_float(cue.get("end"))
-        ref_start = _finite_float(reference.get("start"))
-        ref_end = _finite_float(reference.get("end"))
-        ref_position = _finite_float(reference.get("position"))
-        if any(value is None for value in (start, end, ref_start, ref_end, ref_position)):
-            continue
-        assert start is not None and end is not None and ref_start is not None and ref_end is not None and ref_position is not None
-        if abs(start - ref_start) > timing_tolerance or abs(end - ref_end) > timing_tolerance:
-            continue
-        position = int(round(max(MIN_LAYOUT_POSITION, min(MAX_LAYOUT_POSITION, ref_position))))
-        cue["position"] = position
-        cue["position_source"] = "reference"
-        cue.pop("position_confidence", None)
-        cue.pop("position_reason", None)
-        matches += 1
-    matched = matches >= max(1, math.ceil(len(cues) * float(minimum_match_ratio)))
-    return (seeded if matched else [dict(cue) for cue in cues]), matched
-
-
-def build_reference_position_ranges(cues: list[dict]) -> list[dict]:
-    """Compress contiguous cue positions into a prompt-sized reference map."""
-    ranges: list[dict] = []
-    current: dict | None = None
-    for cue in cues:
-        start = _finite_float(cue.get("start"))
-        end = _finite_float(cue.get("end"))
-        position = _finite_float(cue.get("position"))
-        if any(value is None for value in (start, end, position)):
-            continue
-        assert start is not None and end is not None and position is not None
-        normalized_position = int(round(max(MIN_LAYOUT_POSITION, min(MAX_LAYOUT_POSITION, position))))
-        if current and current["position"] == normalized_position and start <= current["end"] + 0.05:
-            current["end"] = round(max(current["end"], end), 3)
-            continue
-        if current:
-            ranges.append(current)
-        current = {
-            "start": round(max(0.0, start), 3),
-            "end": round(max(start, end), 3),
-            "position": normalized_position,
-        }
-    if current:
-        ranges.append(current)
-    return ranges
-
-
-def normalize_layout_qa(
-    payload: object,
-    *,
-    duration: float,
-    min_confidence: float = 0.70,
-    max_overrides: int = MAX_LAYOUT_OVERRIDES,
-    allowed_positions: Iterable[int] | None = None,
-) -> dict:
-    """Validate the captioned-grid QA contract and its sparse corrections."""
-    data = payload if isinstance(payload, dict) else {}
-    approved = data.get("approved") is True
-    face_clear = data.get("face_clear") is True
-    overrides = normalize_layout_overrides(
-        data,
-        duration=duration,
-        min_confidence=min_confidence,
-        max_overrides=max_overrides,
-        allowed_positions=allowed_positions,
-    )
-    return {
-        "approved": approved,
-        "face_clear": face_clear,
-        "accepted": approved and face_clear,
-        "overrides": overrides,
-        "reason": str(data.get("reason") or "")[:300],
-    }

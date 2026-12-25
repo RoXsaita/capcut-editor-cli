@@ -72,7 +72,7 @@ than a motion quota:
 - **S.** `style.md` becomes provenance + a pointer to the profile.
 
 ### Cleanup
-- **T.** `suheil-vertical.json` `hardCutsByDefault` folds into the profile.
+- **T.** `hardCutsByDefault` of the old card-geometry preset folds into the profile.
 - **U.** The "Captions happen outside CapCut" finish law is removed; the profile decides.
 - **V.** `zoom --auto` deprecated.
 - **W.** The ~424 lines of private-recorder docs leave the agent path.

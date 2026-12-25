@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { buildProject } from './helpers/polish-project.mjs';
-import { applySpec, loadProject, validateDocument } from '../src/core.mjs';
+import { applySpec, hasBinary, loadProject, validateDocument } from '../src/core.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { opCaptions, captionDisplayText } from '../src/captions.mjs';
 import { captionStyleKey, captionStyleDrift } from '../src/house-rules.mjs';
 import { captionLayers } from '../src/gate.mjs';
 import { runCaptions } from '../src/captions-run.mjs';
-import { resetPythonCache } from '../src/python.mjs';
+import { resolvePython } from '../src/python.mjs';
 
 const cues = [
   {id: 1, start: 0, end: .5, text: 'خليت', position: 20},
@@ -145,7 +146,7 @@ let text = ''; process.stdin.on('data', d => { text += d; }).on('end', () => {
 });
 `, { mode: 0o755 });
   const before = process.env.CAPCUTCTL_PYTHON;
-  process.env.CAPCUTCTL_PYTHON = python; resetPythonCache();
+  process.env.CAPCUTCTL_PYTHON = python; resolvePython({ refresh: true });
   // The first look at CapCut stands for the wait: another command makes the edit shorter meanwhile.
   let looks = 0;
   const processProbe = () => {
@@ -158,7 +159,34 @@ let text = ''; process.stdin.on('data', d => { text += d; }).on('end', () => {
     assert.equal(captionTrack(loadProject(project).groups[0].doc).segments.length, 2);
   } finally {
     if (before == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = before;
-    resetPythonCache(); fs.rmSync(dir, { recursive: true, force: true });
+    resolvePython({ refresh: true }); fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('captions are made from the edited sound without a subtitle or text-shaping library', { skip: !hasBinary('ffmpeg') && 'needs ffmpeg' }, async () => {
+  const project = buildProject(), dir = path.dirname(project), modules = path.join(dir, 'modules');
+  fs.mkdirSync(modules);
+  // Only the speech model is a stand-in. The libraries of the old burn-in path are there, but break on import.
+  fs.writeFileSync(path.join(modules, 'mlx_whisper.py'), `
+def transcribe(path, **_options):
+    words = [{'word': w, 'start': s, 'end': e} for w, s, e in (('خليت', 0, .3), ('الـ', .3, .4), ('CV', .4, .8), ('برومت', .8, 1.1))]
+    return {'language': 'ar', 'text': 'خليت الـ CV برومت', 'segments': [{'start': 0, 'end': 1.1, 'text': 'خليت الـ CV برومت', 'words': words}]}
+`);
+  for (const name of ['pysubs2', 'arabic_reshaper', 'bidi']) fs.writeFileSync(path.join(modules, `${name}.py`), 'raise ImportError(__name__)\n');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:sample_rate=16000:duration=15',
+    '-f', 'wav', path.join(dir, 'face.mp4')]);
+  const settings = { PYTHONPATH: modules, CAPCUTCTL_CAPTION_TEXT_CHAIN: 'off' };
+  const before = Object.keys(settings).map(key => [key, process.env[key]]);
+  Object.assign(process.env, settings);
+  try {
+    const { bundle } = await runCaptions(project, {}, { forceRunning: true });
+    assert.equal(bundle.asr.backend, 'mlx-whisper');
+    const doc = loadProject(project).groups[0].doc, texts = new Map(doc.materials.texts.map(m => [m.id, JSON.parse(m.content).text]));
+    assert.deepEqual(captionTrack(doc).segments.map(s => [texts.get(s.material_id), s.target_timerange.start]),
+      [['خليت', 0], ['الـ CV', 300000], ['برومبت', 800000]]);
+  } finally {
+    for (const [key, value] of before) if (value == null) delete process.env[key]; else process.env[key] = value;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
