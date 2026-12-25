@@ -197,7 +197,8 @@ export function stagePlan(liveDir) {
   const conflicts = [
     ...liveChanged.filter(rel => isDocument(rel) || touched.has(rel)),
     ...added.filter(rel => liveFiles.has(rel) && fingerprint(path.join(liveDir, rel)) !== fingerprint(path.join(stage, rel))),
-  ].sort();
+    // CapCut rewrites its .bak copies when it only opens a project. A save changes the draft itself too.
+  ].filter(rel => !rel.endsWith('.bak')).sort();
   return { live: liveDir, stage, startedAt: marker.startedAt, changed, added, removed, liveChanged, liveAdded, conflicts };
 }
 

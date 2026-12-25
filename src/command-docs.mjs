@@ -37,7 +37,7 @@ export const COMMAND_DOCS = Object.freeze({
   status: doc('start', 'Is CapCut running; optionally wait for it to close.', 'capcutctl status --json'),
   close: doc('start', 'Quit CapCut and wait: writes are refused while it runs.', 'capcutctl close'),
   version: doc('start', 'Installed CLI version.', 'capcutctl version'),
-  help: doc('start', 'The full help text.', 'capcutctl help'),
+  help: doc('start', 'One line per command; `help NAME` for one command, --all for the full text.', 'capcutctl help'),
   contract: doc('start', 'The machine-readable command surface; --markdown renders the skill reference.', 'capcutctl contract --markdown'),
 
   cut: doc('aroll', 'Analyse a face take (transcript, energy, beats), then build the reviewed keep/order.', 'capcutctl cut VIDEO --keep 0,2-9 --order 0,2,3,4,5,6,7,8,9 --dry-run'),

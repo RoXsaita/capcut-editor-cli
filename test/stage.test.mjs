@@ -86,6 +86,10 @@ test('stage: writes land on a copy outside the drafts folder while CapCut runs; 
   assert.ok(status.changed.includes('Timelines/TL/draft_info.json'));
   assert.deepEqual(status.conflicts, []);
 
+  // CapCut only opened the project: its .bak copies changed, the draft did not. That is no save.
+  fs.appendFileSync(path.join(fx.project, 'draft_info.json.bak'), ' ');
+  assert.deepEqual(stageStatus(fx.project).conflicts, []);
+
   // The swap keeps the existing guard.
   assert.throws(() => commitStage(fx.project, { processProbe: RUNNING }), error => error.code === 'CAPCUT_RUNNING');
   const dry = commitStage(fx.project, { dryRun: true });

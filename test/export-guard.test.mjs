@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-guard-'));
 process.env.CAPCUTCTL_STATE_DIR = state;
-const { assertNoExportRunning, closeOwnCapcut, exportProblems, openCapcut, ownCapcut, repairMediaPanel, staleMediaPanel, withExportTurn } = await import('../src/export-guard.mjs');
+const { assertNoExportRunning, closeOwnCapcut, exportProblems, noteBuild, openCapcut, ownCapcut, repairMediaPanel, runningExport, staleMediaPanel, withExportTurn } = await import('../src/export-guard.mjs');
 const { stageNative } = await import('../src/export.mjs');
 const quiet = { sleep: async () => {}, note: () => {} };
 const LOCK = path.join(state, 'export.lock'), OWNER = path.join(state, 'opened-capcut.json');
@@ -97,8 +97,35 @@ test('media CapCut would stop on is named before CapCut opens', () => {
   assert.deepEqual(codes(doc, dir), ['EXPORT_MEDIA_TYPE']);
   doc.materials.videos[0] = { id: 'V', type: 'video', path: path.join(media, 'gone.mp4') };
   assert.deepEqual(codes(doc, dir), ['EXPORT_MEDIA_MISSING']);
-  doc.tracks = [];
+  doc.materials.videos.push({ id: 'OK', type: 'video', path: path.join(media, 'media__take.mp4') });
+  doc.tracks[0].segments[0].material_id = 'OK';
   assert.deepEqual(codes(doc, dir), [], 'unused media does not matter');
+});
+
+test('a project without clips, or whose last build failed, is not exported', () => {
+  const { dir, doc } = project();
+  assert.deepEqual(codes({ ...doc, tracks: [] }, dir), ['EXPORT_PROJECT_EMPTY']);
+  noteBuild(dir, new Error('Cue 7 is bad\nmore'));
+  const [problem] = exportProblems(doc, dir, { freeBytes: 1e11 });
+  assert.equal(problem.code, 'EXPORT_BUILD_FAILED');
+  assert.match(problem.message, /Cue 7 is bad\), so this is the version from before it.*--as-is/);
+  assert.deepEqual(codes(doc, dir, { freeBytes: 1e11, asIs: true }), []);
+  noteBuild(dir);
+  assert.deepEqual(codes(doc, dir), [], 'a good build forgets it');
+  noteBuild(dir, new Error('x'));
+  fs.appendFileSync(path.join(dir, 'draft_info.json'), ' ');
+  assert.deepEqual(codes(doc, dir), [], 'and so does any later change');
+});
+
+test('only another process with its own CapCut open counts as a running export', () => {
+  const m = mac();
+  openCapcut('/p', m.deps);
+  m.starts[900] = 'alive';
+  assert.equal(runningExport(m.deps), null, 'no lock');
+  fs.writeFileSync(LOCK, JSON.stringify({ pid: 900, started: 'alive', project: 'Busy' }));
+  assert.equal(runningExport(m.deps).project, 'Busy');
+  assert.equal(runningExport({ ...m.deps, status: () => ({ running: true, pids: ['7'] }) }), null, 'a CapCut the user opened');
+  fs.rmSync(LOCK); fs.rmSync(OWNER);
 });
 
 test('localize repairs the media panel: relink to the project copy, drop the unused, keep what is really missing', () => {

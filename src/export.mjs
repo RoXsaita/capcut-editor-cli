@@ -178,7 +178,7 @@ export async function exportProject(projectDir, args) {
     const { doc, restored } = loadWorkingDoc(projectDir);
     const expected = reviewContentRange(doc, projectDir).end;
     assertNoTailPastContent(doc, expected);
-    const problems = exportProblems(doc, projectDir, { out });
+    const problems = exportProblems(doc, projectDir, { out, asIs: args.asIs });
     if (problems.length) failCode(problems[0].code, problems.map(p => p.message).join(' '), { problems });
     return { doc, restored, expected };
   };

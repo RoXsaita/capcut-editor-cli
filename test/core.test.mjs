@@ -39,6 +39,7 @@ import {
   unsetPath,
   waitForCapcutClosed
 } from '../src/core.mjs';
+import { principalTrack } from '../src/polish.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 test('patch and unset reject prototype traversal', () => {
@@ -364,6 +365,16 @@ test('CapCut probe errors are unknown and only verified no-match is closed', t =
   assert.equal(noMatch.verified, true);
   assert.doesNotThrow(() => assertCapcutClosed({ probe: () => noMatch }));
 
+  // The CapCut of a running export closes by itself: a write waits for it. One nobody exports from refuses at once.
+  const open = { running: true, verified: true, pids: ['42'] };
+  let polls = 0;
+  const own = { probe: () => (polls < 3 ? open : noMatch), sleep: () => { polls++; } };
+  assert.equal(assertCapcutClosed({ ...own, exporting: () => ({ project: 'Other' }) }).running, false);
+  assert.equal(polls, 3);
+  polls = 0;
+  assert.throws(() => assertCapcutClosed({ ...own, exporting: () => null }), { code: 'CAPCUT_RUNNING' });
+  assert.equal(polls, 0);
+
   const throwing = capcutProcess({
     spawn: () => { throw Object.assign(new Error('pgrep unavailable'), { code: 'ENOENT' }); },
   });
@@ -627,6 +638,18 @@ test('segment.clone mints the same extra-material ids in every mirror document',
   const refs = d => d.tracks[1].segments.find(s => s.id === 'NEW').extra_material_refs;
   assert.deepEqual(refs(root), refs(timeline));
   assert.equal(new Set(refs(root)).size, 2, 'two extras must not collapse onto one id');
+});
+
+test('a small gap in the main track does not move the end of the edit to the parked clips', () => {
+  const fx = fixture({ drift: false });
+  fs.mkdirSync(path.join(fx.project, '.capcutctl'), { recursive: true });
+  fs.writeFileSync(path.join(fx.project, '.capcutctl', 'created.json'), stableJson({ preserved: { start: 80_000_000, end: 87_000_000 } }));
+  const doc = readJson(path.join(fx.project, 'draft_info.json'));
+  const end = contentEndUs(doc, fx.project);
+  const track = principalTrack(doc).track, first = track.segments[0];
+  track.segments.push({ ...first, id: 'AFTER-GAP', target_timerange: { start: end + 70_000, duration: 2_000_000 } });
+  assert.throws(() => principalTrack(doc), { code: 'NO_PRINCIPAL_TRACK' });
+  assert.equal(contentEndUs(doc, fx.project), end + 2_070_000, 'not 80 s');
 });
 
 test('shared duration helpers distinguish edit end from the full parked draft end', () => {
@@ -1392,6 +1415,24 @@ test('dedupe merges loosely only media copies; speeds and texts must be byte-ide
   assert.deepEqual([...merged], [{ kind: 'speeds', id: 'S2' }]);
   assert.deepEqual(merged.unmerged, [{ kind: 'speeds', id: 'S1' }, { kind: 'texts', id: 'T1' }]);
   assert.equal(validateDocument(doc, { checkFiles: false }).filter(item => item.code === 'CONFLICTING_MATERIAL_ID').length, 2);
+});
+
+test('an edit after a CapCut save merges the media it repeated, and still refuses a real conflict', () => {
+  const fx = fixture({ drift: false });
+  const patch = { version: 1, operations: [{ op: 'timeline.set', duration: 5_000_000 }] };
+  const repeat = change => rewriteMirrors(fx, doc => {
+    const kind = Object.keys(doc.materials).find(k => doc.materials[k]?.some?.(m => m.path));
+    const media = doc.materials[kind].find(m => m.path);
+    doc.materials[kind] = [...doc.materials[kind].filter(m => m.id !== media.id), media, { ...media, ...change }];
+  });
+  repeat({ audio_fade: { id: 'noise' } });
+  assert.ok(doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
+  applySpec(fx.project, patch, { forceRunning: true });
+  assert.ok(!doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
+  for (const change of [{ width: 1, height: 1 }, { crop: { upper_left_x: 0.2 } }]) {
+    repeat(change);
+    assert.throws(() => applySpec(fx.project, patch, { forceRunning: true }), { code: 'VALIDATION_FAILED' });
+  }
 });
 
 test('sync leaves a conflicting speed for the human and says so; doctor still reports it', () => {

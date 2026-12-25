@@ -20,7 +20,7 @@ refuse while CapCut is open, and take `--dry-run` (resolve, validate, report, wr
 | `status` | Is CapCut running; optionally wait for it to close. | `capcutctl status --json` |
 | `timeline` | ASCII stacked timeline. | `capcutctl timeline --project NAME` |
 | `version` | Installed CLI version. | `capcutctl version` |
-| `help` | The full help text. | `capcutctl help` |
+| `help` | One line per command; `help NAME` for one command, --all for the full text. | `capcutctl help` |
 
 ## Talking head (A-roll)
 
@@ -166,7 +166,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `endcard`: `--at` `--dry-run` `--hold` `--no-sfx` `--project` `--scale` `--text`
 - `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--profile` `--project`
 - `evals`: `--cases` `--json` `--record`
-- `export`: `--grid` `--no-gate` `--no-review` `--no-rulebook` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--rulebook` `--script` `--style` `--times` `--wait` `--xray`
+- `export`: `--as-is` `--grid` `--no-gate` `--no-review` `--no-rulebook` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--rulebook` `--script` `--style` `--times` `--wait` `--xray`
 - `export-grid`: `--media` `--out` `--times`
 - `fade`: `--at` `--dry-run` `--in` `--out` `--plan` `--project` `--segments` `--track`
 - `find`: `--boxes` `--context` `--focus` `--kind` `--media` `--min-score` `--moments` `--refresh` `--region` `--says` `--settle` `--shows` `--strip`
@@ -224,3 +224,4 @@ Every option each command accepts, from `capcutctl contract`.
 - `wrap`: `--dry-run` `--glow` `--no-ease` `--no-sfx` `--no-zoom` `--only` `--plan` `--project` `--text` `--track` `--words` `--zoom-at`
 - `xray`: `--crop` `--frame` `--frames` `--from` `--jev` `--json` `--lang` `--no-text` `--out` `--per-family` `--project` `--rounds` `--seed` `--speech` `--t` `--to` `--xray`
 - `zoom`: `--at` `--auto` `--dry-run` `--ease` `--hold` `--min-length` `--no-ease` `--plan` `--project` `--stress` `--to` `--track` `--words`
+- `help`: `--all`

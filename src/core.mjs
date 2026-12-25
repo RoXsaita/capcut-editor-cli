@@ -36,6 +36,7 @@ import { opVariantHook } from './variant.mjs';
 import { isPreframed } from './origin.mjs';
 import { profileValue as readProfileValue, userDir } from './profile.mjs';
 import { preflightPython } from './python.mjs';
+import { runningExport } from './export-guard.mjs';
 import { LEDGER_RELATIVE, clampOverruns, nextLedger, readLedgerFile, readMetaRecord, restoreMeta } from './repair.mjs';
 
 export const DEFAULT_ROOT = path.join(
@@ -894,8 +895,16 @@ export function closeCapcut({
   throw failure;
 }
 
-export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess } = {}) {
-  const state = probe();
+export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess, exporting = runningExport, waitSeconds = 900,
+  sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } = {}) {
+  let state = probe();
+  // The CapCut of a running `export` closes by itself in a minute or two. Refusing for it left
+  // builds half done, so wait for that one. A CapCut the user opened still refuses at once.
+  // ponytail: nothing stops an export from starting inside the write that follows (under a second).
+  for (let i = 0, by; state.running && !forceRunning && i < waitSeconds && (by = exporting()); i++, state = probe()) {
+    if (!i) process.stderr.write(`waiting for the export of "${by.project}" to finish\n`);
+    sleep(1000);
+  }
   if ((state.running !== false || state.verified === false) && !forceRunning) {
     const unknown = state.running == null || state.verified === false;
     throw new CapcutError(
@@ -958,8 +967,20 @@ function editEndUs(doc, projectDir, withEnding) {
     }
     return parked ? Math.min(end, parked.start) : end;
   }
-  if (parked) return parked.start;
-  return Number.isFinite(doc?.duration) ? doc.duration : 0;
+  if (!parked) return Number.isFinite(doc?.duration) ? doc.duration : 0;
+  // No video track runs without a gap from 0 (a hand-made cut left 0.07 s open): the edit ends
+  // with its last clip, not where the parked clips once began. Two exports were refused for it.
+  for (const { segment } of allSegments(doc)) {
+    const target = segment.target_timerange;
+    if (target?.start < parked.start - DURATION_TOLERANCE_US) end = Math.max(end, target.start + (target.duration || 0));
+  }
+  return end > 0 ? Math.min(end, parked.start) : parked.start;
+}
+
+/** Lengths are typed in milliseconds: a window that ends up to 1 ms past its file ends with the file. */
+export function endWithFile(startUs, durationUs, fileUs) {
+  const over = startUs + durationUs - fileUs;
+  return over > 0 && over <= 1000 ? durationUs - over : durationUs;
 }
 
 /** Last target end on any track, excluding the top-level declared duration. */
@@ -4192,16 +4213,17 @@ export function applySpec(projectDir, spec, options = {}) {
   // each op used to re-read created.json and measure from the ORIGINAL window, so two ops in
   // one spec slid the endcard twice.
   const shared = {};
-  const tx = executeTransaction(projectDir, groups => groups.map(group => ({
-    group: group.name,
-    operations: applyOperations(group.doc, operations, {
+  const tx = executeTransaction(projectDir, groups => groups.map(group => {
+    // CapCut's own save, so every export, repeats material ids with noise; each later write was refused for it.
+    dedupeMaterials(group.doc, { identical: false });
+    return { group: group.name, operations: applyOperations(group.doc, operations, {
       projectDir,
       group: group.name,
       shared,
       dryRun: Boolean(options.dryRun),
       mediaDurationProbe: options.mediaDurationProbe,
-    })
-  })), {
+    }) };
+  }), {
     ...options,
     label: options.label || spec.name || 'apply',
     extraWrites: ({ working } = {}) => {
@@ -4347,9 +4369,12 @@ export function restoreProjectSnapshot(projectDir, snapshotNameOrPath, options =
  * vouch for it, and two speeds 1.0 and 2.5 under one id agree on every loose key — merging
  * them silently picked one clip's speed for both. Those merge only when byte-identical, the
  * test validateDocument uses, so doctor still reports the rest. The returned array lists
- * what merged; `.unmerged` lists the conflicting ids left for the human.
+ * what merged; `.unmerged` lists the conflicting ids left for the human. `identical: false`
+ * leaves byte-identical copies alone: they are no conflict.
  */
-export function dedupeMaterials(doc) {
+export function dedupeMaterials(doc, { identical: mergeIdentical = true } = {}) {
+  // CapCut writes a full crop back as 0.9999999999999997; a crop that really differs is somebody's edit.
+  const crop = value => JSON.stringify(value.crop, (_, v) => (typeof v === 'number' ? Math.round(v * 1e6) : v));
   const merged = [];
   const unmerged = [];
   for (const [kind, values] of Object.entries(doc.materials || {})) {
@@ -4367,8 +4392,10 @@ export function dedupeMaterials(doc) {
       const sameMedia = media
         && ['width', 'height', 'type', 'material_name']
           .every(k => JSON.stringify(prev[k]) === JSON.stringify(value[k]))
+        && crop(prev) === crop(value)
         && (prev.duration === value.duration || Math.abs((prev.duration || 0) - (value.duration || 0)) <= 34_000);
-      if (identical || sameMedia) merged.push({ kind, id: value.id });
+      if (identical ? mergeIdentical : sameMedia) merged.push({ kind, id: value.id });
+      else if (identical) keep.push(value);
       else {
         keep.push(value);                          // a real collision: leave it for doctor
         if (!unmerged.some(row => row.kind === kind && row.id === value.id)) unmerged.push({ kind, id: value.id });

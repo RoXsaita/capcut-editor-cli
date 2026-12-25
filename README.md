@@ -155,8 +155,8 @@ Every command with its purpose, an example and every option: [docs/commands.md](
 
 <!-- COMMANDS:END -->
 
-`capcutctl help` prints the full help text, and `capcutctl contract` prints the same surface as
-JSON. After changing a command, refresh the contract and these docs:
+`capcutctl help` lists every command on one line, `capcutctl NAME --help` explains one of them, and
+`capcutctl contract` prints the same surface as JSON. After changing a command, refresh the contract and these docs:
 
 ```bash
 capcutctl contract > docs/cli-contract.json

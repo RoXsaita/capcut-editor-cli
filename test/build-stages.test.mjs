@@ -245,6 +245,9 @@ test('a loudness refusal falls back and FAILs the gate; any other sound error pr
   const measured = await runBuild(dir, quiet({ endcard: {}, sound: { loudness: true } }), RUN);
   assert.ok(measured.skipped.some(s => s.stage === 'loudness'), JSON.stringify(measured.skipped));
   assert.ok(measured.gate.failed.includes('build-stages'));
+  const again = await runBuild(dir, quiet({ endcard: {}, sound: { loudness: true } }), RUN);
+  assert.notEqual(again.upToDate, true, 'a sound that could not be measured is measured again, not replayed');
+  assert.match(again.stages.reason, /could not measure the sound/);
 
   const other = buildProject();
   const profile = path.join(path.dirname(other), 'profile.json');

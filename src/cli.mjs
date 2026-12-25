@@ -88,7 +88,7 @@ Usage:
                                 report CapCut state; optionally request quit and return a branchable close result
   capcutctl export --project NAME --out FILE.mp4 [--overwrite] [--grid FILE.png] [--times 3,9,15] [--xray DIR]
                    [--pause SECONDS] [--script FILE] [--review-model sonnet] [--no-review] [--no-gate]
-                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy] [--rulebook FILE] [--no-rulebook]
+                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy] [--rulebook FILE] [--no-rulebook] [--as-is]
                       — native macOS export. Checks the media, media panel and disk first; waits its turn when
                         another export runs (--wait, default 900); starts CapCut when it is closed and then
                         closes the one it started, never yours; tries once more when the screen got in the way.
@@ -100,6 +100,8 @@ Usage:
                         the profile/style build recorded; --profile/--style override it. Refuses
                         (EXPORT_TAIL_PAST_CONTENT) a draft that runs past the edit's end. The final gates fold
                         in your rulebook (see gate); --rulebook FILE picks another, --no-rulebook skips it.
+                        Also refuses an empty project, and one whose last build failed: --as-is exports
+                        the version from before that build on purpose.
   capcutctl export-grid --media FILE --out GRID.png [--times 3,9,15]
                       — fast labelled grid from an existing exported video; no CapCut UI.
   capcutctl check-export --media FILE.mp4 [--project NAME] [--target -14] [--peak -1] [--sheet FILE.png] [--json]
@@ -533,7 +535,7 @@ export const BOOLEAN_FLAGS = Object.freeze(new Set([
   'glow', 'plain', 'clear', 'reset', 'overwrite', 'ease', 'noEase', 'easePosition', 'stress', 'allowBoost', 'peakOnly', 'values',
   'faceDetail', 'replaceExisting', 'replace', 'record', 'allowUnsafe', 'markdown', 'brief', 'check', 'restyle',
   'reposition', 'clamp',
-  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'fix', 'all', 'noRulebook',
+  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'asIs', 'fix', 'all', 'noRulebook',
 ]));
 
 /** Value flags that may repeat; each occurrence is kept, in order. */
@@ -1097,7 +1099,9 @@ function nearest(word, candidates, limit = 3) {
 }
 
 /** Words agents reach for that are another command's name here. */
-const COMMAND_ALIASES = Object.freeze({ list: ['projects'], ls: ['projects'], tracks: ['inspect', 'timeline'] });
+const COMMAND_ALIASES = Object.freeze({ list: ['projects'], ls: ['projects'], tracks: ['inspect', 'timeline'],
+  snapshots: ['snapshot', 'restore'], duck: ['music'], seams: ['polish'], blur: ['layout'], text: ['captions', 'mograph'],
+  open: ['export', 'status'], query: ['scenes', 'inspect'], logos: ['build'] });
 
 /**
  * A short, pointed refusal. It used to append the whole 37 KB HELP and suggest nothing, which
@@ -1249,13 +1253,15 @@ export async function main(argv, dependencies = {}) {
     return;
   }
   const args = parseArgs(argv);
-  if (!command || command === 'help' || command === '--help') return print(HELP);
-  if (args.help) {
-    // `capcutctl notes --help` is a question about notes, not about all 60 commands.
-    const { commandHelp } = await import('./contract.mjs');
-    const slice = commandHelp(command);
-    if (!slice) throw await unknownCommandError(command);
-    return emit(slice);
+  const plain = !command || command === 'help' || command === '--help';
+  if (plain && args.all) return print(HELP);
+  const topic = plain ? args._[1] : args.help && command;
+  if (plain || topic) {
+    // `capcutctl notes --help` is a question about notes, not about all 70 commands.
+    const { commandHelp, commandList } = await import('./contract.mjs');
+    const text = topic ? commandHelp(topic) : commandList();
+    if (!text) throw await unknownCommandError(topic);
+    return emit(text);
   }
   if (command === 'notes') applyNotesAliases(args);
   await validateOptions(command, args);
@@ -2275,10 +2281,18 @@ export async function main(argv, dependencies = {}) {
     if (!args.edit) throw new CapcutError('build needs --edit edit.json (see the capcut-editing skill for the format).', { code: 'PLAN_MISSING', exitCode: 2 });
     // `dependencies.build` stands in for the build pipeline in tests of this output.
     const { readEditPlan, runBuild } = dependencies.build || await import('./build.mjs');
-    const plan = readEditPlan(args.edit);
-    if (!args.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
-    const result = await runBuild(projectDir, plan, { dryRun: Boolean(args.dryRun), force: Boolean(args.force),
-      forceRunning: Boolean(args.forceRunning), backup: !args.noBackup });
+    const { noteBuild } = await import('./export-guard.mjs');
+    let result;
+    try {
+      const plan = readEditPlan(args.edit);
+      if (!args.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+      result = await runBuild(projectDir, plan, { dryRun: Boolean(args.dryRun), force: Boolean(args.force),
+        forceRunning: Boolean(args.forceRunning), backup: !args.noBackup });
+    } catch (error) {
+      if (!args.dryRun) try { noteBuild(projectDir, error); } catch { /* the build's own error matters more */ }
+      throw error;
+    }
+    if (!args.dryRun) noteBuild(projectDir);
     if (result.gate?.verdict === 'FAIL') process.exitCode = 1;
     if (args.json) return print(result, true);
     const { gateText } = await import('./gate.mjs');

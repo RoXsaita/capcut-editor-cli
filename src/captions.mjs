@@ -110,23 +110,30 @@ export function opCaptionsRestyle(doc, op, context = {}) {
 
 export function validateCaptionCues(cues, duration) {
   if (!Array.isArray(cues) || !cues.length || cues.length > 10000) fail('CAPTION_CUES', 'Supply 1–10000 word cues.');
-  let previous = -1; const ids = new Set();
-  return cues.map((cue, index) => {
+  let previous = -1; const ids = new Set(), bad = [];
+  const checked = cues.map((cue, index) => {
     const {start, end, text} = cue || {}, position = cue?.position ?? HOUSE_POSITION;
+    const refuse = (code, why) => bad.push({code, text:`Cue ${cue?.id ?? index + 1} "${text}": ${why}`});
     if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)
         || start < 0 || end <= start || start <= previous || end > duration + .001) {
-      fail('CAPTION_TIMING', `Cue ${index + 1} must have finite, ordered, unique times inside the project content.`);
-    }
-    if (cue.id == null || ids.has(String(cue.id))) fail('CAPTION_ID', 'Cue IDs must be present and unique.');
+      refuse('CAPTION_TIMING', `${start} to ${end} s must be finite, ordered, unique times inside the project content (0 to ${duration} s).`);
+    } else previous = start;
+    if (cue?.id == null || ids.has(String(cue.id))) refuse('CAPTION_ID', 'cue IDs must be present and unique.');
     if (typeof text !== 'string' || !text.trim() || text.length > 120 || text.trim().split(/\s+/).length > 2) {
-      fail('CAPTION_TEXT', `Cue ${cue.id} must contain one word or a glued particle pair.`);
+      refuse('CAPTION_TEXT', 'must contain one word or a glued particle pair.');
     }
     if (typeof position !== 'number' || !Number.isFinite(position) || position < 5 || position > 85) {
-      fail('CAPTION_POSITION', `Cue ${cue.id}: position must be 5–85 percent from the bottom.`);
+      refuse('CAPTION_POSITION', `position ${position} must be 5–85 percent from the bottom.`);
     }
-    ids.add(String(cue.id)); previous = start;
-    return {...cue, text:text.trim(), position};
+    ids.add(String(cue?.id));
+    return {...cue, text:String(text ?? '').trim(), position};
   });
+  // All of them at once: one a time cost a new run each.
+  if (bad.length) {
+    const more = bad.length > 20 ? `\n  and ${bad.length - 20} more` : '';
+    fail(bad[0].code, bad.length === 1 ? bad[0].text : `${bad.length} faults in the cues:\n  ${bad.slice(0, 20).map(b => b.text).join('\n  ')}${more}`);
+  }
+  return checked;
 }
 
 /** Ordinary text segments; no subtitle recognition task, effect resource, or baked media. */

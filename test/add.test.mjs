@@ -718,6 +718,13 @@ test('replace-media and trim refuse upfront instead of rolling the transaction b
       { op: 'replace.media', selector: {}, path: short, mediaDuration: 1_000_000 }] }, { forceRunning: true }),
     /SELECTOR_AMBIGUOUS|matched \d+ segments/);
 
+  // a window that is past the end only by rounding to milliseconds ends with the file
+  applySpec(f.project, { version: 1, operations: [{ op: 'clip.trim', selector: { id }, src: [0, 4] }] }, { forceRunning: true });
+  applySpec(f.project, { version: 1, operations: [
+    { op: 'replace.media', selector: { id }, path: short, mediaDuration: 3_999_600 }] }, { forceRunning: true });
+  const cut = readJson(path.join(f.project, 'draft_info.json')).tracks.find(t => t.name === 'broll').segments[0];
+  assert.equal(cut.source_timerange.start + cut.source_timerange.duration, 3_999_600);
+
   // and a trim past the end of the material
   assert.throws(
     () => applySpec(f.project, { version: 1, operations: [{ op: 'clip.trim', selector: { id }, src: [0, 9000] }] }, { forceRunning: true }),

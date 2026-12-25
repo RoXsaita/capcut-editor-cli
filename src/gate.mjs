@@ -242,6 +242,22 @@ export function captionsOnFace(doc) {
  * show the wrong crop. A deliberate punch lands later in the shot; a snap inside the opening
  * 0.6s is a framing bug (a real edit, 2026-10-04: every terminal shot opened mis-cropped).
  */
+/** Moments inside the edit that no video clip on any track covers: the canvas shows, black. */
+export function blankMoments(doc, end) {
+  const spans = allSegments(doc).filter(({ track, segment: s }) => track.type === 'video' && s.target_timerange
+    && Number(s.clip?.alpha ?? 1) > 0 && s.visible !== false && s.screen_layout_hidden !== true)
+    .map(({ segment: s }) => [S(s.target_timerange.start), S(s.target_timerange.start + s.target_timerange.duration)])
+    .sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let reach = 0;
+  for (const [start, stop] of [...spans, [end, end]]) {
+    if (reach >= end) break;
+    if (start - reach > 0.02) out.push({ t: r2(reach), end: r2(Math.min(start, end)) });
+    reach = Math.max(reach, stop);
+  }
+  return out;
+}
+
 /**
  * Screen cards and circle scenes with nothing behind them. A card or circle leaves most of the
  * canvas to whatever is below it; under a screen card the face is hidden, so without the room
@@ -519,6 +535,10 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
       + 'nothing under them but the canvas — set brand.background.plate in your profile, then capcutctl layout background '
       + '--project NAME (circles) or --at SECONDS (a card)'
     : 'every card and circle has the room plate under it');
+  const blank = blankMoments(doc, end);
+  add('blank-picture', 'FAIL', !blank.length, blank.length
+    ? `no picture at all at ${blank.slice(0, 4).map(b => `${b.t}–${b.end}s`).join(', ')}${blank.length > 4 ? `, +${blank.length - 4} more` : ''}: a black flash — lengthen the clip before it or close the gap`
+    : 'there is a picture at every moment');
   const empty = splitGaps(doc, projectDir).filter(g => g.t < end);
   add('layout-filled', 'FAIL', !empty.length, empty.length
     ? `${empty.length} split/circle stretch(es) with nothing behind the face: ${empty.slice(0, 6).map(g => `${g.t}–${g.end}s (${g.look})`).join(', ')}${empty.length > 6 ? `, +${empty.length - 6} more` : ''}; `

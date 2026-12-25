@@ -251,11 +251,18 @@ test('preview forwards bounded proxy controls to the streamed QA worker', async 
   }
 });
 
+test('a refusal on the command line starts with its code, once', () => {
+  const bin = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'capcutctl.mjs');
+  const run = spawnSync(process.execPath, [bin, 'nosuchcmd'], { encoding: 'utf8' });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /^UNKNOWN_COMMAND: Unknown command: nosuchcmd/);
+});
+
 test('help and layout list expose the supported screen and automatic QA surface', async () => {
   let output = '';
   const restoreOutput = setOutput(chunk => { output += String(chunk); return true; });
   try {
-    await main(['help']);
+    await main(['help', '--all']);
     assert.match(output, /--at-cuts/);
     assert.match(output, /--at-scenes/);
     assert.match(output, /--at-broll/);

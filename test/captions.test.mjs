@@ -100,6 +100,13 @@ for (const [label, invalid] of [
   assert.equal(fs.readFileSync(path.join(project,'draft_info.json'),'utf8'),before);
 }));
 
+test('caption input names every bad cue at once, with its own text', () => fixture(project => {
+  const bad = [{...cues[0],text:'one two three'}, {...cues[1],start:-1}];
+  assert.throws(()=>applySpec(project,{version:1,operations:[operation({cues:bad})]},{forceRunning:true}),
+    error => error.code === 'CAPTION_TEXT' && /^CAPTION_TEXT: 2 faults/.test(error.message)
+      && /"one two three"/.test(error.message) && error.message.includes(`"${cues[1].text}": -1 to`));
+}));
+
 test('caption scope cannot extend into an unrelated longer audio tail', () => fixture(project => {
   const doc=loadProject(project).groups[0].doc;
   doc.tracks.push({type:'audio',segments:[{target_timerange:{start:0,duration:30000000}}]});
