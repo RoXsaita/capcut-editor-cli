@@ -35,9 +35,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from bisect import bisect_right
 from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
 
@@ -45,13 +48,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 from swift_helper import read_text
 
-# ffmpeg exits 0 and writes NO file when a seek lands past the last frame, so a
-# clamp 1ms off the end of a fully-consumed source yields a missing picture, not
-# a picture. Back every end-of-media clamp off by about one frame instead.
-_FRAME_EPS = 1.0 / 24
+_FRAME_EPS = 1.0 / 24          # about one picture
 _DEFAULT_FRAME_PERIOD = 1.0 / 30.0
 _SEEK_PREROLL = 2.0
-_PREVIEW_COMPOSITOR_VERSION = "preview-v6"
+# A second that a person or a list names is rounded to a millisecond, and a recorder rounds the time of a picture to 1/600 s.
+_PTS_SLACK = 2e-3
+_DECODERS = 4                  # files that a preview reads side by side
+_STILLS = (".png", ".jpg", ".jpeg", ".webp")
+_PREVIEW_COMPOSITOR_VERSION = "preview-v7"
 _DEFAULT_PREVIEW_BOUNDS = (360, 640)
 _PREVIEW_HWACCEL = None
 
@@ -81,28 +85,12 @@ PREVIEW_SLOW_HINT = ("render a lighter proxy at the default --fps 6, a shorter -
 
 @dataclass
 class FrameSample:
-    """One decoded frame and the timing evidence attached to it.
-
-    ``requested_pts`` and ``delivered_pts`` are media timestamps, not timeline
-    timestamps.  Keeping them together is important: a compositor can map a
-    timeline time to the wrong source frame while still producing a perfectly
-    valid PNG.
-    """
+    """One picture of a file: the second that was asked for, the second at which it starts, and if it is another one."""
 
     image: Image.Image
-    requested_pts: float
-    delivered_pts: float
-    frame_period: float
-    method: str
-    reextracted: bool = False
-
-    @property
-    def drift(self):
-        return abs(self.delivered_pts - self.requested_pts)
-
-    @property
-    def drift_over_one_frame(self):
-        return self.drift > self.frame_period + 1e-6
+    asked: float
+    start: float
+    wrong: bool = False
 
 
 class _PreviewRuntime:
@@ -170,29 +158,20 @@ _ACTIVE_PREVIEW = None
 
 
 def _terminate_process(process):
-    """Terminate a tracked ffmpeg process and its process group, when available."""
-    if process is None:
-        return
-    try:
-        if process.poll() is not None:
-            return
-    except (AttributeError, OSError):
-        pass
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-    except (AttributeError, OSError, ProcessLookupError):
+    """End a helper, and with it its own process group when it has one: the helpers of a preview do."""
+    def tell(signum):
+        with suppress(OSError):                          # it has just ended
+            if os.getpgid(process.pid) == process.pid:
+                os.killpg(process.pid, signum)
+            else:                                        # it shares our group, and we go on
+                process.send_signal(signum)
+
+    if process.poll() is None:
+        tell(signal.SIGTERM)
         try:
-            process.terminate()
-        except (AttributeError, OSError):
-            return
-    try:
-        process.wait(timeout=1)
-    except (AttributeError, OSError, subprocess.TimeoutExpired):
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        except (AttributeError, OSError, ProcessLookupError):
-            with suppress(AttributeError, OSError):
-                process.kill()
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            tell(signal.SIGKILL)
 
 
 def _start_process(command, **kwargs):
@@ -267,32 +246,18 @@ def _check_preview_budget(completed, total, started):
 # a plain dict; a default-fps --preview asks for ~1300 distinct stills and the same
 # dict grew to ~17GB RSS. Consecutive preview frames reuse the same handful of
 # images, so locality — an LRU on a byte budget — is all this ever needed.
-_CACHE = OrderedDict()
+_CACHE = OrderedDict()         # (file, second, size) -> FrameSample, the last used at the end
 _CACHE_BUDGET = 512 << 20      # bytes of decoded RGBA
 _CACHE_BYTES = 0
-_FRAME_INFO = {}
 
 
-def _cache_put(key, im):
-    global _CACHE_BYTES
-    n = im.width * im.height * 4
-    if n > _CACHE_BUDGET:
-        return                                       # one frame over budget: just don't keep it
-    old = _CACHE.pop(key, None)
-    if old is not None:
-        _CACHE_BYTES -= old.width * old.height * 4
-    _CACHE[key] = im
-    _CACHE_BYTES += n
-    while _CACHE_BYTES > _CACHE_BUDGET:
-        evicted_key, evicted = _CACHE.popitem(last=False)
-        _FRAME_INFO.pop(evicted_key, None)
-        _CACHE_BYTES -= evicted.width * evicted.height * 4
+def _bytes_of(sample):
+    return sample.image.width * sample.image.height * 4
 
 
 def _cache_reset():
     global _CACHE_BYTES
     _CACHE.clear()
-    _FRAME_INFO.clear()
     _CACHE_BYTES = 0
 
 
@@ -344,14 +309,7 @@ def source_time(segment, t):
     src0, src_d = source_span(segment)
     if tgt_d <= 0:
         return src0
-    out = src0 + (t - tgt0) * (src_d / tgt_d)
-    hi = src0 + src_d
-    if hi <= src0:
-        return src0
-    # Stop ~a frame short of the source end (see _FRAME_EPS). The outer max() keeps
-    # that ceiling from falling BELOW src0 on a sub-millisecond segment, where the
-    # old `hi - 1e-3` returned a time before the segment even started.
-    return min(max(out, src0), max(src0, hi - _FRAME_EPS))
+    return max(src0, min(src0 + (t - tgt0) * (src_d / tgt_d), src0 + src_d))
 
 
 def parse_expect(specs):
@@ -391,57 +349,49 @@ def times_close(a, b, eps=1e-6):
     return abs(a - b) < eps
 
 
-_SHOWINFO_TIME = re.compile(
-    r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:(?P<pts>[-+]?"
-    r"(?:\d+(?:\.\d*)?|\.\d+))"
-)
-_SHOWINFO_DURATION = re.compile(
-    r"\bduration_time:(?P<duration>[-+]?(?:\d+(?:\.\d*)?|\.\d+))"
-)
+_SHOWINFO_BASE = re.compile(r"config in time_base: (\d+)/(\d+)")
+_SHOWINFO_PTS = re.compile(r"\bpts:\s*(-?\d+)")
 
 
 def _showinfo(stderr):
-    """Return the first frame's PTS and duration from ffmpeg's showinfo output."""
-    for line in (stderr or "").splitlines():
-        match = _SHOWINFO_TIME.search(line)
-        if not match:
-            continue
-        duration = _SHOWINFO_DURATION.search(line)
-        try:
-            pts = float(match.group("pts"))
-            period = float(duration.group("duration")) if duration else None
-        except ValueError:
-            continue
-        return pts, period
-    return None, None
+    """When each picture that passed ffmpeg's showinfo starts. Its own pts_time has six digits: 10 ms after 1,000 seconds."""
+    base = _SHOWINFO_BASE.search(stderr or "")
+    return [int(pts) * int(base[1]) / int(base[2]) for pts in _SHOWINFO_PTS.findall(stderr)] if base else []
 
 
-def _frame_period(period, fps=None):
-    if period and period > 0:
-        return period
+def frame_times(path):
+    """When each picture of a video starts, and when the file ends, in seconds from its start. Decodes nothing."""
     try:
-        value = float(fps)
-    except (TypeError, ValueError):
-        value = 0
-    return 1.0 / value if value > 0 else _DEFAULT_FRAME_PERIOD
+        about = os.stat(path)
+    except OSError as error:
+        raise FrameExtractionError(f"cannot read {path}: {error.strerror}") from None
+    return _frame_times(path, about.st_size, about.st_mtime_ns)
 
 
-def _batch_timing(stderr, requested, seek_start, fps):
-    """Match decoded timestamps to requests; counts alone cannot establish VFR alignment."""
-    decoded = [_showinfo(line) for line in (stderr or "").splitlines() if _SHOWINFO_TIME.search(line)]
-    if len(decoded) != len(requested):
-        return None
-    timing = []
-    for wanted, (pts, duration) in zip(requested, decoded, strict=True):
-        period = _frame_period(duration, fps)
-        delivered = pts + seek_start
-        if abs(delivered - wanted) > period + 1e-6:
-            return None
-        timing.append((delivered, period))
-    return timing
+@lru_cache(maxsize=None)
+def _frame_times(path, _size, _changed):
+    result = _run_command([
+        "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
+        "packet=pts_time,flags:format=start_time,duration", "-of", "csv", path,
+    ], check=False, capture_output=True, text=True)
+    rows = [line.split(",") for line in (result.stdout or "").splitlines()]
+    zero, end = next(([0.0 if x == "N/A" else float(x) for x in row[1:3]] for row in rows if row[0] == "format"), (0.0, 0.0))
+    # D = not shown: a picture from before the first one of the edit.
+    starts = sorted(float(row[1]) - zero for row in rows if row[0] == "packet" and row[1] != "N/A" and "D" not in row[2])
+    return starts, max([end, *starts[-1:]])
 
 
-_PREMULT_CACHE = {}
+def picture_at(path, t):
+    """The start of the picture that CapCut shows at second `t` of a file: the last one that has started.
+
+    A screen or phone recording has no new picture while nothing changes. There the next picture is the screen after
+    the change, up to seconds too early. (Compared with real exports on 25 Dec 2026.)
+    """
+    starts, end = frame_times(path)
+    if not starts or t > end + _FRAME_EPS:         # a clip may ask for a hair more than its file has
+        raise FrameExtractionError(f"no picture at second {t:.3f} of {path}: "
+                                   + (f"it ends at {end:.3f}" if starts else "it has no pictures"))
+    return starts[max(0, bisect_right(starts, t + _PTS_SLACK) - 1)]
 
 
 def _capcut_alpha(image, path):
@@ -454,10 +404,7 @@ def _capcut_alpha(image, path):
     """
     if image.mode != "RGBA" or image.getextrema()[3][0] == 255:
         return image  # opaque: nothing to composite, and no probe for ordinary video
-    if path not in _PREMULT_CACHE:
-        info = _probe_video_info(path) or {}
-        _PREMULT_CACHE[path] = bool(info.get("premultiplied"))
-    if not _PREMULT_CACHE[path]:
+    if not (_probe_video_info(path) or {}).get("premultiplied"):
         return image
     px = np.asarray(image).astype(np.float32)
     rgb = px[..., :3]
@@ -468,140 +415,72 @@ def _capcut_alpha(image, path):
     return Image.fromarray(out.astype(np.uint8), "RGBA")
 
 
-def _extract_path(path, requested, method):
-    """Use ffmpeg to write one frame and return ``(image, pts, period)``.
+def _extract_path(path, start, accurate):
+    """The picture of a file that starts at `start`, and the start of the picture that ffmpeg really gave.
 
-    The accurate path deliberately does not trust ffmpeg's input seek to choose
-    the frame.  It seeks near the requested timestamp, then lets the select
-    filter choose the first decoded frame whose original PTS is at/after the
-    request. ``-copyts`` preserves the source frame clock and ``-start_at_zero``
-    normalises a container-level nonzero media start time, so the reported PTS stays
-    in the media-relative coordinate system used by CapCut timeranges.
+    The accurate way does not trust ffmpeg's seek: it starts two seconds earlier and takes the first picture whose own
+    time has come. `-copyts -start_at_zero` keeps the times of the file, counted from its start.
     """
-    requested = max(0.0, float(requested))
     # A private 0700 directory makes the output name unguessable across concurrent runs and
     # removes the symlink/write race caused by the old shared /tmp/fqa_<hash>.png path. `-n`
     # refuses an unexpected pre-existing output instead of following an overwrite target.
     with tempfile.TemporaryDirectory(prefix="capcutctl-frame-") as tmp_dir:
         tmp = os.path.join(tmp_dir, "frame.png")
-        command = [
-            "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-n",
-            "-copyts", "-start_at_zero",
-        ]
-        if method == "fast-seek":
-            command += ["-ss", f"{requested:.9f}", "-i", path, "-vf", "showinfo"]
-        elif method == "coarse+timestamp":
-            coarse = max(0.0, requested - _SEEK_PREROLL)
-            selector = f"select=gte(t\\,{requested:.9f}),showinfo"
-            command += ["-ss", f"{coarse:.9f}", "-i", path, "-vf", selector]
-        else:
-            raise ValueError(f"unknown frame extraction method: {method}")
-        command += ["-an", "-sn", "-frames:v", "1", "-fps_mode", "vfr", tmp]
+        seek = max(0.0, start - (_SEEK_PREROLL if accurate else _PTS_SLACK))
+        choose = f"select=gte(t\\,{start - _PTS_SLACK:.6f})," if accurate else ""
         try:
-            result = _run_command(command, check=True, capture_output=True, text=True)
+            result = _run_command([
+                "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-n", "-copyts", "-start_at_zero",
+                "-ss", f"{seek:.6f}", "-i", path, "-vf", f"{choose}showinfo", "-an", "-sn", "-frames:v", "1",
+                "-fps_mode", "vfr", tmp,
+            ], check=True, capture_output=True, text=True)
         except subprocess.CalledProcessError as exc:
             detail = (exc.stderr or "").strip()
             suffix = f": {detail[-300:]}" if detail else ""
-            raise FrameExtractionError(f"ffmpeg could not extract t={requested:.3f}s from {path}{suffix}") from exc
-        if not os.path.exists(tmp):
-            # ffmpeg can exit 0 and write no image when the seek is past the last frame.
-            raise FrameExtractionError(
-                f"no frame at t={requested:.3f}s in {path} — seek is past the last frame"
-            )
-        delivered, period = _showinfo(result.stderr or getattr(result, "stdout", ""))
-        if delivered is None:
-            raise FrameExtractionError(
-                f"ffmpeg returned a frame without a PTS for t={requested:.3f}s in {path}"
-            )
+            raise FrameExtractionError(f"ffmpeg could not extract t={start:.3f}s from {path}{suffix}") from exc
+        given = _showinfo(result.stderr)
+        if not given or not os.path.exists(tmp):       # ffmpeg ends with 0 and no file when nothing is left to read
+            raise FrameExtractionError(f"ffmpeg gave no picture at second {start:.3f} of {path}")
         with Image.open(tmp) as opened:
-            image = _capcut_alpha(opened.convert("RGBA"), path)
-        return image, delivered, period
+            return _capcut_alpha(opened.convert("RGBA"), path), given[0]
 
 
-def extract_frame(path, t, fps=None, force_accurate=False):
-    """Extract a frame with timing evidence and an automatic accuracy retry.
-
-    Fast seeking is cheap, but its delivered PTS can land on a neighbouring
-    frame, or further away on long-GOP/VFR media. Only the first frame at or
-    after the request is accepted; anything else is retried through the
-    coarse-seek + timestamp-select path, and the returned object records that
-    retry in ``reextracted``.
-    """
+def extract_frame(path, t):
+    """The picture that CapCut shows at second `t` of a file. A fast seek first; the slow, accurate way if that missed it."""
     path = os.fspath(path)
-    requested = float(t)
-    if not np.isfinite(requested):
+    asked = float(t)
+    if not np.isfinite(asked):
         raise FrameExtractionError(f"frame timestamp must be finite, got {t!r}")
-    requested = max(0.0, requested)
-    if path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+    asked = max(0.0, asked)
+    if path.lower().endswith(_STILLS):
         with Image.open(path) as opened:
             # Phone stills store their rotation in EXIF; without this they render sideways.
-            image = ImageOps.exif_transpose(opened).convert("RGBA")
-        return FrameSample(
-            image=image,
-            requested_pts=requested,
-            delivered_pts=requested,
-            frame_period=_frame_period(None, fps),
-            method="still",
-        )
-
-    fast = None
-    try:
-        if not force_accurate:
-            image, delivered, period = _extract_path(path, requested, "fast-seek")
-            period = _frame_period(period, fps)
-            fast = FrameSample(image, requested, delivered, period, "fast-seek")
-            # Keep the fast result only when it is the frame the accurate path would pick:
-            # the first frame at or after the request. A frame from before the request, or a
-            # whole period after it, is a different frame, however close it looks.
-            ahead = delivered - requested
-            if -1e-4 <= ahead < period - 1e-4:
-                return fast
-    except FrameExtractionError:
-        # An accurate retry gives a useful error and also handles media where
-        # fast input seeking cannot produce a frame at all.
-        pass
-
-    image, delivered, period = _extract_path(path, requested, "coarse+timestamp")
-    period = _frame_period(period, fps)
-    return FrameSample(
-        image=image,
-        requested_pts=requested,
-        delivered_pts=delivered,
-        frame_period=period,
-        method="coarse+timestamp",
-        reextracted=fast is not None,
-    )
+            return FrameSample(ImageOps.exif_transpose(opened).convert("RGBA"), asked, asked)
+    start = picture_at(path, asked)
+    with suppress(FrameExtractionError):
+        image, given = _extract_path(path, start, accurate=False)
+        if abs(given - start) < _PTS_SLACK:
+            return FrameSample(image, asked, given)
+    image, given = _extract_path(path, start, accurate=True)
+    return FrameSample(image, asked, given, wrong=abs(given - start) >= _PTS_SLACK)
 
 
-def _copy_sample(sample, image=None):
-    return FrameSample(
-        image=(sample.image if image is None else image).copy(),
-        requested_pts=sample.requested_pts,
-        delivered_pts=sample.delivered_pts,
-        frame_period=sample.frame_period,
-        method=sample.method,
-        reextracted=sample.reextracted,
-    )
-
-
-def grab(path, t, return_info=False, fps=None, size=None):
-    """Return a cached image, optionally decoded/resized for a proxy canvas."""
-    size_key = tuple(size) if size else None
-    key = (path, round(float(t), 6), size_key)
-    if key in _CACHE and (not return_info or key in _FRAME_INFO):
-        _CACHE.move_to_end(key)
-        if return_info:
-            return _copy_sample(_FRAME_INFO[key])
-        return _CACHE[key].copy()
-    sample = extract_frame(path, t, fps=fps)
-    if size and sample.image.size != tuple(size):
-        sample = _copy_sample(sample, sample.image.resize(tuple(size), Image.LANCZOS))
-    _cache_put(key, sample.image)
+def grab(path, t, size=None):
+    """extract_frame with a memory; `size` shrinks the picture for a small canvas. Nobody may draw on the image."""
+    global _CACHE_BYTES
+    size = tuple(size) if size else None
+    key = (path, round(float(t), 6), size)
     if key in _CACHE:
-        _FRAME_INFO[key] = sample
-    if return_info:
-        return _copy_sample(sample)
-    return sample.image.copy()
+        _CACHE.move_to_end(key)
+        return _CACHE[key]
+    sample = extract_frame(path, t)
+    if size and sample.image.size != size:
+        sample = replace(sample, image=sample.image.resize(size, Image.LANCZOS))
+    _CACHE[key] = sample
+    _CACHE_BYTES += _bytes_of(sample)
+    while _CACHE_BYTES > _CACHE_BUDGET:
+        _CACHE_BYTES -= _bytes_of(_CACHE.popitem(last=False)[1])
+    return sample
 
 
 # --- CapCut's Adjust panel, as the compositor sees it -------------------------------------
@@ -883,8 +762,7 @@ def place(canvas, im, clip, W, H, blur=False, mask=None):
     tf = clip.get("transform", {})
     cx = W / 2 + tf.get("x", 0.0) * (W / 2)
     cy = H / 2 - tf.get("y", 0.0) * (H / 2)          # y positive = UP
-    if im.size != (w, h):
-        im = im.resize((w, h), Image.LANCZOS)
+    im = im.copy() if im.size == (w, h) else im.resize((w, h), Image.LANCZOS)      # the caller keeps its picture
     if blur:
         im = im.filter(ImageFilter.GaussianBlur(radius=max(2, w * 0.04)))
     if mask:
@@ -998,7 +876,7 @@ def render(proj, tl, t, z="track", frame_reports=None, allow_missing=False, no_g
             for m in v:
                 if isinstance(m, dict) and "id" in m:
                     idx.setdefault(m["id"], (k, m))
-    us = int(t * 1e6)
+    us = round(t * 1e6)
     act = [(ti, s) for ti, tr in enumerate(tl["tracks"]) if tr["type"] in ("video", "adjust")
            for s in tr.get("segments", [])
            if s.get("visible", True)
@@ -1039,10 +917,9 @@ def render(proj, tl, t, z="track", frame_reports=None, allow_missing=False, no_g
                 blur = True
             if kk in ("masks", "common_mask") and s.get("enable_video_mask", True):
                 mask = (mm.get("resource_type"), mm.get("config"))
-        sample = (frame_provider(p, st) if frame_provider is not None
-                  else grab(p, st, return_info=True, fps=tl.get("fps")))
-        image = sample.image if isinstance(sample, FrameSample) else sample
-        if frame_reports is not None and isinstance(sample, FrameSample):
+        sample = (frame_provider or grab)(p, st)
+        image = sample.image
+        if frame_reports is not None:
             frame_reports.append((p, sample))
         adjust = {} if no_grade else segment_grade(s, idx)
         if adjust:
@@ -1101,95 +978,6 @@ def print_frames_summary(tiles, out_dir):
     names = ", ".join(os.path.basename(path) for path, _label in tiles[:8])
     more = f", … {len(tiles) - 8} more" if len(tiles) > 8 else ""
     print(f"\nframes: {len(tiles)} in {out_dir} ({names}{more})")
-
-
-def write_simple_targeted(proj, tl, times, out_dir, sheet=None, labels=None,
-                          guides=None, tile_w=240, z="track"):
-    """Export identity, single-source A-roll seam frames in one ffmpeg pass, and their sheet.
-
-    Guides are drawn only when asked for; the sheet is built from the written PNGs, one tile
-    per requested time, so its labels cannot drift when two times share a source frame."""
-    if z != "track":
-        return None
-    content_start, content_end = content_edit_range(proj, tl)
-    segments = simple_aroll_segments(proj, tl, content_start, content_end)
-    if not segments:
-        return None
-    mapped = []
-    for timeline_time in times:
-        row = next((item for item in segments
-                    if item["timeline_start"] <= timeline_time < item["timeline_end"]), None)
-        if row is None:
-            return None
-        mapped.append((timeline_time, row, source_time(row["segment"], timeline_time)))
-    paths = {row["path"] for _timeline_time, row, _source_time in mapped}
-    source_times = [source_time_ for _timeline_time, _row, source_time_ in mapped]
-    if len(paths) != 1 or source_times != sorted(source_times):
-        return None
-
-    source = paths.pop()
-    info = _probe_video_info(source)
-    if not info:
-        return None
-    try:
-        period = 1.0 / float(info.get("fps") or tl.get("fps") or 30)
-    except (TypeError, ValueError, ZeroDivisionError):
-        period = _DEFAULT_FRAME_PERIOD
-    unique = sorted({round(value, 6) for value in source_times})
-    half = max(period, 1e-4) * 0.49
-    seek_start = max(0.0, unique[0] - _SEEK_PREROLL)
-    selector = "+".join(
-        f"between(t\\,{max(0.0, value - seek_start - half):.9f}\\,{value - seek_start + half:.9f})"
-        for value in unique
-    )
-    canvas = tl.get("canvas_config") or {}
-    width, height = int(canvas.get("width") or 1080), int(canvas.get("height") or 1920)
-    filters = [f"select='{selector}'", "showinfo",
-               f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear",
-               f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black", "setsar=1"]
-    for guide in guides or []:
-        filters.append(f"drawbox=x=0:y={max(0, round(float(guide)) - 2)}:w=iw:h=4:color=red:t=fill")
-
-    tmp = tempfile.mkdtemp(prefix="capcutctl-targeted-")
-    try:
-        pattern = os.path.join(tmp, "%06d.png")
-        command = [
-            "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
-            *_preview_decode_options(), "-ss", f"{seek_start:.9f}", "-i", source,
-            "-t", f"{unique[-1] - seek_start + half + period:.9f}",
-        ]
-        command += ["-vf", ",".join(filters), "-an", "-fps_mode", "vfr",
-                    "-compression_level", "1", pattern]
-        result = _run_command(command, check=False, capture_output=True, text=True)
-        if result.returncode:
-            raise FrameExtractionError(f"targeted QA ffmpeg failed: {(result.stderr or '').strip()}")
-        generated = sorted(Path(tmp).glob("[0-9]*.png"))
-        timing = _batch_timing(result.stderr, unique, seek_start, 1 / period)
-        if len(generated) != len(unique) or timing is None:
-            return None  # Let the caller use timestamp-verified individual extractions.
-        by_source = dict(zip(unique, generated, strict=True))
-        delivered_times = dict(zip(unique, (pts for pts, _period in timing), strict=True))
-        os.makedirs(out_dir, exist_ok=True)
-        tiles = []
-        labels = labels or []
-        for index, (timeline_time, row, source_time_) in enumerate(mapped):
-            name = frame_name(timeline_time)
-            destination = os.path.join(out_dir, f"t{name}.png")
-            shutil.copyfile(by_source[round(source_time_, 6)], destination)
-            label = labels[index] if index < len(labels) else f"t={name}"
-            tiles.append((destination, label))
-            print(f"\n=== t={name}  z=track  canvas {width}x{height}")
-            delivered = delivered_times[round(source_time_, 6)]
-            print(f"  frame requested PTS {source_time_:.6f}s delivered PTS {delivered:.6f}s (targeted-batch)")
-            print(f"  trk{row['track_index']:<2} {str(row['segment'].get('id') or '')[:8]} "
-                  f"{os.path.basename(source)[:34]} x0..{width} y0..{height}  {width}x{height}")
-            print(f"  -> {destination}")
-        if sheet:
-            contact_sheet(tiles, sheet, int(tile_w), cols=qa_sheet_columns(len(tiles)))
-            print(f"\n  -> {sheet}")
-        return tiles
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def draw_captions(proj, tl, t, path):
@@ -1280,22 +1068,12 @@ def report_frame(f, t, wanted, show_ocr, languages, failures):
             failures.append((t, phrase))
 
 
-def report_extractions(timeline_time, frame_reports):
-    """Print the requested/delivered media PTS for frames used in one QA render."""
-    seen = set()
+def report_wrong_pictures(frame_reports):
+    """A line for each picture that is not the one at its moment. The others need no line."""
     for media, sample in frame_reports:
-        key = (media, sample.requested_pts, sample.delivered_pts, sample.method)
-        if key in seen:
-            continue
-        seen.add(key)
-        retry = "  re-extracted accurately" if sample.reextracted else ""
-        warning = "  DRIFT>1FRAME" if sample.drift_over_one_frame else ""
-        print(
-            f"  frame t={timeline_time:g}s {os.path.basename(media)} "
-            f"requested PTS {sample.requested_pts:.6f}s "
-            f"delivered PTS {sample.delivered_pts:.6f}s "
-            f"drift {sample.drift:.6f}s ({sample.method}){retry}{warning}"
-        )
+        if sample.wrong:
+            print(f"  {os.path.basename(media)}: this is the picture of second {sample.start:.3f}, not of {sample.asked:.3f}: "
+                  "ffmpeg did not find that one")
 
 
 def main():
@@ -1434,19 +1212,6 @@ def main():
         ap.error(str(exc))
     if not rendered:
         ap.error("no QA sample times found")
-    if not (a.rects_only or a.ocr or a.captions or expectations or a.allow_missing):
-        sheet_path = None
-        if a.sheet:
-            sheet_path = a.sheet if os.path.isabs(a.sheet) else os.path.join(qa_out, a.sheet)
-            os.makedirs(os.path.dirname(os.path.abspath(sheet_path)), exist_ok=True)
-        with _PreviewRuntime():
-            fast = write_simple_targeted(
-                proj, tl, rendered, qa_out, sheet=sheet_path, labels=a.label,
-                guides=a.guide, tile_w=a.width or 240, z=a.z,
-            )
-        if fast is not None:
-            print_frames_summary(fast, qa_out)
-            return
     failures = []
     tiles = []
     # An expectation whose timestamp is never rendered is a different failure from a
@@ -1456,38 +1221,14 @@ def main():
     cc = tl.get("canvas_config") or {}
     native_size = (int(cc.get("width") or 1080), int(cc.get("height") or 1920))
     with _PreviewRuntime():
-        # Decode the finite set of native seam samples once per source. This keeps the
-        # targeted path pixel-accurate at the timeline canvas size without launching one
-        # ffmpeg process per cut; stills and unusual/VFR sources fall back to grab().
-        print(f"targeted QA: preparing {len(rendered)} native samples; batched source decoding",
-              flush=True)
         provider = _PreviewFrameProvider(proj, tl, rendered, native_size)
-        content_start, content_end = content_edit_range(proj, tl)
-        simple_target = simple_aroll_segments(proj, tl, content_start, content_end)
-        simple_target = (simple_target
-                         if simple_target and all(
-                             any(row["timeline_start"] <= t < row["timeline_end"]
-                                 for row in simple_target) for t in rendered)
-                         else None)
-        simple_target = (simple_target
-                         if simple_target and all(row["path"] in provider.batch_paths
-                                                  for row in simple_target)
-                         else None)
-        print(f"targeted QA: {len(rendered)} native samples ready", flush=True)
         for t in rendered:
             frame_reports = []
-            if simple_target and a.z == "track":
-                img, rows, reports, W, H = _render_simple_aroll_frame(
-                    t, simple_target, provider, native_size)
-                frame_reports.extend(reports)
-            else:
-                kwargs = {"frame_reports": frame_reports, "frame_provider": provider,
-                          "no_grade": a.no_grade}
-                if a.allow_missing:
-                    kwargs["allow_missing"] = True
-                img, rows, W, H = render(proj, tl, t, a.z, **kwargs)
+            kwargs = {"allow_missing": True} if a.allow_missing else {}
+            img, rows, W, H = render(proj, tl, t, a.z, frame_reports=frame_reports, frame_provider=provider.at(t),
+                                     no_grade=a.no_grade, **kwargs)
             print(f"\n=== t={frame_name(t)}  z={a.z}  canvas {W}x{H}")
-            report_extractions(t, frame_reports)
+            report_wrong_pictures(frame_reports)
             for ti, sid, nm, rc in rows:
                 if rc is None:
                     print(f"  trk{ti:<2} {sid} {nm}")
@@ -2020,8 +1761,11 @@ def simple_aroll_segments(project_dir, tl, start, end):
             return None
         material = materials.get(segment.get("material_id"))
         media_path, error = _material_path(project_dir, material)
-        if error or not media_path or media_path.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+        if error or not media_path or media_path.lower().endswith((*_STILLS, ".gif")):
             return None
+        lengths = np.diff(frame_times(media_path)[0])
+        if lengths.size and np.ptp(lengths) > 0.1:
+            return None          # ffmpeg's concat guesses the end of a recording that holds a picture: all after it moves
         src_start, src_duration = source_span(segment)
         target_duration = seg_end - seg_start
         if src_duration <= 0 or target_duration <= 0:
@@ -2030,10 +1774,10 @@ def simple_aroll_segments(project_dir, tl, start, end):
         selected.append({
             "segment": segment,
             "path": media_path,
-                "timeline_start": overlap_start,
-                "timeline_end": overlap_end,
-                "track_index": principal,
-                "source_start": src_start + (overlap_start - seg_start) * speed,
+            "timeline_start": overlap_start,
+            "timeline_end": overlap_end,
+            "track_index": principal,
+            "source_start": src_start + (overlap_start - seg_start) * speed,
             "source_duration": (overlap_end - overlap_start) * speed,
             "target_duration": overlap_end - overlap_start,
             "speed": speed,
@@ -2127,6 +1871,15 @@ def _atomic_copy(source, destination):
 def _probe_video_info(path):
     """Return source dimensions/fps/audio presence, or ``None`` when probing fails."""
     try:
+        about = os.stat(path)
+    except OSError:
+        return None
+    return _probe(path, about.st_size, about.st_mtime_ns)
+
+
+@lru_cache(maxsize=None)
+def _probe(path, _size, _changed):
+    try:
         result = _run_command([
             "ffprobe", "-v", "error", "-show_streams", "-of", "json", path,
         ], check=False, capture_output=True, text=True)
@@ -2197,7 +1950,7 @@ def _preview_requests(project_dir, tl, times):
     materials = _material_index(tl)
     requests = OrderedDict()
     for timeline_time in times:
-        us = int(float(timeline_time) * 1e6)
+        us = round(timeline_time * 1e6)
         for track in tl.get("tracks") or []:
             if track.get("type") != "video":
                 continue
@@ -2208,155 +1961,107 @@ def _preview_requests(project_dir, tl, times):
                     seg_end = seg_start + int(timerange["duration"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                if not seg_start <= us < seg_end:
+                if not seg_start <= us < seg_end or not segment.get("visible", True):
                     continue
                 media, error = _material_path(project_dir, materials.get(segment.get("material_id")))
-                if error or not media or media.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                if error or not media or media.lower().endswith(_STILLS):
                     continue
-                requested = round(source_time(segment, float(timeline_time)), 6)
+                requested = round(source_time(segment, us / 1e6), 6)          # as render() asks for it
                 requests.setdefault(media, [])
                 if requested not in requests[media]:
                     requests[media].append(requested)
     return requests
 
 
-def _decode_batch(path, requests, output_size, timeline_fps):
-    """Decode requested source frames through one ffmpeg process and no frame files."""
-    if not requests:
-        return {}
-    ordered = sorted({float(value) for value in requests})
+def _decode_batch(path, seconds, output_size):
+    """The pictures of a file at these seconds, small enough for `output_size`: {(path, second): FrameSample}.
+
+    One ffmpeg for each stretch of the file, and no files on the disk. A picture that does not come is left out.
+    """
     info = _probe_video_info(path)
-    source_size = _source_preview_dimensions(info, output_size)
-    if source_size is None:
-        return {}
-    source_fps = info.get("fps") or timeline_fps or 30
-    try:
-        period = 1.0 / float(source_fps)
-    except (TypeError, ValueError, ZeroDivisionError):
-        period = _DEFAULT_FRAME_PERIOD
-    period = max(period, 1e-4)
-    # The windows are half-open and narrower than one source frame. For ordinary CFR media
-    # that yields exactly one output per requested timestamp while still tolerating a request
-    # between two source frames. If a VFR source violates that contract, the caller falls back
-    # to the accurate single-frame path rather than silently shifting all later requests.
-    seek_start = max(0.0, ordered[0] - _SEEK_PREROLL)
-    windows = []
-    half = period * 0.49
-    for requested in ordered:
-        lo = max(0.0, requested - seek_start - half)
-        hi = requested - seek_start + half
-        windows.append(f"between(t\\,{lo:.9f}\\,{hi:.9f})")
-    selector = "+".join(windows)
-    vf = f"select='{selector}',showinfo,scale={source_size[0]}:{source_size[1]}:flags=fast_bilinear"
-    decode_options = _preview_decode_options()
-    command = [
-        "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", *decode_options,
-        "-ss", f"{seek_start:.9f}", "-i", path, "-t",
-        f"{ordered[-1] - seek_start + half + period:.9f}",
-        "-vf", vf, "-an", "-sn", "-fps_mode", "vfr", "-f", "rawvideo",
-        "-pix_fmt", "rgba" if info.get("alpha") else "rgb24", "-",
-    ]
-    mode, channels = ("RGBA", 4) if info.get("alpha") else ("RGB", 3)
-    # A file keeps showinfo from filling a stderr pipe while stdout streams raw frames.
-    frame_bytes = source_size[0] * source_size[1] * channels
-    images = []
-    with tempfile.TemporaryFile() as log:
-        process = _start_process(command, stdout=subprocess.PIPE, stderr=log)
-        try:
-            while True:
-                _check_preview_cancelled()
-                data = process.stdout.read(frame_bytes)
-                if not data:
-                    break
-                while len(data) < frame_bytes:
-                    rest = process.stdout.read(frame_bytes - len(data))
-                    if not rest:
-                        break
-                    data += rest
-                if len(data) != frame_bytes:
-                    break
-                images.append(_capcut_alpha(Image.frombytes(mode, source_size, data).convert("RGBA"), path))
-            return_code = process.wait()
-            log.seek(0)
-            timing = _batch_timing(log.read().decode(errors="replace"), ordered, seek_start, source_fps)
-        finally:
-            if process.stdout is not None:
+    size = _source_preview_dimensions(info, output_size)
+    at = {}
+    for second in seconds if size else ():
+        with suppress(FrameExtractionError):          # grab() says what is wrong, for the moment that needs the picture
+            at[second] = picture_at(path, second)
+    starts = sorted(set(at.values()))
+    far = [i for i in range(1, len(starts)) if starts[i] - starts[i - 1] > _SEEK_PREROLL]
+    images = {}
+    for a, b in pairwise([0, *far, len(starts)]) if starts else ():
+        images.update(_decode_stretch(path, starts[a:b], size, info["alpha"]))
+    return {(path, second): FrameSample(images[start], second, start) for second, start in at.items() if start in images}
+
+
+def _decode_stretch(path, starts, size, alpha):
+    """{start: image} for pictures that stand near each other in a file, through one ffmpeg."""
+    global _PREVIEW_HWACCEL
+    choose = "+".join(f"between(t\\,{start - _PTS_SLACK / 4:.6f}\\,{start + _PTS_SLACK / 4:.6f})" for start in starts)
+    mode, channels = ("RGBA", 4) if alpha else ("RGB", 3)
+    frame_bytes = size[0] * size[1] * channels
+    options = _preview_decode_options()
+    while True:
+        images = []
+        # A file keeps showinfo from filling a stderr pipe while stdout streams raw frames.
+        with tempfile.TemporaryFile() as log:
+            process = _start_process([
+                "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", *options, "-copyts", "-start_at_zero",
+                "-ss", f"{max(0.0, starts[0] - _PTS_SLACK):.6f}", "-to", f"{starts[-1] + _SEEK_PREROLL:.6f}", "-i", path,
+                "-vf", f"select='{choose}',showinfo,scale={size[0]}:{size[1]}:flags=fast_bilinear", "-an", "-sn",
+                "-frames:v", str(len(starts)), "-fps_mode", "vfr", "-f", "rawvideo", "-pix_fmt", mode.lower() if alpha else "rgb24", "-",
+            ], stdout=subprocess.PIPE, stderr=log)
+            try:
+                while len(data := process.stdout.read(frame_bytes)) == frame_bytes:
+                    images.append(_capcut_alpha(Image.frombytes(mode, size, data).convert("RGBA"), path))
+                process.wait()
+                log.seek(0)
+                given = _showinfo(log.read().decode(errors="replace"))
+            finally:
                 process.stdout.close()
-            if _ACTIVE_PREVIEW is not None:
-                _ACTIVE_PREVIEW.discard(process)
-    _check_preview_cancelled()
-    if return_code != 0 or len(images) != len(ordered) or timing is None:
-        if decode_options:
-            # VideoToolbox can legally drop a frame at a seek boundary on some HEVC
-            # builds. Retry the same bounded window in software rather than falling all
-            # the way back to one ffmpeg process per sample.
-            global _PREVIEW_HWACCEL
-            _PREVIEW_HWACCEL = []
-            return _decode_batch(path, requests, output_size, timeline_fps)
-        return {}
-    return {
-        (path, round(requested, 6)): FrameSample(
-            image=image,
-            requested_pts=requested,
-            delivered_pts=delivered,
-            frame_period=actual_period,
-            method="preview-batch",
-        )
-        for requested, image, (delivered, actual_period) in zip(ordered, images, timing, strict=True)
-    }
+                if _ACTIVE_PREVIEW is not None:
+                    _ACTIVE_PREVIEW.discard(process)
+        _check_preview_cancelled()
+        found = {}
+        for image, second in zip(images, given, strict=False):
+            start = min(starts, key=lambda start: abs(start - second))
+            if abs(start - second) < _PTS_SLACK:
+                found[start] = image
+        if len(found) == len(starts) or not options:
+            return found
+        # VideoToolbox can legally drop a picture at a seek on some HEVC files: once more, and from now on in software.
+        options = _PREVIEW_HWACCEL = []
 
 
 class _PreviewFrameProvider:
-    """Serve low-resolution batch frames to the compositor, with an accurate fallback."""
+    """The pictures of a preview, read together for a stretch of the film. One that did not come is read alone, which is slow."""
 
     def __init__(self, project_dir, tl, times, output_size):
-        self.project_dir = project_dir
-        self.tl = tl
-        self.output_size = output_size
-        self.frames = {}
-        self.source_sizes = {}
-        self.batch_paths = set()
-        self.fallbacks = 0     # pictures served by the slow path: one ffmpeg each, in grab()
+        self.project_dir, self.tl, self.times, self.output_size = project_dir, tl, times, output_size
+        # Three full layers fill the memory. And one ffmpeg call holds 3,000 moments, but dies at 8,000.
+        self.stretch = max(1, min(500, _CACHE_BUDGET // (output_size[0] * output_size[1] * 4 * 3)))
+        self.ready, self.frames = (), {}
+        self.alone = 0         # pictures that had to be read alone: one ffmpeg each, in grab()
         self.slow_files = set()
-        for path, requests in _preview_requests(project_dir, tl, times).items():
-            info = _probe_video_info(path)
-            self.source_sizes[path] = _source_preview_dimensions(info, output_size)
-            decoded = _decode_batch(path, requests, output_size, tl.get("fps"))
-            if decoded:
-                self.frames.update(decoded)
-                self.batch_paths.add(path)
 
-    def __call__(self, path, timeline_time):
-        key = (path, round(float(timeline_time), 6))
-        sample = self.frames.get(key)
-        if sample is not None:
-            return _copy_sample(sample)
-        size = self.source_sizes.get(path)
-        self.fallbacks += 1
-        self.slow_files.add(os.path.basename(path))
-        return grab(path, timeline_time, return_info=True, fps=self.tl.get("fps"), size=size)
+    def at(self, t):
+        """This reader, with the pictures of second `t` of the film in its memory."""
+        if t not in self.ready:
+            first = self.times.index(t)
+            self.ready, self.frames = self.times[first:first + self.stretch], {}
+            with ThreadPoolExecutor(_DECODERS) as pool:
+                for read in [pool.submit(_decode_batch, path, seconds, self.output_size)
+                             for path, seconds in _preview_requests(self.project_dir, self.tl, self.ready).items()]:
+                    self.frames.update(read.result())
+        return self
 
-
-def _render_simple_aroll_frame(t, segments, provider, output_size):
-    """Render an identity A-roll sample without rescanning the whole timeline."""
-    row = next((item for item in segments
-                if item["timeline_start"] <= t < item["timeline_end"]), None)
-    if row is None:
-        raise FrameExtractionError(f"render t={float(t):g}s: no A-roll segment covers the sample")
-    sample = provider(row["path"], source_time(row["segment"], t))
-    image = sample.image if isinstance(sample, FrameSample) else sample
-    report = [(row["path"], sample)] if isinstance(sample, FrameSample) else []
-    width, height = output_size
-    clip = row["segment"].get("clip") or {}
-    if image.size == output_size:
-        canvas = image.copy().convert("RGBA")
-        rect = (0, 0, width, height)
-    else:
-        canvas = Image.new("RGBA", output_size, (0, 0, 0, 255))
-        rect = place(canvas, image, clip, width, height)
-    segment_id = str(row["segment"].get("id") or "<unnamed>")[:8]
-    label = os.path.basename(row["path"])[:34]
-    return canvas, [(row["track_index"], segment_id, label, rect)], report, width, height
+    def __call__(self, path, second):
+        sample = self.frames.get((path, round(float(second), 6)))
+        if sample is None:
+            still = path.lower().endswith(_STILLS)
+            self.alone += not still
+            if not still:
+                self.slow_files.add(os.path.basename(path))
+            sample = grab(path, second, None if still else _source_preview_dimensions(_probe_video_info(path), self.output_size))
+        return sample
 
 
 def _encoder_failed(return_code, said):
@@ -2572,7 +2277,6 @@ def _encode_compositor_stream(project_dir, tl, times, output, fps, z, output_siz
     if audio:
         command += ["-c:a", "aac", "-shortest"]
     command += ["-movflags", "+faststart", output]
-    rendered_at_low_resolution = provider is not None and bool(provider.batch_paths)
     slow = 0
     # ffmpeg's complaints go to a file: a pipe that nobody reads would fill up and stop both sides.
     with tempfile.TemporaryFile() as log:
@@ -2583,18 +2287,10 @@ def _encode_compositor_stream(project_dir, tl, times, output, fps, z, output_siz
             for index, timeline_time in enumerate(times, start=1):
                 _check_preview_cancelled()
                 _check_preview_budget(index - 1, len(times), started)
-                kwargs = {}
-                if allow_missing:
-                    kwargs["allow_missing"] = True
-                if no_grade:
-                    kwargs["no_grade"] = True
-                if rendered_at_low_resolution:
-                    kwargs.update({"output_size": output_size, "frame_provider": provider})
-                before = provider.fallbacks if provider is not None else 0
-                image, _rows, _width, _height = render(project_dir, tl, timeline_time, z, **kwargs)
-                slow += provider is not None and provider.fallbacks > before
-                if image.size != output_size:
-                    image = image.resize(output_size, Image.LANCZOS)
+                before = provider.alone
+                image, *_ = render(project_dir, tl, timeline_time, z, allow_missing=allow_missing, no_grade=no_grade,
+                                   output_size=output_size, frame_provider=provider.at(timeline_time))
+                slow += provider.alone > before
                 try:
                     process.stdin.write(image.convert("RGB").tobytes())
                 except BrokenPipeError:      # ffmpeg ended first: what it said is the reason
@@ -2675,7 +2371,7 @@ def write_preview(proj, tl, out_path, fps=6, z="track", start=None, end=None,
                     total_frames, started, progress,
                 )
             else:
-                provider = None if native else _PreviewFrameProvider(proj, tl, times, output_size)
+                provider = _PreviewFrameProvider(proj, tl, times, output_size)
                 audio = _timeline_audio(proj, tl, tmp, duration_s, render_start)
                 _encode_compositor_stream(
                     proj, tl, times, encoded, fps, z, output_size, provider,
@@ -2848,18 +2544,21 @@ def _selftest():
     # A null source_timerange is elapsed time, not timeline time.
     check("null source range plays from the material start",
           abs(source_time({"target_timerange": {"start": 40_000_000, "duration": 2_000_000}}, 41.0) - 1.0) < 1e-9)
-    # The end-of-source clamp stops a frame short, and never before the segment starts.
+    # A clip never shows its source from after its end, and never from before its start.
     full = {"target_timerange": {"start": 0, "duration": 1_000_000},
             "source_timerange": {"start": 0, "duration": 1_000_000}}
-    check("end-of-source clamp backs off a frame", abs(source_time(full, 1.0) - (1.0 - _FRAME_EPS)) < 1e-9)
+    check("a clip ends where its source ends", source_time(full, 1.5) == 1.0)
     tiny = {"target_timerange": {"start": 0, "duration": 500},
             "source_timerange": {"start": 10_000_000, "duration": 500}}
     check("sub-frame segment never seeks before its own start", source_time(tiny, 0.0005) >= 10.0)
 
     saved, _CACHE_BUDGET = _CACHE_BUDGET, 1 << 20
     _cache_reset()
-    for i in range(64):
-        _cache_put(("fake", i), Image.new("RGBA", (256, 256)))      # 256KB each, budget is 1MB
+    with tempfile.TemporaryDirectory() as tmp:
+        still = os.path.join(tmp, "still.png")
+        Image.new("RGB", (256, 256)).save(still)                    # 256 KB each, and the budget is 1 MB
+        for i in range(64):
+            grab(still, i)
     check("the frame cache evicts to stay inside its budget",
           _CACHE_BYTES <= _CACHE_BUDGET and len(_CACHE) == 4)
     _CACHE_BUDGET = saved
