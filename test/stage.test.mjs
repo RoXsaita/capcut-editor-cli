@@ -251,6 +251,20 @@ test('stage: a write that waited while a copy was started leaves the project alo
   assert.equal(commitStage(fx.project, { processProbe: CLOSED }).committed, true);
 });
 
+test('stage: a commit that waited writes nothing when its copy was discarded and a new one started', () => {
+  const fx = fixture(), set = volume => ({ version: 1, operations: [{ op: 'segment.patch', selector: { id: 'B' }, set: { volume } }] });
+  let { stage } = startStage(fx.project, { root: fx.stages, repair: false }), looks = 0;
+  applySpec(stage, set(0.2));
+  // The second look at CapCut is the one inside the swap: the old copy has been read by then.
+  assert.throws(() => commitStage(fx.project, { processProbe: () => {
+    if (++looks === 2) { discardStage(fx.project); ({ stage } = startStage(fx.project, { root: fx.stages, repair: false })); applySpec(stage, set(0.9)); }
+    return CLOSED();
+  } }), { code: 'STAGE_REPLACED' });
+  commitStage(fx.project, { processProbe: CLOSED });
+  const doc = readJson(path.join(fx.project, 'draft_info.json'));
+  assert.equal(doc.tracks.flatMap(t => t.segments).find(s => s.id === 'B').volume, 0.9);
+});
+
 test('stage: a snapshot carries its own files, and writes only into its own folder', () => {
   // One at a time: the first one that is refused stops the ones after it.
   const plant = (name, relative, link) => {

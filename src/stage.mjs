@@ -265,7 +265,13 @@ function swapStage(liveDir, { dryRun = false, forceRunning = false, processProbe
     result = commitProjectFiles(liveDir, { writes, removes }, {
       forceRunning, processProbe, backup, label: 'before-stage-commit',
       // Re-read under the lock and with CapCut closed: a save in the last seconds still refuses.
-      check: () => { const again = stagePlan(liveDir); if (again.conflicts.length) throw conflictError(again); },
+      check: () => {
+        const again = stagePlan(liveDir);
+        if (again.startedAt !== plan.startedAt) {
+          throw new CapcutError('The staged copy was replaced by a new one while the commit waited. Nothing was written: commit again.', { code: 'STAGE_REPLACED', exitCode: 5 });
+        }
+        if (again.conflicts.length) throw conflictError(again);
+      },
     });
   }
   // The stage's snapshots are the undo history of the whole staged session; deleting the

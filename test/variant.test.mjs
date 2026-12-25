@@ -240,6 +240,17 @@ test('unregisterDraft removes exactly that draft\'s entry', () => {
   assert.deepEqual(unregisterDraft(fx.root, other), { unregistered: 0 });
 });
 
+test('a drafts folder without a library needs no lock: an agent in a sandbox cannot write to the home folder', () => {
+  const fx = signedOff(), before = process.env.CAPCUTCTL_STATE_DIR;
+  fs.rmSync(path.join(fx.root, 'root_meta_info.json'), { force: true });
+  process.env.CAPCUTCTL_STATE_DIR = path.join(fx.root, 'a file', 'state');
+  fs.writeFileSync(path.join(fx.root, 'a file'), '');
+  try {
+    assert.deepEqual(registerDraft(fx.root, fx.project, 'Launch', 'ID', 1), { registered: false });
+    assert.deepEqual(unregisterDraft(fx.root, fx.project), { unregistered: 0 });
+  } finally { if (before == null) delete process.env.CAPCUTCTL_STATE_DIR; else process.env.CAPCUTCTL_STATE_DIR = before; }
+});
+
 test('projects that are registered at the same moment all stay in the library', async () => {
   const fx = signedOff(), names = ['A', 'B', 'C', 'D', 'E', 'F'], file = path.join(fx.root, 'root_meta_info.json');
   // Big enough that reading and writing it takes a while, as in a real library.

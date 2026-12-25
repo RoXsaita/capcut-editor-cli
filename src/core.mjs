@@ -3780,7 +3780,9 @@ function releaseReclaimGate(gate) {
 }
 
 function lockError(file, status) {
-  return new CapcutError(`Another capcutctl write is active: ${file}`, {
+  return new CapcutError(status?.status === 'invalid'
+    ? `The lock file ${file} names no program: a crash or a power cut left it. When no capcutctl command runs, move it away and try again.`
+    : `Another capcutctl write is active: ${file}`, {
     code: 'LOCKED',
     exitCode: 4,
     details: status,

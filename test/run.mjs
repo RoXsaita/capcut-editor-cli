@@ -21,8 +21,8 @@
  * it names test files only, so test/helpers and test/fixtures are never run as tests.
  *
  * The report is always TAP: Node 24 prints its own format otherwise, and the rule "no test may be
- * skipped" (ci.yml, scripts/check.sh) counts `# skipped N`. `--as-linux` runs the suite as GitHub
- * sees it: process.platform says linux. A test that only passes, or only runs, on a Mac fails here.
+ * skipped" (ci.yml, scripts/check.sh) counts `# skipped N`. `--as-linux` sets process.platform to linux,
+ * as on GitHub: code and tests that ask Node for the platform take the Linux way. Mac programs are still there.
  */
 import fs from 'node:fs';
 import os from 'node:os';

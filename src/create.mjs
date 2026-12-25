@@ -356,9 +356,10 @@ function writeLibrary(root, meta) {
 
 /**
  * Read, change and write the list, one command at a time on this Mac. Several `new` that waited for the same
- * export wake up together, and a project that another one overwrote is not in CapCut's list.
+ * export wake up together, and a project that another one overwrote is not in CapCut's list. A drafts
+ * folder without a list needs no lock: an agent in a sandbox makes one, and cannot write to the home folder.
  */
-const withLibrary = work => withProjectLock(STATE_DIR(), work);
+const withLibrary = (root, work) => (fs.existsSync(path.join(root, 'root_meta_info.json')) ? withProjectLock(STATE_DIR(), work) : work());
 
 /** Drop every entry of `projectDir` from the list; returns how many there were. */
 function dropEntries(meta, projectDir) {
@@ -368,7 +369,7 @@ function dropEntries(meta, projectDir) {
 }
 
 export function registerDraft(root, projectDir, name, draftId, durationUs) {
-  return withLibrary(() => {
+  return withLibrary(root, () => {
     const meta = readLibrary(root);
     if (!meta) return { registered: false };
     const store = meta.all_draft_store;
@@ -398,7 +399,7 @@ export function registerDraft(root, projectDir, name, draftId, durationUs) {
  * For a copy that failed after it was registered, so CapCut never lists a draft with no folder.
  */
 export function unregisterDraft(root, projectDir) {
-  return withLibrary(() => {
+  return withLibrary(root, () => {
     const meta = readLibrary(root), unregistered = dropEntries(meta, projectDir);
     if (unregistered) writeLibrary(root, meta);
     return { unregistered };
@@ -640,7 +641,7 @@ export function removeProject(name, options = {}) {
   let dest = path.join(bin, label);
   for (let n = 2; fs.existsSync(dest); n++) dest = path.join(bin, `${label} (${n})`);
 
-  const removedEntries = options.dryRun ? dropEntries(readLibrary(root), projectDir) : withLibrary(() => {
+  const removedEntries = options.dryRun ? dropEntries(readLibrary(root), projectDir) : withLibrary(root, () => {
     // Read before anything moves: with a broken list, nothing is removed.
     const meta = readLibrary(root), dropped = dropEntries(meta, projectDir);
     fs.mkdirSync(bin, { recursive: true });

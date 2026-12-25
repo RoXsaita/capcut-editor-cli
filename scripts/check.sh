@@ -54,9 +54,9 @@ fi
 # printed by a run that reported no failures because it never ran anything, so require a
 # non-zero pass count alongside it.
 #
-# node_tests LABEL NO_SKIPS [ARGS for npm test]
+# node_tests LABEL SKIPS_ALLOWED [ARGS for npm test]; leaves the number of skipped tests in $skips
 node_tests() {
-    local label=$1 no_skips=$2 out result pass failed skips reasons note=""
+    local label=$1 allowed=$2 out result pass failed reasons note=""
     shift 2
     out=$(npm test -- "$@" 2>&1)
     result=$?
@@ -72,8 +72,8 @@ node_tests() {
         [ "${skips:-0}" -gt 0 ] && note=" — ${skips} skipped"
         ok "$label (${pass} passing${note})"
         [ "${skips:-0}" -gt 0 ] && [ -n "$reasons" ] && printf 'skipped because: %s\n' "$reasons"
-        if [ "$no_skips" -eq 1 ] && [ "${skips:-0}" -gt 0 ]; then
-            fail "$label skipped ${skips}, and CI allows none (${reasons:-see the TAP output})"
+        if [ "${skips:-0}" -gt "$allowed" ]; then
+            fail "$label skipped ${skips}, allowed ${allowed}: CI allows none (${reasons:-see the TAP output})"
         fi
     else
         printf '%s\n' "$out" | awk '/^not ok/ { remaining=35 } remaining > 0 { print; remaining-- }'
@@ -83,13 +83,13 @@ node_tests() {
 }
 
 stage "node tests"
-node_tests "node" "$strict"
+if [ "$strict" -eq 1 ]; then node_tests "node" 0; else node_tests "node" 99999; fi
 
 # CI is Linux, and it refuses skipped tests. A test that a Mac passes and Linux skips or fails
 # (`skip: platform !== 'darwin'`, a Mac-only refusal) was found only there, one push later.
 if [ "$(uname -s)" = Darwin ]; then
     stage "node tests, as on Linux"
-    node_tests "node as linux" 1 --as-linux
+    node_tests "node as linux" "${skips:-0}" --as-linux       # what this Mac lacks (swiftc, ffmpeg) was skipped above too
 fi
 
 # Resolve the same interpreter cut/qa/find will spawn, and use it for the Python gates

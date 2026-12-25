@@ -37,7 +37,8 @@ import {
   syncMirrors,
   validateDocument,
   unsetPath,
-  waitForCapcutClosed
+  waitForCapcutClosed,
+  withProjectLock
 } from '../src/core.mjs';
 import { principalTrack } from '../src/polish.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -759,6 +760,9 @@ test('status backend discovers an open draft, reports lock ownership, and waits 
   assert.equal(stale.status, 'stale');
   assert.equal(stale.locked, false);
   assert.equal(stale.stale, true);
+  fs.writeFileSync(lock, '');
+  assert.throws(() => withProjectLock(fx.project, () => {}, { waitMs: 0 }), error => error.code === 'LOCKED' && /names no program: a crash or a power cut/.test(error.message),
+    'an empty lock file is nobody\'s: the message says what to do, not that another write is active');
 
   let probes = 0;
   const waited = waitForCapcutClosed({
