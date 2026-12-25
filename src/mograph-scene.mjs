@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { CapcutError, requireBinary } from './core.mjs';
 import { PREMULTIPLY_FILTER, PRORES_ALPHA_ARGS } from './alpha.mjs';
 import { loadProfile } from './profile.mjs';
-import { FONT_DIR, MOGRAPH_DIR, launch, loadPlaywright, pngPipeEncoder, transparentPage, writeAtomic } from './mograph.mjs';
+import { FONT_DIR, MOGRAPH_DIR, launch, loadPlaywright, offlineContext, pngPipeEncoder, transparentPage, writeAtomic } from './mograph.mjs';
 
 export const SCENE_DIR = path.join(MOGRAPH_DIR, 'scenes');
 export const SCENE_FORMATS = Object.freeze(['prores', 'mp4']);
@@ -78,7 +78,7 @@ export function sceneFingerprint(scene, params, profile = loadProfile()) {
 async function openScene(browser, scene, params, { profile, fps }) {
   scenePath(scene);
   const input = sceneInput(scene, params, { profile, fps });
-  const context = await browser.newContext({ viewport: { width: input.canvas.width, height: input.canvas.height }, deviceScaleFactor: 1 });
+  const context = await offlineContext(browser, input.canvas);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

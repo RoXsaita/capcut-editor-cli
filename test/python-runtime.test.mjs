@@ -147,6 +147,11 @@ test('an explicit CAPCUTCTL_PYTHON wins outright, and its failure is not walked 
   assert.equal(resolved.executable, '/opt/chosen/python3');
   assert.equal(resolved.source, 'CAPCUTCTL_PYTHON');
 
+  // The probe runs in the package folder, so a path the user typed is made whole first; a bare name is left to PATH.
+  const typed = env => pythonCandidates({ env })[0].executable;
+  assert.equal(typed({ CAPCUTCTL_PYTHON: './venv/bin/python' }), path.resolve('venv/bin/python'));
+  assert.equal(typed({ CAPCUTCTL_PYTHON: 'python3.12' }), 'python3.12');
+
   // And when it is unusable, that is an error — not a quiet fallback to something else.
   assert.throws(
     () => resolvePython({
@@ -217,6 +222,9 @@ test('the candidate order puts explicit choices ahead of ambient guesses', () =>
     const path_ = candidates.filter(c => c.source === 'PATH').map(c => c.executable);
     assert.ok(path_.indexOf('python3.11') < path_.indexOf('python3'));
     assert.ok(!path_.includes('python3.10'), 'never offer an interpreter below the floor');
+    // $VIRTUAL_ENV may be a path from the current folder too.
+    const [active] = pythonCandidates({ env: { VIRTUAL_ENV: path.relative(process.cwd(), path.join(venv, '.venv')) }, packageRoot: '/nowhere' });
+    assert.deepEqual([active.source, active.executable], ['$VIRTUAL_ENV', path.join(venv, '.venv', 'bin', 'python3')]);
   } finally {
     fs.rmSync(venv, { recursive: true, force: true });
   }

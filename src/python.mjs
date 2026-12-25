@@ -129,7 +129,7 @@ function atLeastMinimum(version) {
 export function probeInterpreter(candidate, { runner = spawnSync } = {}) {
   let result;
   try {
-    result = runner(candidate, ['-c', VERSION_PROBE], { encoding: 'utf8', timeout: 15_000 });
+    result = runner(candidate, ['-c', VERSION_PROBE], { cwd: PACKAGE_ROOT, encoding: 'utf8', timeout: 15_000 });
   } catch (error) {
     return { ok: false, candidate, detail: `could not start (${error.code || error.message})` };
   }
@@ -183,9 +183,10 @@ export function pythonCandidates({ env = process.env, packageRoot = PACKAGE_ROOT
     if (executable) out.push({ executable, source, chosen });
   };
   // `chosen` candidates are a decision someone made; the first usable one wins outright.
-  push(env.CAPCUTCTL_PYTHON, 'CAPCUTCTL_PYTHON', true);
+  // A path is read from where the user stands, not from the package folder where the probe runs.
+  push(env.CAPCUTCTL_PYTHON?.includes('/') ? path.resolve(env.CAPCUTCTL_PYTHON) : env.CAPCUTCTL_PYTHON, 'CAPCUTCTL_PYTHON', true);
   push(venvPython(path.join(packageRoot, '.venv')), 'project .venv', true);
-  if (env.VIRTUAL_ENV) push(venvPython(env.VIRTUAL_ENV), '$VIRTUAL_ENV', true);
+  if (env.VIRTUAL_ENV) push(venvPython(path.resolve(env.VIRTUAL_ENV)), '$VIRTUAL_ENV', true);
   // Ambient candidates are a guess, so they get the preference pass in resolvePython.
   for (let minor = 14; minor >= MIN_PYTHON[1]; minor -= 1) push(`python3.${minor}`, 'PATH', false);
   push('python3', 'PATH', false);
@@ -274,7 +275,10 @@ export function resolvePython({
 /** Forget the cached interpreter. Tests and `preflight --json` re-resolve from scratch. */
 export function resetPythonCache() { cached = null; }
 
-/** Which of `modules` this interpreter cannot import. One subprocess, not one each. */
+/**
+ * Which of `modules` this interpreter cannot import. One subprocess, not one each. Both probes run
+ * in the package folder: `python -c` looks for modules in the current folder first.
+ */
 export function missingImports(executable, modules, { runner = spawnSync } = {}) {
   const wanted = [...modules];
   if (!wanted.length) return [];
@@ -282,7 +286,7 @@ export function missingImports(executable, modules, { runner = spawnSync } = {})
     + 'print(json.dumps([m for m in sys.argv[1:] if u.find_spec(m) is None]))';
   let result;
   try {
-    result = runner(executable, ['-c', script, ...wanted], { encoding: 'utf8', timeout: 30_000 });
+    result = runner(executable, ['-c', script, ...wanted], { cwd: PACKAGE_ROOT, encoding: 'utf8', timeout: 30_000 });
   } catch {
     return wanted;
   }

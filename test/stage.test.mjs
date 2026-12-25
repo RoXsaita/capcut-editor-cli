@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { applySpec, doctor, listSnapshots, loadWorkingDoc, readJson, repairProject, resolveProject, restoreProjectSnapshot, stableJson } from '../src/core.mjs';
 import { graphicEvents } from '../src/gate.mjs';
-import { commitStage, discardStage, stageStatus, startStage } from '../src/stage.mjs';
+import { carryHistory, commitStage, discardStage, stageStatus, startStage } from '../src/stage.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { LEDGER_RELATIVE } from '../src/repair.mjs';
 import { capcutResave as resave } from './helpers/capcut-resave.mjs';
@@ -168,6 +168,115 @@ test('stage: new media and paths written on the stage are swapped in pointing at
   assert.equal(live(fx.project).materials.videos.find(m => m.id === 'SCREEN').path, moved);
   assert.equal(readJson(path.join(fx.project, '.capcutctl', 'media-map.json')).materials.SCREEN.localizedPath, moved);
   assert.equal(doctor(fx.project).errors, 0);
+});
+
+test('stage: a draft from someone else cannot use a marker or a snapshot to write into another folder', () => {
+  const fx = fixture(), other = path.join(fx.root, 'Other Edit'), marker = path.join(fx.project, '.capcutctl', 'stage.json');
+  writeDraft(other, fx.doc);
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, stableJson({ version: 1, stage: other }));
+  assert.throws(() => resolveProject('Hook Edit', fx.root), error => error.code === 'STAGE_MISMATCH' && error.message.includes(marker));
+  // The real staged copy of another project is no better: its own note names that project.
+  startStage(other, { root: fx.stages, repair: false });
+  fs.copyFileSync(path.join(other, '.capcutctl', 'stage.json'), marker);
+  assert.throws(() => resolveProject('Hook Edit', fx.root), { code: 'STAGE_MISMATCH' });
+  fs.rmSync(marker);
+
+  // A folder in the draft is a link to a folder outside: the swap must not write through it.
+  const outside = path.join(fx.temp, 'outside'), linked = path.join(fx.project, 'Resources');
+  fs.mkdirSync(outside);
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  fs.mkdirSync(path.join(stage, 'Resources'), { recursive: true });
+  fs.writeFileSync(path.join(stage, 'Resources', 'new.txt'), 'from the draft');
+  fs.symlinkSync(outside, linked);
+  assert.throws(() => commitStage(fx.project, { processProbe: CLOSED }), error => /symlink|outside/.test(error.message));
+  assert.deepEqual(fs.readdirSync(outside), []);
+  fs.rmSync(linked);
+
+  // The user's own link to a project with an active stage still works.
+  const shortcut = path.join(fx.temp, 'shortcut');
+  fs.symlinkSync(fx.project, shortcut);
+  assert.equal(resolveProject(shortcut), stage);
+
+  // A snapshot of the staged copy names a file outside itself.
+  const history = path.join(stage, '.capcutctl', 'history', 'planted');
+  fs.mkdirSync(history, { recursive: true });
+  fs.writeFileSync(path.join(stage, '.capcutctl', 'history', 'note.txt'), 'planted');
+  fs.writeFileSync(path.join(history, 'manifest.json'), stableJson({ version: 1, files: [{ relative: '../note.txt' }] }));
+  const done = commitStage(fx.project, { processProbe: CLOSED });
+  assert.equal(done.committed, true);
+  assert.equal(fs.existsSync(path.join(fx.project, '.capcutctl', 'history', 'note.txt')), false);
+});
+
+test('stage: a snapshot carries its own files, and writes only into its own folder', () => {
+  // One at a time: the first one that is refused stops the ones after it.
+  const plant = (name, relative, link) => {
+    const fx = fixture(), { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+    const dir = path.join(stage, '.capcutctl', 'history', name), secret = path.join(fx.temp, 'secret.txt');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(secret, 'private');
+    if (link) fs.symlinkSync(secret, path.join(dir, 'a.txt')); else fs.writeFileSync(path.join(dir, 'a.txt'), 'planted');
+    fs.writeFileSync(path.join(dir, 'manifest.json'), stableJson({ version: 1, files: [{ relative: relative(stage) }] }));
+    return { fx, stage };
+  };
+  for (const { fx, stage } of [
+    // The file is in the snapshot, but by a way that leads out of the folder it is copied to.
+    plant('round', stage => `../../../../${path.basename(stage)}/.capcutctl/history/round/a.txt`),
+    // The file in the snapshot is a link to one outside.
+    plant('linked', () => 'a.txt', true),
+  ]) {
+    const before = fs.readdirSync(fx.root).sort();
+    assert.throws(() => carryHistory(stage, fx.project), { code: 'PROJECT_FILE_SCOPE' });
+    assert.deepEqual(fs.readdirSync(fx.root).sort(), before);
+    assert.deepEqual(fs.readdirSync(path.join(fx.project, '.capcutctl', 'history')), []);
+  }
+});
+
+test('stage: commit and discard delete only a folder that stage start made', () => {
+  const fx = fixture(), marker = path.join(fx.project, '.capcutctl', 'stage.json'), downloads = path.join(fx.temp, 'Downloads');
+  // A folder with a loose draft in it, and a note that points back: everything a marker can ask for.
+  writeDraft(downloads, fx.doc);
+  fs.mkdirSync(path.join(downloads, '.capcutctl'), { recursive: true });
+  fs.writeFileSync(path.join(downloads, '.capcutctl', 'stage-of.json'), stableJson({ version: 1, live: fx.project }));
+  // The same folder again, behind a link that has the name of the staged copy.
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false }), link = path.join(fx.temp, path.basename(stage));
+  discardStage(fx.project);
+  fs.symlinkSync(downloads, link);
+  for (const named of [downloads, link, `${link}/`]) {
+    fs.writeFileSync(marker, stableJson({ version: 1, stage: named, base: {} }));
+    for (const end of [discardStage, dir => commitStage(dir, { processProbe: CLOSED })]) {
+      assert.throws(() => end(fx.project), { code: 'STAGE_MISMATCH' }, named);
+      assert.ok(fs.existsSync(path.join(downloads, 'draft_info.json')));
+    }
+  }
+});
+
+test('stage: a project renamed while it is staged is told the way back', () => {
+  const fx = fixture(), renamed = path.join(fx.root, 'New Name');
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  fs.renameSync(fx.project, renamed);
+  assert.throws(() => resolveProject('New Name', fx.root), error => error.code === 'STAGE_MISMATCH' && error.message.includes(`staged copy of ${fx.project}`));
+  fs.renameSync(renamed, fx.project);
+  assert.equal(resolveProject('Hook Edit', fx.root), stage);
+});
+
+test('a draft with a link inside a folder of capcutctl is refused before anything is written', () => {
+  const fx = fixture(), outside = path.join(fx.temp, 'outside');
+  fs.mkdirSync(outside);
+  for (const own of ['.capcutctl', '.capcutctl/rl2', 'mograph', 'Resources/CapcutctlMedia', 'Resources/CapcutctlMedia/a.mp4']) {
+    const link = path.join(fx.project, own);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(outside, link);
+    for (const live of [false, true]) {
+      assert.throws(() => resolveProject('Hook Edit', fx.root, { live }), error => error.code === 'PROJECT_FILE_SCOPE' && error.message.includes(link), own);
+    }
+    fs.unlinkSync(link);
+  }
+  assert.equal(resolveProject('Hook Edit', fx.root), fx.project);
+  // The staged copy is what gets written while a stage is active: it is held to the same rule.
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  fs.symlinkSync(outside, path.join(stage, '.capcutctl', 'rl2'));
+  assert.throws(() => resolveProject('Hook Edit', fx.root), { code: 'PROJECT_FILE_SCOPE' });
 });
 
 test('stage: a second start is refused while one is active', () => {

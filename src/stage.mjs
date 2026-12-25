@@ -22,7 +22,7 @@ import path from 'node:path';
 
 import {
   CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, commitProjectFiles, copyTree, isStageDir,
-  readJson, repairProject, sha256, stableJson,
+  managedFile, readJson, repairProject, sha256, stableJson,
 } from './core.mjs';
 
 const BIG_FILE = 8 * 1024 * 1024;
@@ -96,7 +96,12 @@ function readMarker(liveDir) {
   if (path.resolve(of.live || '') !== path.resolve(liveDir)) {
     throw new CapcutError(`${marker.stage} is not the stage of ${liveDir}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
-  return marker;
+  // `commit` and `discard` delete the whole copy, so it has to be a folder that `stage start` named. The
+  // name comes from the real folder: a link with the right name can stand for any other one.
+  if (path.basename(fs.realpathSync(marker.stage)) !== path.basename(stageDirFor(of.live, ''))) {
+    throw new CapcutError(`${marker.stage} is not a folder that \`stage start\` made, so it stays where it is.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
+  }
+  return { ...marker, stage: path.resolve(marker.stage) };
 }
 
 /**
@@ -286,8 +291,9 @@ export function carryHistory(stage, liveDir) {
     try {
       const manifest = readJson(manifestFile);
       for (const item of manifest.files || []) {
-        const source = path.join(from, entry.name, item.relative);
-        const file = path.join(temp, item.relative);
+        const source = managedFile(path.join(from, entry.name), item.relative);
+        // Both ends: `../NAME/file` is inside the snapshot NAME, and outside the folder it is copied to.
+        const file = managedFile(temp, item.relative);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const bytes = isText(item.relative)
           ? Buffer.from(rewritePaths(fs.readFileSync(source, 'utf8'), stage, liveDir), 'utf8')
