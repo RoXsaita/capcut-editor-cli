@@ -54,7 +54,7 @@ class PathBatchTests(unittest.TestCase):
         def run(paths, code=helper):
             return path_batch.run_on_paths([sys.executable, "-c", code], paths, helpers=4, timeout=60)
 
-        for size, helpers in ((3, 1), (15, 1), (16, 2), (33, 4), (100, 4)):
+        for size, helpers in ((3, 1), (15, 1), (16, 1 + 2), (33, 1 + 4), (100, 1 + 4)):
             paths = [f"/tmp/{i}.png" for i in range(size)]
             lines = run(paths).stdout.split("\n")[:-1]
             self.assertEqual([line.split("\u2028")[0] for line in lines], paths)
@@ -63,7 +63,19 @@ class PathBatchTests(unittest.TestCase):
         broken = run(paths, "import sys\nif '/tmp/3.png' in sys.stdin.read(): sys.exit('cannot read it')\n")
         self.assertEqual((broken.returncode, broken.stderr.strip()), (1, "cannot read it"), "one that failed is not hidden")
         short = run(paths, "import sys\nfor line in list(sys.stdin)[1:]: print(line.strip())\n")
-        self.assertEqual(len(short.stdout.split("\n")[:-1]), 36, "missing answers stay missing")
+        self.assertEqual(len(short.stdout.split("\n")[:-1]), 35, "missing answers stay missing")
+
+    def test_the_first_picture_goes_alone(self):
+        # On its first run macOS prepares a program that reads text, and six at once each did that work.
+        with tempfile.TemporaryDirectory() as folder:
+            helper = ("import os, sys, time\n"
+                      "ready, paths = sys.argv[1], sys.stdin.read().split()\n"
+                      "if paths == ['0']: time.sleep(0.3); open(ready, 'w').close()\n"
+                      "elif not os.path.exists(ready): sys.exit('too early')\n"
+                      "print(*paths, sep='\\n')\n")
+            paths = [str(i) for i in range(40)]
+            done = path_batch.run_on_paths([sys.executable, "-c", helper, f"{folder}/ready"], paths, helpers=4, timeout=60)
+            self.assertEqual((done.stderr, done.stdout.split()), ("", paths))
 
     def test_both_text_readers_use_it(self):
         def answers(module, stdout, code=0):

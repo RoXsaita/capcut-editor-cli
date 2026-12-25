@@ -405,7 +405,8 @@ Usage:
                         --review folds a review-video log in: undecided or accepted Gemini blockers block.
                         The rulebook (your corrections, ~/.config/capcutctl/rulebook.json or --rulebook) adds
                         forbidden on-screen text, your own check commands (draft, or export with --xray) and
-                        an "eye" checklist for what code cannot judge. A check that cannot run FAILs.
+                        an "eye" checklist for what code cannot judge. A check that cannot run FAILs; one
+                        that needs the film is a note while there is no film.
   capcutctl evals               [--cases FILE] [--record] [--json]
                       — score the pipeline on your past corrections: each case runs a command on a known
                         input and compares the result with the one you expect (cases: ~/.config/capcutctl/
@@ -2329,7 +2330,7 @@ export async function main(argv, dependencies = {}) {
     if (!args.noRulebook) {
       const { applyRulebook, readSpeech } = await import('./rulebook.mjs');
       const speech = args.xray ? readSpeech(path.join(path.resolve(args.xray), 'speech.json')) : null;
-      applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: report.xray?.export || null, speech });
+      await applyRulebook(report, { doc, projectDir, file: args.rulebook || null, video: report.xray?.export || null, speech });
     }
     finaliseReport(report);
     noteRestoredMeta(report, restored);

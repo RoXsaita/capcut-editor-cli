@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from pathlib import Path
 
@@ -922,6 +923,10 @@ def cmd_scan(args):
     out.mkdir(parents=True, exist_ok=True)
     ident = file_identity(video)
     info = probe_streams(video)
+    # The sound and the words need nothing but the file: they are read while the pictures are.
+    beside = ThreadPoolExecutor(2)
+    sound, words = beside.submit(sound_pass, video, info), beside.submit(speech_pass, args, video, out)
+    beside.shutdown(wait=False)        # no more work for it: each result is asked for below
     # One decode: the scan reports every frame's pts, key flag and type, and the ledger is
     # built from that rather than from a second full ffprobe decode.
     scan = scan_video(video, None, info)
@@ -931,14 +936,7 @@ def cmd_scan(args):
     fps = 1 / (ledger["frame_step_pts"]["median"] * ledger["_tb"])
     sx = int(info["video"]["width"]) / scan["scan_size"][0]
 
-    audio = {"present": "audio" in info}
-    if audio["present"]:
-        samples, rate = decode_audio(video)
-        audio.update(detect_audio(samples, rate))
-        audio["loudness"] = loudness(video)
-        audio["samples"] = int(samples.shape[0])
-        audio["rate"] = rate
-
+    audio = sound.result()
     draft = None
     if args.project:
         draft = draft_events(args.project, ledger["duration_s"])
@@ -947,7 +945,7 @@ def cmd_scan(args):
 
     if draft:
         annotate_declared(vid, draft, ledger)
-    text = text_pass(args, video, ledger, info, out, draft)
+    text = text_pass(args, video, ledger, info, out, draft, words)
     verdicts = build_verdicts(vid, audio, draft, ledger, sx,
                               dims=(info["video"]["width"], info["video"]["height"]))
     verdicts[-len(NOT_CHECKED):-len(NOT_CHECKED)] = text["verdicts"]
@@ -995,36 +993,43 @@ def cmd_scan(args):
     return 1 if fails else 0
 
 
-def text_pass(args, video, ledger, info, out, draft):
-    """Phase 3: captions, screen text, faces, and speech if asked. Never fatal to the scan."""
+def sound_pass(video, info):
+    """Levels, silences and loudness of the film's sound."""
+    if "audio" not in info:
+        return {"present": False}
+    samples, rate = decode_audio(video)
+    return {"present": True, **detect_audio(samples, rate), "loudness": loudness(video),
+            "samples": int(samples.shape[0]), "rate": rate}
+
+
+def speech_pass(args, video, out):
+    """The words of the film, if asked for, also as speech.json."""
+    if not getattr(args, "speech", False):
+        return None
+    import xray_text as xt
+    speech = xt.transcribe_export(video, out / "speech", lang=getattr(args, "lang", None))
+    _atomic_write(out / "speech.json", json.dumps(speech, ensure_ascii=False))
+    return speech
+
+
+def text_pass(args, video, ledger, info, out, draft, words):
+    """Phase 3: captions, screen text, faces, and speech if asked (`words`, on its way since the start).
+    Never fatal to the scan."""
     import xray_text as xt
     authored = None
     if draft is not None:
         authored = [{k: e.get(k) for k in ("t0", "t1", "text", "track", "pos", "size")}
                     for e in draft["events"] if e["type"] == "text" and e.get("text")]
-    if getattr(args, "no_text", False):
-        # --no-text skips the frame OCR only; --speech still transcribes (the gate's speech and
-        # first/last-word checks need it, and Whisper does not use the OCR helper).
-        speech = None
-        if getattr(args, "speech", False):
-            try:
-                speech = xt.transcribe_export(video, out / "speech", lang=getattr(args, "lang", None))
-                _atomic_write(out / "speech.json", json.dumps(speech, ensure_ascii=False))
-            except xt.TextUnavailable:
-                speech = None
-        return {"verdicts": [{"property": "captions", "verdict": "NOT CHECKED", "origin": "-",
-                              "detail": "--no-text"}], "captions": [], "_authored": authored, "_speech": speech}
-    speech = None
     try:
-        if getattr(args, "speech", False):
-            speech = xt.transcribe_export(video, out / "speech", lang=getattr(args, "lang", None))
-            _atomic_write(out / "speech.json", json.dumps(speech, ensure_ascii=False))
+        # --no-text skips the frame OCR only: the gate's speech and first/last-word checks need the words.
+        if getattr(args, "no_text", False):
+            raise xt.TextUnavailable("--no-text")
         res = xt.scan_text(video, ledger, info, extract, t_of, frame_at, out,
-                           authored=authored, speech=speech)
+                           authored=authored, words=words.result)
     except xt.TextUnavailable as e:
         res = {"verdicts": [{"property": "captions", "verdict": "NOT CHECKED", "origin": "-",
                              "detail": str(e)}], "captions": []}
-    res["_authored"], res["_speech"] = authored, speech
+    res["_authored"], res["_speech"] = authored, words.result()
     return res
 
 

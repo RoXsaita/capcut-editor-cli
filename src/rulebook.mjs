@@ -10,8 +10,9 @@
  *   - `checks`: commands the creator already trusts (a spelling gate, an every-frame OCR scan).
  *     Each runs at `draft` (every `gate`) or `export` (only when an exported video is known) and
  *     FAILs (or WARNs) on a non-zero exit. A command that cannot run FAILs too: a check that did
- *     not run is never a pass. One with `blocks: true` stops the export itself: exit 1 refuses the
- *     film, exit 2 or 3 says that the check could not judge it.
+ *     not run is never a pass. One that needs the film is only listed, as a note, while there is no
+ *     film. One with `blocks: true` stops the export itself: exit 1 refuses the film, exit 2 or 3
+ *     says that the check could not judge it.
  *   - `checklist`: the notes code cannot judge ("the twin's outfit matches the real clips").
  *     The gate prints them as `eye` lines for the hand-off; they never block.
  *
@@ -20,15 +21,16 @@
  * presets/rulebook.template.json. No file means no rulebook checks, and the gate says so.
  *
  * In a check's `run`, `{video}` is the exported file, `{project}` the project folder and
- * `{captions}` a temp file holding the caption text in time order (also sent on stdin).
+ * `{captions}` a temp file holding the caption text in time order. A check that names none of them gets
+ * that text as its input. The others get no input: ffmpeg would take the words for its keys, and end at a
+ * "q". The checks run side by side, and beside the X-ray of the film: its folder is not ready for them.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { userDir } from './profile.mjs';
 import { isCaptionTrack } from './captions.mjs';
-import { runAside } from './native.mjs';
+import { ending, runAside } from './native.mjs';
 
 const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
 
@@ -73,7 +75,6 @@ export function loadRulebook({ file = null } = {}) {
     c.blocks ??= false;
     if (typeof c.blocks !== 'boolean') throw new RulebookError(`check ${c.id}: blocks must be true or false`);
     if (c.blocks && c.on !== 'export') throw new RulebookError(`check ${c.id}: only an export check can block an export`);
-    if (c.blocks && (c.run || []).some(a => String(a).includes('{captions}'))) throw new RulebookError(`check ${c.id}: a check that blocks an export reads {video}; {captions} is only known in the gate`);
     if (!['FAIL', 'WARN'].includes(c.level)) throw new RulebookError(`check ${c.id}: level must be FAIL or WARN`);
   }
   const checklist = list('checklist').map(x => (typeof x === 'string' ? { text: x } : x));
@@ -147,69 +148,57 @@ export function draftTexts(doc) {
   return out.sort((a, b) => (a.t ?? 1e9) - (b.t ?? 1e9));
 }
 
-const fill = (arg, vars) => String(arg).replace(/\{(video|project|captions)\}/g, (_, k) => vars[k] ?? '');
+const NAMED = /\{(video|project|captions)\}/;
+const fill = (arg, vars) => String(arg).replaceAll(new RegExp(NAMED, 'g'), (_, k) => vars[k] ?? '');
 /** A long output from both sides: a finding comes first, the reason of a crash last. */
 const brief = (s, n = 400) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n / 2)} … ${t.slice(-n / 2)}` : t; };
 
-/** The command line of a check, or null when it needs the exported video and none is known. */
-function checkCommand(check, vars) {
-  if (check.run.some(a => String(a).includes('{video}')) && !vars.video) return null;
-  return check.run.map(a => fill(a, vars));
-}
-const NO_VIDEO = { ok: false, message: 'needs the exported video, none is known here (run after export, or gate --xray)' };
-
 /**
- * What a finished check says: { error, status, signal, stdout, stderr } becomes { ok, message }. `notRun`
- * = no answer about the film: the program is missing (Python gives 2 for its script, a shell 126 or
- * 127), was stopped or crashed, or says itself that it could not check (2 or 3).
+ * Run one check: { ok, message }. `notRun` = no answer about the film: the program is missing (Python gives 2
+ * for its script, a shell 126 or 127), was stopped, crashed or ran out of time, or says itself that it could
+ * not check (2 or 3).
  */
-function checkVerdict(cmd, r) {
+async function runCheck(check, vars, env) {
+  const [cmd, ...args] = check.run.map(a => fill(a, vars));
+  const input = check.run.some(a => NAMED.test(a)) ? 'ignore' : fs.openSync(vars.captions, 'r');
+  const r = await runAside(cmd, args, { timeoutMs: (check.timeoutSeconds || 900) * 1000, env, input });
+  if (input !== 'ignore') fs.closeSync(input);
   if (r.error) return { ok: false, notRun: true, message: `could not run ${cmd}: ${r.error.code || r.error.message} (a check that did not run is not a pass)` };
   const said = brief(r.stderr || r.stdout);
   if (r.status === 0) return { ok: true, message: said ? brief(said, 160) : 'passed' };
   return { ok: false, notRun: Boolean(r.signal) || [2, 3, 126, 127].includes(r.status) || /^(Traceback |Node\.js v\d)/m.test(r.stderr),
     message: `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said || 'no output'}` };
 }
-const limitOf = check => (check.timeoutSeconds || 900) * 1000;
 
-/** Run one check. Pure in its inputs; `spawn` is injectable for tests. */
-export function runCheck(check, vars, { stdin = '', spawn = spawnSync, env = undefined } = {}) {
-  const command = checkCommand(check, vars);
-  if (!command) return NO_VIDEO;
-  const [cmd, ...args] = command;
-  return checkVerdict(cmd, spawn(cmd, args, { input: stdin, encoding: 'utf8', timeout: limitOf(check), maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) }));
-}
-
-/** The same check beside others. It gets no input, and a check that ran out of time has not passed, whatever its exit code. */
-async function runCheckAside(check, vars, env) {
-  const command = checkCommand(check, vars);
-  if (!command) return NO_VIDEO;
-  const [cmd, ...args] = command;
-  return checkVerdict(cmd, await runAside(cmd, args, { timeoutMs: limitOf(check), env }));
+/** The words of the captions in time order, or of every text when the draft has no caption track. */
+function captionWords(doc) {
+  const texts = draftTexts(doc).filter(x => x.t != null);
+  return [texts.filter(x => x.caption), texts].map(list => list.map(x => x.text).join(' ').trim()).find(Boolean) || '';
 }
 
 /**
- * The checks marked `blocks: true`, run on a finished export before it gets its final name. Unlike the
- * gate they also run with --no-gate: what they find must never be posted. Returns the failures.
- * They only read the file, so they run side by side.
- * The file still has a temporary name here; `name` is the one it will get, given to the check as
- * CAPCUTCTL_EXPORT_NAME for its own list of approved exceptions.
+ * Ask these checks of the rulebook about a film or a draft: id → { ok, message, notRun }. They only read,
+ * so they run side by side. `name` is the name that a film will get while it still has a temporary one:
+ * a check finds it as CAPCUTCTL_EXPORT_NAME, for its own list of approved exceptions.
  */
-export async function blockingFailures(video, { projectDir = null, file = null, name = null, rulebook = undefined } = {}) {
-  const env = { ...process.env, CAPCUTCTL_EXPORT_NAME: name || path.basename(video) };
-  const book = rulebook === undefined ? loadRulebook({ file }) : rulebook;
-  const vars = { video: path.resolve(video), project: projectDir ? path.resolve(projectDir) : '', captions: '' };
-  const checks = (book?.checks || []).filter(c => c.blocks);
-  const verdicts = await Promise.all(checks.map(c => runCheckAside(c, vars, env)));
-  return checks.map((c, i) => ({ id: c.id, ...verdicts[i] })).filter(r => !r.ok);
+export async function askChecks(checks, { doc, projectDir = null, video = null, name = null }) {
+  if (!checks.length) return new Map();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-rulebook-')), captions = path.join(dir, 'captions.txt');
+  return ending(async () => {
+    fs.writeFileSync(captions, `${captionWords(doc)}\n`);
+    const vars = { video: video ? path.resolve(video) : '', project: projectDir ? path.resolve(projectDir) : '', captions };
+    const env = { ...process.env, ...(video ? { CAPCUTCTL_EXPORT_NAME: name || path.basename(video) } : {}) };
+    return new Map(await Promise.all(checks.map(async c => [c.id, await runCheck(c, vars, env)])));
+  }, () => fs.rmSync(dir, { recursive: true, force: true }));
 }
 
 /**
  * Add the rulebook's checks to a gate report (call finaliseReport after). `video` is the
  * exported file when one is known; export-stage checks are listed as not run without it.
  * `speech` is the export transcript ({ words: [{ word, start }] }) when the X-ray has one.
+ * `answers` holds what some checks have said about this film already: none is asked twice.
  */
-export function applyRulebook(report, { doc, projectDir = null, rulebook = undefined, file = null, video = null, speech = null, spawn = spawnSync } = {}) {
+export async function applyRulebook(report, { doc, projectDir = null, rulebook = undefined, file = null, video = null, speech = null, answers = new Map() } = {}) {
   const add = (id, level, ok, message) => report.checks.push({ id, level, ok, message, value: null, target: null });
   let book = rulebook;
   if (book === undefined) {
@@ -238,24 +227,18 @@ export function applyRulebook(report, { doc, projectDir = null, rulebook = undef
       ? `${hits.length} forbidden term(s): ${hits.slice(0, 4).map(h => `"${h.term}" in ${h.where}${h.t != null ? ` at ${h.t}s` : ''}`).join('; ')} — remove it from the draft or re-cut the footage`
       : `none of ${book.forbiddenText.length} forbidden term(s) in ${texts.length} draft text(s)${spoken.length ? ' or the export transcript' : ''}`);
   }
-  const captions = texts.filter(x => x.caption && x.t != null).map(x => x.text).join(' ').trim()
-    || texts.filter(x => x.t != null).map(x => x.text).join(' ').trim();
-  let captionsFile = null;
-  const vars = { video: video ? path.resolve(video) : '', project: projectDir ? path.resolve(projectDir) : '' };
+  const unseen = video ? [] : book.checks.filter(c => c.on === 'export' || c.run.some(a => String(a).includes('{video}')));
+  const left = book.checks.filter(c => !unseen.includes(c) && !answers.has(c.id));
+  const said = new Map([...answers, ...await askChecks(left, { doc, projectDir, video })]);
   for (const check of book.checks) {
-    if (check.on === 'export' && !video) {
+    if (unseen.includes(check)) {
       if (videoProblem) add(`rule:${check.id}`, 'FAIL', false, `export check not run: ${videoProblem}`);
       else add(`rule:${check.id}`, 'NOTE', false, 'export check, not run on a draft-only gate (it runs on export or gate --xray)');
       continue;
     }
-    if (!captionsFile && check.run.some(a => String(a).includes('{captions}'))) {
-      captionsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-rulebook-')), 'captions.txt');
-      fs.writeFileSync(captionsFile, `${captions}\n`);
-    }
-    const r = runCheck(check, { ...vars, captions: captionsFile || '' }, { stdin: captions, spawn });
-    add(`rule:${check.id}`, check.level, r.ok, `${check.why ? `${check.why} — ` : ''}${r.message}`);
+    const { ok, message } = said.get(check.id);
+    add(`rule:${check.id}`, check.level, ok, `${check.why ? `${check.why} — ` : ''}${message}`);
   }
-  if (captionsFile) fs.rmSync(path.dirname(captionsFile), { recursive: true, force: true });
   for (const [i, item] of book.checklist.entries()) {
     report.checks.push({ id: `eye:${item?.id || i + 1}`, level: 'CHECK', ok: false, message: typeof item === 'string' ? item : String(item?.text ?? ''), value: null, target: null });
   }

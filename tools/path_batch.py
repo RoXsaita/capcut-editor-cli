@@ -27,15 +27,22 @@ def run_on_paths(args, paths, helpers=HELPERS, **options):
     """The answers in the order of `paths`, as if one helper had run. A helper that failed is returned as it is."""
     paths = list(paths)
     count = max(1, min(helpers, len(paths) // FEW))
-    parts = [paths[k::count] for k in range(count)]
+    if count == 1:
+        return _run(args, paths, options)
+    # The first path goes alone: on its first run macOS prepares a program that reads text (src/native.mjs), and six
+    # that started together each did that work: 150 s, not 45.
+    first = _run(args, paths[:1], options)
+    if first.returncode:
+        return first
+    parts = [paths[1 + k::count] for k in range(count)]
     with ThreadPoolExecutor(count) as pool:
-        done = list(pool.map(lambda part: _run(args, part, options), parts))
+        done = [first, *pool.map(lambda part: _run(args, part, options), parts)]
     failed = next((r for r in done if r.returncode), None)
-    if failed or count == 1:
-        return failed or done[0]
-    answers = [r.stdout.split("\n")[:-1] for r in done]
-    if [len(a) for a in answers] == [len(p) for p in parts]:
-        lines = [answers[i % count][i // count] for i in range(len(paths))]
+    if failed:
+        return failed
+    alone, *answers = [r.stdout.split("\n")[:-1] for r in done]
+    if len(alone) == 1 and [len(a) for a in answers] == [len(p) for p in parts]:
+        lines = alone + [answers[i % count][i // count] for i in range(len(paths) - 1)]
     else:       # not one line per path: the caller finds that out from the number of lines
-        lines = [line for a in answers for line in a]
+        lines = alone + [line for a in answers for line in a]
     return subprocess.CompletedProcess(args, 0, "".join(f"{line}\n" for line in lines), "".join(r.stderr for r in done))

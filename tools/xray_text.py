@@ -211,10 +211,11 @@ def transcribe_export(video, cache_dir, lang=None):
 # ---------------------------------------------------------------- the pass
 
 def scan_text(video, ledger, info, extract, t_of, frame_at, out_dir, authored=None,
-              speech=None, stride=None):
+              words=lambda: None, stride=None):
     """Measure every caption and screen-text line on a sweep of exact frames.
 
     authored: [{"t0", "t1", "text", "track"}] from the draft (export seconds) or None.
+    words: gives the transcript of the film, once it is there.
     Returns a JSON-able dict with captions, screen text, faces, findings and verdicts.
     """
     P = TEXT_POLICY
@@ -260,7 +261,7 @@ def scan_text(video, ledger, info, extract, t_of, frame_at, out_dir, authored=No
                 ln["contrast"] = contrast[(s["frame"], i)]
     states = _caption_states(samples, ledger, t_of, stride)
     forbidden, _ = load_profile_zones()
-    result = _judge(states, samples, authored, speech, forbidden, W, H)
+    result = _judge(states, samples, authored, words(), forbidden, W, H)
     result.update({"stride_frames": stride, "frames_read": len(samples),
                    "languages": "en-US,ar (both orders)", "samples": samples})
     _atomic_json(Path(out_dir) / "text.json", result)
