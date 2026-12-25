@@ -11,7 +11,8 @@
  * So the child gets a fresh temp HOME and an allowlisted environment. Two things have to be
  * resolved from the real environment first, or a sealed run would quietly skip tests:
  * Playwright's browser cache (it lives under the real home) and the variables that point at
- * a Chromium or a Python on purpose.
+ * a Chromium or a Python on purpose. The temporary files of the tests go into that home too, and
+ * it is removed at the end: one day of test runs had left 19,025 folders here.
  *
  * CAPCUTCTL_ASSUME_RUNNING=1 makes every write behave as if CapCut were open. A test that
  * writes without --force-running (or { forceRunning: true }) fails here on every machine,
@@ -55,7 +56,7 @@ function browsersPath() {
   return null;
 }
 
-const PASS = new Set(['PATH', 'TMPDIR', 'LANG', 'CI', 'GITHUB_ACTIONS', 'CAPCUTCTL_CHROMIUM', 'CAPCUTCTL_PYTHON', 'NODE_PATH']);
+const PASS = new Set(['PATH', 'LANG', 'CI', 'GITHUB_ACTIONS', 'CAPCUTCTL_CHROMIUM', 'CAPCUTCTL_PYTHON', 'NODE_PATH']);
 
 export function childEnv(home, source = process.env, browsers = browsersPath()) {
   const env = {};
@@ -63,6 +64,7 @@ export function childEnv(home, source = process.env, browsers = browsersPath()) 
     if (value != null && (PASS.has(key) || key.startsWith('LC_'))) env[key] = value;
   }
   env.HOME = home;
+  env.TMPDIR = path.join(home, 'tmp');
   env.XDG_CONFIG_HOME = '/nonexistent/capcutctl-test';
   env.CAPCUTCTL_ASSUME_RUNNING = '1';
   if (browsers) env.PLAYWRIGHT_BROWSERS_PATH = browsers;
@@ -127,6 +129,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-test-home-'));
   const env = { ...childEnv(home), ...(given.includes('--as-linux') ? linuxEnv() : {}) };
+  fs.mkdirSync(env.TMPDIR);
   const cleanup = () => { try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* best effort */ } };
   const child = spawn(process.execPath, ['--test', ...flags, ...files], { cwd: ROOT, env, stdio: 'inherit' });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
