@@ -1350,7 +1350,8 @@ function attachFade(doc, segment, fadeIn, fadeOut) {
  * overlapping cues never stack on one lane. A cue identical to one already placed (same
  * sound, start, length and source offset) is skipped and reported, not duplicated. The sound of a
  * name can change: our own stood in until CapCut had it, or its file is gone. The new one takes the
- * place of the old one.
+ * place of the old one. `desc` is the label of the clips, for a file that is no sound effect (a voice
+ * line, music).
  */
 export function opSfxPlace(doc, op = {}, context = {}) {
   SEED = op.__seed || SEED || null;
@@ -1367,7 +1368,7 @@ export function opSfxPlace(doc, op = {}, context = {}) {
     audioId = local.material.id;
     fileDur = local.durationS;
     name = local.base;
-    desc = `sfx:file:${local.base}`;
+    desc = op.desc || `sfx:file:${local.base}`;
     file = { path: local.placed, reused: local.reused };
   } else {
     name = p.accents?.[op.sound] || (p.audioTemplates[op.sound] ? op.sound : null);

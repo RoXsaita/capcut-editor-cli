@@ -72,6 +72,92 @@ capcutctl scenes --project "My Edit"                      # every clip with its 
 capcutctl apply  --project "My Edit" --spec labels.json
 ```
 
+## A film from voice lines
+
+Some films have no single take to cut. They have one sound file for each voice line, and pictures
+that were rendered for them. For such a film the plan has `lines`, and `build` makes the whole film
+from that one file, in an empty project (`capcutctl new --project "My Film" --blank`):
+
+```json
+{
+  "version": 1,
+  "lines": [
+    { "id": "hook",  "file": "voice/hook.wav",  "gap": 0.4 },
+    { "id": "proof", "file": "voice/proof.wav", "gap": 0.35 },
+    { "id": "how",   "file": "voice/how.wav" }
+  ],
+  "picture": [
+    { "file": "media/question.mp4", "from": 0 },
+    { "file": "face/take-1.mp4", "from": "hook+0.8", "src": 3.2, "push": 0.015, "punch": [["hook+1.5", 1.08]] },
+    { "file": "media/chart.mp4", "from": "proof" },
+    { "file": "face/take-1.mp4", "from": "how", "src": 7.5, "push": 0.015 },
+    { "file": "media/end.mp4", "from": "tail", "name": "ender: follow", "shake": false },
+    { "file": "media/title.mov", "from": "hook+0.8", "to": "proof", "track": "Titles" }
+  ],
+  "shakes": [["hook+1.5", 24], ["proof+20f", 12]],
+  "sounds": [
+    { "at": "hook+0.8", "file": "sfx/pop.wav", "peak": -18 },
+    { "at": "hook+1.5", "file": "sfx/hit.wav", "peak": -12 },
+    { "at": "proof+20f", "file": "sfx/pop.wav", "peak": -18 }
+  ],
+  "music": { "file": "music/bed.wav", "gain": -3 },
+  "captions": { "language": "en", "cues": [
+    { "id": 1, "text": "One", "start": "hook", "end": "hook+0.4" },
+    { "id": 2, "text": "the chart", "start": "proof+3f", "end": "proof+0.8" }
+  ] },
+  "tail": 2
+}
+```
+
+```sh
+capcutctl build --project "My Film" --edit edit.json --dry-run   # prints the film as a short table
+capcutctl build --project "My Film" --edit edit.json
+```
+
+**Times count from a voice line.** `"proof"` is the moment at which that line starts, `"proof+0.8"` is
+0.8 seconds later and `"proof+20f"` is 20 frames later. `"tail"` is the end of the last line and its gap,
+`"end"` is the end of the film, and a plain number is a second of the film. When a line gets longer,
+everything after it moves. Every picture starts and ends on a whole frame.
+
+| Key | What it says |
+| --- | --- |
+| `lines` | `id`, `file`, `gap` (silence after the line), `gain` (louder or quieter, in dB), `lead` (the words start this far into the file; the line then counts from its words), `at` (a fixed start, not after the line before) |
+| `picture` | `file` (a video or a still picture: PNG, JPG), `from`, `to`, `src` (the second of the file at which it starts), `name`, `track`. Without `track` a clip lies on the main track, and there `to` can be left out: the clip runs to the next one. Other tracks lie above, in the order in which they first appear |
+| camera of a picture | `scale`, `pos` (its middle, in pixels of the canvas), `push` (growth in one second: 0.02 is 2 %), `punch` (at this time it jumps to this scale). A face grows toward its eyes, any other picture toward its middle. `keys` replaces them all: `[time, scale, x, y]`, straight from one to the next |
+| `shakes` | `[time, pixels]`: a hit that shakes every picture for 13 frames, but not one with `"shake": false` |
+| `sounds` | `at`, `file`, `peak` (how loud its loudest channel gets, in dB). The loudest moment of the sound lands on `at`. Sounds that overlap go on separate tracks |
+| `music` | `file`, `gain`. It starts with the film and ends with it |
+| `captions` | `cues`: a list or a file, as for `captions --cues`, but `start` and `end` can count from a line. `language`: without it the language of the file counts, and without that the captions are Arabic |
+| `tail` | how long the film runs after the last line |
+
+`profile`, `style`, `pauses` and `notes` work as in the other plan. The gate reads names: `face` in the
+name marks the talking head, and so does the word `face`, `twin`, `room` or `a-roll` in the file name or its
+folder. A chart in a folder `room/` counts as a face too, also with another `name`: put it elsewhere.
+`ender: …` on the last clip marks the ending.
+
+- **A picture has no sound in the film.** `build` sets its volume to 0. What you want to hear stands in
+  `lines`, `sounds` or `music`.
+- **A picture keeps its own shape.** A landscape picture on the main track leaves black bars, and neither
+  `build` nor the gate says so. Look at the frames (`capcutctl qa`). `"scale": 3.17` lets a 1920x1080
+  picture fill a 1080x1920 canvas.
+- **All faults come in one message, and then nothing is written**: a missing file, a gap in the main
+  track, two clips in one place, a file that is too short, a line that does not exist, a caption of three
+  words, a typing error in a key. A clip may be up to one frame longer than its file.
+- **The same plan twice changes nothing.** After a change, `build` takes out the clips that it placed and
+  places them again, in one write. What you changed by hand on such a clip is lost then: a WARN names the
+  clip and what you changed (place, length, volume, size, text, keys, effects), also with `--dry-run`. It does
+  not see a clip that you switched off, mirrored, cropped or stretched one way, another caption font, a
+  muted track, or a key that you moved in time. Put the change into the plan. A clip that you added stays, and the line "not from the plan" shows it. `build`
+  stops and names it when it lies in the place of a clip of the plan, or when it is a piece that was cut off
+  a sound of the plan and would play twice.
+- **Another opening is a copy of the plan** with other rows for the first line: its voice, pictures, sounds
+  and captions. All other times count from their own lines, so they stay as they are. Build it in a
+  project of its own.
+- **The levels of the plan are final.** No step measures or lowers them later. Music that must go down
+  under the voice needs that in its own file.
+- **An overlay with alpha** (ProRes 4444) gets the kind of alpha that CapCut needs. Only the copy in the
+  project changes, not your file.
+
 ## Motion graphics
 
 Kinetic type, counters, callouts and the CTA card are deterministic HTML/JS templates rendered in
@@ -251,7 +337,7 @@ the transcript `cut` cached). No volume is changed. The gate runs at the end; ex
 | Measure or apply colour matching | `capcutctl grade --project NAME --measure` |
 | Sharpen + clarity on the face | `capcutctl grade --project NAME --face-detail --apply --dry-run` |
 | View or restore snapshots | `capcutctl history --project NAME` |
-| Build the finished edit from a plan | `capcutctl build --project NAME --edit edit.json --dry-run` |
+| Build the finished edit from a plan, or a whole film from voice lines | `capcutctl build --project NAME --edit edit.json --dry-run` |
 | Is it ready to post? | `capcutctl gate --project NAME` |
 | Render or place a motion graphic | `capcutctl mograph add --project NAME --template keyword-super --params '{"text":"…"}' --say "…"` |
 | Append the reusable follow animation | `capcutctl ending --project NAME --dry-run` |

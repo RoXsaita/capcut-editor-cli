@@ -380,16 +380,23 @@ Usage:
                                 are zoom --stress (or build); --zoom-at S places explicit ones.
   capcutctl build               --project NAME --edit edit.json [--dry-run] [--force] [--json]
                       — after A-roll sign-off, one edit plan becomes the finished project:
-                        shots (once), layout auto, stress pushes, mograph graphics on their
+                        shots, layout auto, stress pushes, mograph graphics on their
                         words, logo pops (brand-chip when art is missing), endcard, motivated
                         seams, music aligned to the graphics, loudness, duck, then the gate.
                         Graphics anchor to SOURCE words, so a recut rebuilds exactly; an
                         unchanged plan on an unchanged cut is a no-op. Exit 1 when the gate fails.
                         --dry-run checks the plan: it says what would stand where, without the gate.
                         Prints one line per stage, then the gate; --json has the whole record.
-                        Replaced graphics, pops and seam cues keep their hand-set volume and fade.
+                        Replaced graphics, pops and seam cues keep their hand-set volume and fade
+                        (not in a film from voice lines, see below).
                         Loudness holds the mix true peak at or under profile sound.peak by
                         lowering levels (never raising music); stages.peakLimit lists the changes.
+                        A plan with "lines" is a film from separate voice lines and rendered
+                        pictures (docs/guide.md, "A film from voice lines"): every time counts from
+                        a line, all faults come in one message, and one write makes the whole film.
+                        --dry-run prints it as a table: lines, clips per track, sounds, end.
+                        Its clips come back as the plan says: a WARN names those that you changed by
+                        hand. A clip that you added stays, and one line shows it.
   capcutctl gate                --project NAME [--profile FILE] [--style NAME] [--record] [--json] [--xray DIR]
                                 [--pause SECONDS] [--review REVIEW.json] [--rulebook FILE] [--no-rulebook]
                       — the blocking ready-to-post check: hook, proof, longest static stretch,

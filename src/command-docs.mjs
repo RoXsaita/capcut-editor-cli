@@ -63,7 +63,7 @@ export const COMMAND_DOCS = Object.freeze({
   reframe: doc('look', 'Keep a moving face framed with native camera keys (Vision).', 'capcutctl reframe --project NAME --auto --plan', true),
   'blur-broll': doc('look', 'Opt-in motion blur for B-roll already ramped past 8x.', 'capcutctl blur-broll --project NAME --segment ID --plan', true),
 
-  build: doc('build', 'After A-roll sign-off: one edit plan → shots, layout, camera, graphics, sound, gate.', 'capcutctl build --project NAME --edit edit.json --dry-run', true),
+  build: doc('build', 'One edit plan → the finished project, gate included: after A-roll sign-off, or a whole film from voice lines.', 'capcutctl build --project NAME --edit edit.json --dry-run', true),
   variant: doc('build', 'A duplicate of a signed-off edit with another hook: body shifted, opening re-timed, levels kept, gated.', 'capcutctl variant --project NAME --hooks hooks.json --hook b --dry-run', true),
 
   zoom: doc('camera', 'Face pushes on stressed words (--stress), or at explicit times.', 'capcutctl zoom --project NAME --stress --plan', true),

@@ -73,7 +73,7 @@ An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the me
 
 | Command | What it is for | Example |
 |---|---|---|
-| `build` **T** | After A-roll sign-off: one edit plan → shots, layout, camera, graphics, sound, gate. | `capcutctl build --project NAME --edit edit.json --dry-run` |
+| `build` **T** | One edit plan → the finished project, gate included: after A-roll sign-off, or a whole film from voice lines. | `capcutctl build --project NAME --edit edit.json --dry-run` |
 | `variant` **T** | A duplicate of a signed-off edit with another hook: body shifted, opening re-timed, levels kept, gated. | `capcutctl variant --project NAME --hooks hooks.json --hook b --dry-run` |
 
 ## Camera and pace

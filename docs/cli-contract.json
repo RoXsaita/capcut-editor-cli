@@ -145,7 +145,7 @@
     },
     "build": {
       "group": "build",
-      "summary": "After A-roll sign-off: one edit plan → shots, layout, camera, graphics, sound, gate.",
+      "summary": "One edit plan → the finished project, gate included: after A-roll sign-off, or a whole film from voice lines.",
       "example": "capcutctl build --project NAME --edit edit.json --dry-run",
       "options": [
         "--dry-run",
