@@ -238,11 +238,16 @@ test('stage: commit and discard delete only a folder that stage start made', () 
   writeDraft(downloads, fx.doc);
   fs.mkdirSync(path.join(downloads, '.capcutctl'), { recursive: true });
   fs.writeFileSync(path.join(downloads, '.capcutctl', 'stage-of.json'), stableJson({ version: 1, live: fx.project }));
-  fs.mkdirSync(path.dirname(marker), { recursive: true });
-  fs.writeFileSync(marker, stableJson({ version: 1, stage: downloads, base: {} }));
-  for (const end of [discardStage, dir => commitStage(dir, { processProbe: CLOSED })]) {
-    assert.throws(() => end(fx.project), { code: 'STAGE_MISMATCH' });
-    assert.ok(fs.existsSync(path.join(downloads, 'draft_info.json')));
+  // The same folder again, behind a link that has the name of the staged copy.
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false }), link = path.join(fx.temp, path.basename(stage));
+  discardStage(fx.project);
+  fs.symlinkSync(downloads, link);
+  for (const named of [downloads, link, `${link}/`]) {
+    fs.writeFileSync(marker, stableJson({ version: 1, stage: named, base: {} }));
+    for (const end of [discardStage, dir => commitStage(dir, { processProbe: CLOSED })]) {
+      assert.throws(() => end(fx.project), { code: 'STAGE_MISMATCH' }, named);
+      assert.ok(fs.existsSync(path.join(downloads, 'draft_info.json')));
+    }
   }
 });
 

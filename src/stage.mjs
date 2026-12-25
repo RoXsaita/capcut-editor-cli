@@ -96,11 +96,12 @@ function readMarker(liveDir) {
   if (path.resolve(of.live || '') !== path.resolve(liveDir)) {
     throw new CapcutError(`${marker.stage} is not the stage of ${liveDir}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
-  // `commit` and `discard` delete the whole copy, so it has to be a folder that `stage start` named.
-  if (path.basename(marker.stage) !== path.basename(stageDirFor(of.live, ''))) {
+  // `commit` and `discard` delete the whole copy, so it has to be a folder that `stage start` named. The
+  // name comes from the real folder: a link with the right name can stand for any other one.
+  if (path.basename(fs.realpathSync(marker.stage)) !== path.basename(stageDirFor(of.live, ''))) {
     throw new CapcutError(`${marker.stage} is not a folder that \`stage start\` made, so it stays where it is.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
-  return marker;
+  return { ...marker, stage: path.resolve(marker.stage) };
 }
 
 /**
