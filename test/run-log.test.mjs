@@ -34,7 +34,7 @@ function box({ name = 'project' } = {}) {
     atOnce: (count, ...args) => Promise.all(Array.from({ length: count }, () => new Promise(done => {
       spawn(process.execPath, [CLI, ...args], { env, stdio: 'ignore' }).on('exit', done);
     }))),
-    write: (...lines) => fs.appendFileSync(log, lines.map(line => `${JSON.stringify(line)}\n`).join('')),
+    write: (...lines) => fs.appendFileSync(log, lines.map(line => `\n${JSON.stringify(line)}`).join('')),
     lines: (file = log) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(text => JSON.parse(text)) : []),
     /** health.mjs on this state folder. The Mac around it is a healthy one, unless the test says otherwise. */
     async health(options = {}) {
@@ -288,6 +288,10 @@ test('the last 7 days: repeated failures first, with their fix, and how the expo
   assert.match(text(), /EXPORT_MEDIA_PANEL.*\n +fix: capcutctl localize --project NAME\n/);
   assert.match(text(), /answered no or FAIL: export 1x, gate 2x\n\nNothing needs action\.$/);
   assert.match((await box().health()).text(), /exports: none\n {2}failures: none\n\nNothing needs action\.$/);
+  const cut = box();
+  fs.writeFileSync(cut.log, '{"at":"2026-');      // the disk was full in the middle of a line
+  cut.cli('split', '--segment', 'A');
+  assert.deepEqual((await cut.health()).failures.map(({ code }) => code), ['UNKNOWN_OPTION'], 'the line after a broken one can be read');
 });
 
 test('what needs action: the lock of a dead export, an old staged copy, little disk, a crash', async () => {
@@ -358,20 +362,20 @@ test('--brief: no line when nothing needs action, else at most 5; a crash one ti
   const quiet = await b.health({ started: () => null });
   assert.deepEqual(quiet.brief([{ name: 'OCR tooling', ok: false, blocking: false, detail: 'x' }]), [], 'failures that need no action, and an optional tool');
   assert.equal(b.lines().length, 2, 'a silent look writes nothing');
-  assert.deepEqual(quiet.brief([{ name: 'ffmpeg', ok: false, detail: 'not on PATH', fix: 'brew install ffmpeg' }]), ['ffmpeg: not on PATH. Fix: brew install ffmpeg']);
+  const machine = [{ name: 'ffmpeg', ok: false, detail: 'not on PATH', fix: 'brew install ffmpeg' }], ffmpeg = 'ffmpeg: not on PATH. Fix: brew install ffmpeg';
+  assert.deepEqual(quiet.brief(machine), [ffmpeg]);
 
   b.write(crash(1), crash(1), crash(2));
   fs.writeFileSync(path.join(b.state, 'export.lock'), JSON.stringify({ pid: 4242, started: 'mon', project: 'Demo' }));
   const lock = 'An export of "Demo" died and left its lock. Fix: capcutctl close';
   assert.match(quiet.text(), /Needs action\n[^]*crashed 2 times/, 'a full preflight shows the crash and leaves it unseen');
-  assert.deepEqual(quiet.brief(), [lock, 'capcutctl add crashed 2 times: x is not iterable Fix: repair the tool at src/add.mjs:1',
-    'capcutctl add crashed: x is not iterable Fix: repair the tool at src/add.mjs:2']);
+  assert.deepEqual(quiet.brief(), ['capcutctl add crashed 2 times: x is not iterable Fix: repair the tool at src/add.mjs:1',
+    'capcutctl add crashed: x is not iterable Fix: repair the tool at src/add.mjs:2', lock]);
   assert.deepEqual(quiet.brief(), [lock]);
-  b.write(...[3, 4, 5, 6, 7].map(crash));      // they began before the last look and ended after it
-  const lines = quiet.brief();
-  assert.equal(lines.length, 5);
-  assert.equal(lines.at(-1), 'and 2 more: capcutctl preflight');
-  assert.deepEqual(quiet.brief(), lines, 'a crash that was not shown is not marked as seen');
+  b.write(...[3, 4, 5, 6].map(crash));      // they began before the last look and ended after it
+  assert.deepEqual(quiet.brief(machine), [...[3, 4, 5, 6].map(n => `capcutctl add crashed: x is not iterable Fix: repair the tool at src/add.mjs:${n}`),
+    'and 2 more: capcutctl preflight'], 'what it says only one time comes first');
+  assert.deepEqual(quiet.brief(machine), [lock, ffmpeg], 'never the same five lines each day');
 });
 
 test('capcutctl preflight shows the section, and --brief is silent or ends with 1', () => {
@@ -389,7 +393,7 @@ test('capcutctl preflight shows the section, and --brief is silent or ends with 
   const after = run('--brief');
   assert.equal(after.status, 1);
   assert.equal(after.stdout.trim().split('\n').length, Math.min(5, open + 1));
-  if (open < 4) assert.match(after.stdout, /capcutctl add crashed: x is not iterable Fix: repair the tool at src\/add\.mjs:1\n/);
+  assert.match(after.stdout, /^capcutctl add crashed: x is not iterable Fix: repair the tool at src\/add\.mjs:1\n/);
   assert.equal(run('--brief').stdout, before.stdout, 'a crash is said one time');
 });
 

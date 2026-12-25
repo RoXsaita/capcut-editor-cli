@@ -82,14 +82,17 @@ function buryKilled() {
   }
 }
 
-/** One write per line, so the lines of two commands never mix. */
+/**
+ * One write per line, so the lines of two commands never mix. The line break comes first: a line that was cut
+ * off (full disk, power cut) does not take the next one with it.
+ */
 export function append(line) {
   const file = stateFile('log.jsonl');
   const full = () => fs.statSync(file, { throwIfNoEntry: false })?.size > HALF;
   // Two commands can find the file full at once. Under the lock the second one looks again: else it
   // would put the new, short file over the half that the first one has just put aside.
   if (full()) quietly(() => withProjectLock(STATE_DIR(), () => full() && fs.renameSync(file, stateFile('log.1.jsonl')), { waitMs: 0 }));
-  fs.appendFileSync(file, `${JSON.stringify(line)}\n`, { mode: 0o600 });
+  fs.appendFileSync(file, `\n${JSON.stringify(line)}`, { mode: 0o600 });
 }
 
 /** Every line that can be read, oldest first. A broken one (full disk, power cut) is passed over. */

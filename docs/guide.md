@@ -389,7 +389,12 @@ of a message stays only when the tool's own source says it. The log stays at abo
 `capcutctl preflight` shows the last 7 days, with the repeated failures first, and what needs action
 now: the lock of a dead export, a staged copy that nobody has touched for 3 days, less than 10 GB of
 free disk space, a crash. For a scheduled job, use `capcutctl preflight --brief`. It prints nothing
-and exits 0 when nothing needs action. Else it prints at most 5 lines and exits 1.
+and exits 0 when nothing needs action. Else it prints at most 5 lines and exits 1. It says a crash
+one time, and the rest each time until it is done.
+
+Two things it cannot see. `cut`, `qa`, `find`, `xray` and `preview` start a Python program that prints
+its own errors, so an error in there counts as an answer "no". And a log that cannot be read looks like
+a log without failures.
 
 ## Native export bridge (macOS)
 

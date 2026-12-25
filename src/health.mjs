@@ -35,7 +35,7 @@ export function health({ now = Date.now(), statfs = fs.statfsSync, started = pro
     exports: { tries: tries.length, good: good.length, medianSeconds: seconds[Math.floor(seconds.length / 2)] ?? null },
     failures: grouped(week.filter(line => ['usage', 'refused', 'busy', 'crash', 'killed'].includes(line.kind))),
     saidNo,
-    action: [...deadExport(started), ...oldStages(now), ...littleDisk(statfs), ...newCrashes(log)],
+    action: [...newCrashes(log), ...deadExport(started), ...oldStages(now), ...littleDisk(statfs)],
   };
 }
 
@@ -84,11 +84,13 @@ export function healthText({ exports, failures, saidNo, action }) {
   ].filter(line => line != null);
 }
 
-/** `preflight --brief`: no line, or at most 5. It says a crash once, so it notes in the log that it looked. */
+/**
+ * `preflight --brief`: no line, or at most 5. It says a crash one time, and the rest each time until it is done.
+ * So the crashes come first, and it notes in the log that it looked.
+ */
 export function briefText({ checks, health: { action } }) {
   const machine = checks.filter(check => !check.ok && check.blocking !== false).map(({ name, detail, fix }) => ({ what: `${name}: ${detail}.`, fix }));
-  const lines = [...machine, ...action].map(({ what, fix }) => `${what} Fix: ${fix}`.replace(/\s*\n\s*/g, ' '));
-  if (lines.length > 5) return [...lines.slice(0, 4), `and ${lines.length - 4} more: capcutctl preflight`];
-  if (action.some(item => item.crash)) quietly(() => append({ at: new Date().toISOString(), kind: 'look' }));   // all of them were shown
-  return lines;
+  const lines = [...action, ...machine].map(({ what, fix }) => `${what} Fix: ${fix}`.replace(/\s*\n\s*/g, ' '));
+  if (action.some(item => item.crash)) quietly(() => append({ at: new Date().toISOString(), kind: 'look' }));
+  return lines.length > 5 ? [...lines.slice(0, 4), `and ${lines.length - 4} more: capcutctl preflight`] : lines;
 }
