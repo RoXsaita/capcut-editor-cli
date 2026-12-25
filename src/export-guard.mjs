@@ -131,9 +131,25 @@ export function screenLocked() {
   try { return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(execFileSync('ioreg', ['-n', 'Root', '-d1'], { encoding: 'utf8' })); } catch { return false; }
 }
 
-/** When a process started, so a recycled pid is never mistaken for the one we knew. Null = gone. */
+/**
+ * When a process started, so a recycled pid is never mistaken for the one we knew. Null = gone. The text
+ * is the same in every language and time zone: another shell compares it with the one in a lock.
+ */
 export function processStart(pid) {
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } }).trim() || null; } catch { return null; }
+  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim() || null; } catch { return null; }
+}
+
+/** The living export that holds the lock, or null. The lock of a dead one is taken away. */
+export function retireDeadLock({ started = processStart } = {}) {
+  const file = lockFile(), holder = readJsonFile(file);
+  if (holder && started(holder.pid) === holder.started) return holder;
+  const retired = `${file}.${process.pid}.old`;
+  try { fs.renameSync(file, retired); } catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
+  // Another waiter may have retired the dead lock and taken its turn since we read it: give that one back.
+  const taken = readJsonFile(retired);
+  if (taken && started(taken.pid) === taken.started) { try { fs.linkSync(retired, file); } catch (error) { if (error.code !== 'EEXIST') throw error; } }
+  fs.unlinkSync(retired);
+  return null;
 }
 
 /**
@@ -151,16 +167,8 @@ export async function withExportTurn(project, work, { waitSeconds = 900, sleep =
     try { fs.linkSync(temp, file); break; }        // atomic: the lock appears with its owner already in it
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     finally { fs.unlinkSync(temp); }
-    const holder = readJsonFile(file);
-    if (!holder || started(holder.pid) !== holder.started) {
-      const retired = `${file}.${process.pid}.old`;
-      try { fs.renameSync(file, retired); } catch (error) { if (error.code !== 'ENOENT') throw error; continue; }
-      // Another waiter may have retired the dead lock and taken its turn since we read it: give that one back.
-      const taken = readJsonFile(retired);
-      if (taken && started(taken.pid) === taken.started) { try { fs.linkSync(retired, file); } catch (error) { if (error.code !== 'EEXIST') throw error; } }
-      fs.unlinkSync(retired);
-      continue;
-    }
+    const holder = retireDeadLock({ started });
+    if (!holder) continue;
     if (now() >= deadline) {
       throw new CapcutError(`EXPORT_BUSY: "${holder.project}" is exporting (pid ${holder.pid}). Run again later, or pass --wait SECONDS.`,
         { code: 'EXPORT_BUSY', exitCode: 2, details: holder });

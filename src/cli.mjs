@@ -1419,9 +1419,9 @@ export async function main(argv, dependencies = {}) {
                    brands: rows }, true);
   }
   if (command === 'close') {
-    const { assertNoExportRunning, closeOwnCapcut, withExportTurn } = await import('./export-guard.mjs');
+    const { assertNoExportRunning, closeOwnCapcut, retireDeadLock } = await import('./export-guard.mjs');
+    try { retireDeadLock(); } catch { /* then the lock stays: that is no reason not to close */ }
     assertNoExportRunning();
-    await withExportTurn('close', async () => {}, { waitSeconds: 0 }).catch(() => {});   // a turn of our own takes the lock of a dead export away
     try {
       // A CapCut that an export started and left behind is ours to end; any other only gets a quit request.
       const own = closeOwnCapcut();

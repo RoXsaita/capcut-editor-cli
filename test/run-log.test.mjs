@@ -386,18 +386,38 @@ test('capcutctl preflight shows the section, and --brief is silent or ends with 
   assert.equal(run('--brief').stdout, before.stdout, 'a crash is said one time');
 });
 
-test('close takes the lock of a dead export away', () => {
+test('close takes the lock of a dead export away, and never the lock of one that lives', async () => {
+  const b = box(), bin = path.join(b.home, 'bin'), lock = path.join(b.state, 'export.lock'), trace = path.join(b.home, 'trace');
+  const { processStart } = await import('../src/export-guard.mjs');
   // Only these programs are on the PATH, so the real CapCut is out of reach: none runs, and nothing can ask it to quit.
-  const b = box(), bin = path.join(b.home, 'bin'), lock = path.join(b.state, 'export.lock');
+  const program = (name, text) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'pgrep'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'osascript'), `#!/bin/sh\n: > '${path.join(b.home, 'asked')}'\nexit 1\n`, { mode: 0o755 });
-  fs.symlinkSync(['/bin/ps', '/usr/bin/ps'].find(file => fs.existsSync(file)), path.join(bin, 'ps'));
-  const env = { ...b.env, PATH: bin };
-  delete env.CAPCUTCTL_ASSUME_RUNNING;
-  fs.writeFileSync(lock, JSON.stringify({ pid: spawnSync('true').pid, started: 'Mon Jan  1 00:00:00 2024', project: 'Demo' }));
-  const run = spawnSync(process.execPath, [CLI, 'close'], { env, encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(fs.existsSync(lock), false);
-  assert.equal(fs.existsSync(path.join(b.home, 'asked')), false);
+  program('pgrep', 'exit 1');
+  program('osascript', `echo asked >> '${trace}'; exit 1`);
+  program('ps', `exec ${['/bin/ps', '/usr/bin/ps'].find(file => fs.existsSync(file))} "$@"`);
+  const close = (more = {}) => {
+    const env = { ...b.env, PATH: bin, ...more };
+    delete env.CAPCUTCTL_ASSUME_RUNNING;
+    const { status, stderr } = spawnSync(process.execPath, [CLI, 'close'], { env, encoding: 'utf8' });
+    return [status, stderr.split(':')[0], fs.existsSync(lock)];
+  };
+  const locked = (pid, started) => JSON.stringify({ pid, started, project: 'Demo' }), dead = spawnSync('true').pid;
+  const busy = [2, 'EXPORT_BUSY', true], closed = [0, '', false];
+
+  fs.writeFileSync(lock, locked(dead, 'Mon Jan  1 00:00:00 2024'));
+  fs.chmodSync(b.state, 0o555);
+  try { assert.deepEqual(close(), [0, '', true], 'a lock that it cannot remove is no reason not to close'); } finally { fs.chmodSync(b.state, 0o755); }
+  assert.deepEqual(close(), closed);
+  fs.writeFileSync(lock, locked(process.pid, processStart(process.pid)));
+  for (const TZ of ['Asia/Tokyo', 'America/New_York']) assert.deepEqual(close({ TZ }), busy, `a shell in the time zone ${TZ}`);
+
+  // An export begins at the worst moment: `close` has read the dead lock, and asks if that program still lives.
+  fs.writeFileSync(lock, locked(dead, 'long ago'));
+  program('ps', `echo "$4" >> '${trace}'\ncase "$4" in\n${dead}) echo '${locked(process.pid, 'now')}' > '${lock}'; exit 1;;\n${process.pid}) echo now;;\n*) echo me;;\nesac`);
+  assert.deepEqual(close(), busy);
+
+  fs.rmSync(lock);
+  fs.rmSync(trace);
+  assert.deepEqual(close(), closed);
+  assert.equal(fs.existsSync(trace), false, 'it takes no turn of its own: that would stop another `close` at the same moment');
 });
