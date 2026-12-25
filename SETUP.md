@@ -31,8 +31,8 @@ git clone https://github.com/RoXsaita/capcut-skills.git
 
 (Swap in `git@github.com:RoXsaita/….git` if you use SSH.)
 
-The directory names matter only to the skill symlinks below — put them wherever you
-like, as long as you use the same paths consistently. The rest of this file uses
+The directory names matter only to the skill symlinks below and to the check of the skills, which looks
+for one clone beside the other. Put them wherever you like, as long as you use the same paths consistently. The rest of this file uses
 `~/src/capcut-editor-cli` as the CLI path.
 
 ## 2. `capcutctl`
@@ -217,8 +217,7 @@ are local *by nature*.
   ```
 
 * **Older helper scripts are retired.** Use `capcutctl cut`, `find`, `qa`, and
-  `preview`; the companion skills include a migration map under
-  `capcut-editing/scripts/README.md`. All project edits go through the CLI.
+  `preview`. All project edits go through the CLI.
 
 Every one of these is visible before you hit it: `capcutctl preflight` reports the
 whole environment up front, `capcutctl doctor` reports a missing media path as an

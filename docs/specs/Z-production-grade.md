@@ -39,7 +39,7 @@ than a motion quota:
 | Motion graphics | `mograph`: deterministic HTML/JS templates rendered by headless Chromium into a tight-bbox alpha clip, imported `--generated` above the footage with a sidecar (template, params, anchor) so it re-renders. Footage, cuts, layouts, camera and seams stay CapCut-native. |
 | Remotion | Retired as a pipeline (flat MP4 breaks rule 3). Its mapping and bbox rules move into the screen-recording skill. |
 | Captions | No full subtitles by default; 1–3 word keyword supers are part of the grammar. |
-| Registry | One command-docs table derives the transactional list, the contract summaries and the generated skill reference. HELP stays the option source; a test cross-checks both directions. No dispatcher rewrite. |
+| Registry | One command-docs table derives the transactional list, the contract summaries and the generated reference. HELP stays the option source; a test cross-checks both directions. No dispatcher rewrite. |
 | `zoom --auto` | Deprecated (clockwork push on every scene); `wrap` uses the stress planner. |
 
 ## Must-do list and acceptance criteria

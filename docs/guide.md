@@ -262,8 +262,8 @@ the transcript `cut` cached). No volume is changed. The gate runs at the end; ex
 The checked-in [CLI contract](cli-contract.json) is generated from
 `capcutctl contract`; `test/cli-contract.test.mjs` fails when it is stale. The companion
 [`capcut-skills`](https://github.com/RoXsaita/capcut-skills) repository validates every
-`capcutctl` invocation in its agent instructions against that contract in CI
-(`scripts/validate.py`, against a vendored copy of the contract it refreshes deliberately).
+`capcutctl` invocation in its agent instructions against that contract (`scripts/validate.py`).
+It keeps no copy of it, and the pull requests of this repository run the same check.
 
 ## Editing model
 

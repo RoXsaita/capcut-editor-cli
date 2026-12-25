@@ -12,8 +12,17 @@ the thing we wrote." Tests catch the structural ones; pixels still need a Mac.
   CapCut drafts.
 - Do not invent CapCut effect / mask / keyframe JSON. Harvest a real structure
   (`capcutctl harvest`) and clone it.
-- A CLI change and the matching note in [capcut-skills](https://github.com/RoXsaita/capcut-skills)
-  should land as a pair.
+- A command or option that is new, renamed or taken away, and the text about it in
+  [capcut-skills](https://github.com/RoXsaita/capcut-skills), land as a pair:
+  1. Give the two branches the same name, and push both before you open the pull requests: the checks of
+     each one then read the other branch too. If one came later, run the red check again.
+  2. Merge this half first and the skills right after it. Between the two merges every other pull request
+     in both repositories is red ("no SKILL.md names it", "is not a command"). Do not correct that in your
+     own branch: wait for the second half, or take the first one back.
+  3. Delete both branches.
+
+  A branch in a fork is not seen. Open both pull requests and link them; a maintainer pushes the pair to
+  branches here.
 
 ## Setup
 
@@ -30,7 +39,9 @@ Node 20+. No runtime npm dependencies. Tests build synthetic drafts in a temp
 dir and **do not** touch your CapCut library.
 
 Install ffmpeg/ffprobe for the media regressions (`brew install ffmpeg` on macOS).
-Install Ruff, Vulture, and ShellCheck before running the strict gate.
+Install Ruff, Vulture, and ShellCheck, and clone the skills beside this folder
+(`git clone https://github.com/RoXsaita/capcut-skills.git ../capcut-skills`; `CAPCUT_SKILLS` names another
+place, for example the other half of a pair), before running the strict gate.
 
 ```bash
 .venv/bin/python tools/aroll.py --selftest
@@ -55,6 +66,7 @@ Every PR, on Ubuntu, Node 20 and 24. `scripts/check.sh` mirrors the CI gates (`-
 - a supported Python resolves (the `pyproject.toml` floor), `tools/` compiles
 - the A-roll, frame QA, Claude timeline redaction and X-ray self-tests, and the watcher
   privacy tests
+- the agent skills name every command, and use no command or option that is gone
 - Ruff, Vulture, ShellCheck
 - the Vision OCR helper is a macOS-only stage and is a no-op on the Ubuntu runner
 
