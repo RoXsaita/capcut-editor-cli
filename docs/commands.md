@@ -24,7 +24,7 @@ An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the me
 | Command | What it is for | Example |
 |---|---|---|
 | `close` | Quit CapCut and wait: writes are refused while it runs. | `capcutctl close` |
-| `contract` | The machine-readable command surface; --markdown renders the skill reference. | `capcutctl contract --markdown` |
+| `contract` | The machine-readable command surface; --markdown prints the whole reference. | `capcutctl contract --markdown` |
 | `inspect` | Tracks, canvas and active timeline as JSON. | `capcutctl inspect --project NAME` |
 | `new` **T** | Create a project: a copy of your draft "Preset 3", else an empty timeline (--blank), or --from a draft. | `capcutctl new --project NAME --blank --dry-run` |
 | `preflight` | Will this machine work: deps, artwork, SFX palette, drafts folder. And what failed in the last 7 days. | `capcutctl preflight` |

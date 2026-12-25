@@ -201,7 +201,7 @@
     },
     "contract": {
       "group": "start",
-      "summary": "The machine-readable command surface; --markdown renders the skill reference.",
+      "summary": "The machine-readable command surface; --markdown prints the whole reference.",
       "example": "capcutctl contract --markdown",
       "options": [
         "--json",

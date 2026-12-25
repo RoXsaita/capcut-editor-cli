@@ -84,9 +84,9 @@ the captions are the ones the edit shipped with.
   frame and audio sample of an export (black and frozen frames, flashes, dead air, loudness,
   true peak), and `check-export` is the last check before posting.
 - **It is built for agents.** A machine-readable [contract](docs/cli-contract.json) describes
-  every command and option. The companion skills are checked against it in CI, so an agent's
-  instructions cannot drift from the real CLI. Your brand lives in your own profile, outside
-  both repositories.
+  every command and option. The companion skills are checked against it in each pull request here: a
+  new command that they do not name, and a command or option that they use and that goes away, stop
+  before the merge. Your brand lives in your own profile, outside both repositories.
 
 ## How it works
 
@@ -168,7 +168,7 @@ node scripts/render-docs.mjs
 | Piece | What it does |
 |---|---|
 | `capcutctl` (this repo) | Reads and writes CapCut drafts transactionally: cut, layout, graphics, captions, sound, gate, QA. |
-| [capcut-skills](https://github.com/RoXsaita/capcut-skills) | The agent's instructions: `capcut-editing` (the whole procedure, start here), `capcut-cli` (the rules and the generated command reference), `capcut-motion` (motion design with taste). They land in lockstep with this CLI and are validated against its contract. |
+| [capcut-skills](https://github.com/RoXsaita/capcut-skills) | The agent's instructions: `capcut-editing` (the whole procedure, start here), `capcut-cli` (the rules that the commands enforce), `capcut-motion` (motion design with taste). They are checked against this CLI's contract, here and there. |
 | rl2 (the recorder, not public yet) | Records the screen with an interaction trace: cursor path and clicks. `capcutctl cursor` turns that telemetry into editable cursor halos and click ripples, and `find --moments` uses it to locate what happened when. |
 
 ## Documentation
@@ -219,8 +219,8 @@ Development commands assume a Git clone. Install the quality tools as described 
 ./scripts/check.sh --strict
 ```
 
-That runs JavaScript syntax checks, the Node test suite, Python self-tests and compilation,
-Ruff, Vulture, ShellCheck, and on a Mac a type check of the Swift programs. Tests use
+That runs JavaScript syntax checks, the Node test suite, Python self-tests and compilation, the
+check of the agent skills, Ruff, Vulture, ShellCheck, and on a Mac a type check of the Swift programs. Tests use
 temporary synthetic projects and do not edit your CapCut library. CI runs on Node.js 20 and 24
 with Python 3.11. The advisory AI reviewer is documented in
 [`.github/AUTOMATION.md`](.github/AUTOMATION.md).

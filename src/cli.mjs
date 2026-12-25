@@ -293,8 +293,8 @@ Usage:
                       — catalogue real structures; --profile FILE writes a style-profile override measured from the drafts
   capcutctl init-spec [--output FILE]
   capcutctl contract [--json] [--markdown]     — the machine-readable command/option surface
-                                                 the skills repo validates its docs against;
-                                                 --markdown renders the generated skill reference
+                                                 that the agent skills are checked against;
+                                                 --markdown prints the whole reference
   capcutctl oracle capture --project NAME [--label SLUG] [--out DIR]
   capcutctl oracle diff --before DIR --after DIR [--baseline DIR] [--values] [--resource-noop ID[,ID…]] [--json]
                     — dev-only round-trip sanitation harness. JSON that parses can still

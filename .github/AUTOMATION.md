@@ -8,7 +8,8 @@ This repository uses two independent review lanes.
 
 - the Node.js suite and syntax checks on the minimum supported Node 20 and current Node 24;
 - Python compilation and the A-roll self-tests on Python 3.11;
-- Ruff, Vulture, and ShellCheck.
+- Ruff, Vulture, and ShellCheck;
+- on pull requests, the agent instructions in capcut-skills against this change's command list.
 
 These checks are the merge gate. They are repeatable and should be required in the `main` branch
 ruleset once branch rules are available for the repository.

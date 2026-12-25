@@ -4,8 +4,8 @@
  *
  * HELP (cli.mjs) remains the source of each command's OPTIONS; this table is the source of
  * everything else the contract says about a command. `TRANSACTIONAL_COMMANDS`, the contract's
- * `summary` / `group` / `example` fields and the generated skill reference
- * (`capcutctl contract --markdown`) all derive from it. test/cli-contract.test.mjs cross-checks
+ * `summary` / `group` / `example` fields and the generated reference
+ * (`docs/commands.md`, `capcutctl contract --markdown`) all derive from it. test/cli-contract.test.mjs cross-checks
  * it against HELP and the dispatcher in both directions, and checks every example's flags
  * against the contract, so a new command touches this file or the suite fails.
  */
@@ -38,7 +38,7 @@ export const COMMAND_DOCS = Object.freeze({
   close: doc('start', 'Quit CapCut and wait: writes are refused while it runs.', 'capcutctl close'),
   version: doc('start', 'Installed CLI version.', 'capcutctl version'),
   help: doc('start', 'One line per command; `help NAME` for one command, --all for the full text.', 'capcutctl help'),
-  contract: doc('start', 'The machine-readable command surface; --markdown renders the skill reference.', 'capcutctl contract --markdown'),
+  contract: doc('start', 'The machine-readable command surface; --markdown prints the whole reference.', 'capcutctl contract --markdown'),
 
   cut: doc('aroll', 'Analyse a face take (transcript, energy, beats), then build the reviewed keep/order.', 'capcutctl cut VIDEO --keep 0,2-9 --order 0,2,3,4,5,6,7,8,9 --dry-run'),
 
@@ -122,7 +122,7 @@ export const COMMAND_DOCS = Object.freeze({
 export const TRANSACTIONAL_FROM_DOCS = Object.freeze(Object.entries(COMMAND_DOCS)
   .filter(([, entry]) => entry.transactional).map(([name]) => name).sort());
 
-/** The generated CLI reference the skills repository ships as capcut-cli/reference.md. */
+/** The whole reference: what `capcutctl contract --markdown` prints, and docs/commands.md. */
 export function renderReference(contract) {
   const lines = [
     '# capcutctl command reference',

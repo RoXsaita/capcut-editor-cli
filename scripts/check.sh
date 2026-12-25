@@ -135,6 +135,26 @@ else
     skip "python compiles" "no interpreter"
 fi
 
+# The agent instructions (RoXsaita/capcut-skills) name commands and options of this CLI. Their own check reads
+# docs/cli-contract.json of this tree: a command that they name and this change takes away, or a new one that
+# they do not name, is found here and not after the merge.
+stage "agent instructions"
+skills=${CAPCUT_SKILLS:-}
+for dir in ../capcut-skills ../skills; do
+    if [ -z "$skills" ] && [ -f "$dir/scripts/validate.py" ] && [ -f "$dir/capcut-cli/SKILL.md" ]; then skills=$dir; fi
+done
+if [ -z "$py" ]; then
+    skip "agent instructions" "no interpreter"
+elif [ -n "$skills" ]; then
+    if CAPCUTCTL_CLI=$PWD "$py" "$skills/scripts/validate.py"; then
+        ok "they know every command ($skills, $(git -C "$skills" log -1 --format='%h %s' 2>/dev/null))"
+    else
+        fail "agent instructions ($skills)"
+    fi
+else
+    skip "agent instructions" "git clone https://github.com/RoXsaita/capcut-skills.git ../capcut-skills"
+fi
+
 stage "ruff"
 # `ruff check` is the gate; `ruff format` is NOT run. These tools use a deliberately dense
 # style (E701/E702 are ignored on purpose) and reformatting working code to please a

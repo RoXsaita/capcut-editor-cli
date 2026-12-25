@@ -143,3 +143,22 @@ jobs:
           set -euo pipefail
           shellcheck --version
           git ls-files --cached --others --exclude-standard -z -- '*.sh' | xargs -0 shellcheck
+
+      # The agent instructions live in RoXsaita/capcut-skills. A command or option that they use and
+      # this change takes away, or a new command that they do not name, stops here and not after the
+      # merge. They are read as their main is, and while a pair of changes is under way with their
+      # branch of the same name on top. Not on main itself: there the instructions land right after
+      # this repository's half.
+      - name: Check that the agent instructions know every command
+        if: github.event_name == 'pull_request'
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          git clone -q https://github.com/RoXsaita/capcut-skills.git ../capcut-skills
+          if git -C ../capcut-skills rev-parse -q --verify "origin/$BRANCH" > /dev/null &&
+            ! git -C ../capcut-skills -c user.name=ci -c user.email=ci@localhost merge -q --no-edit "origin/$BRANCH"; then
+            echo "::error::capcut-skills has a branch of the same name that does not fit its main: update it, or delete it when its work is done"
+            exit 1
+          fi
+          git -C ../capcut-skills log -1 --format='%h %D %s'
+          CAPCUTCTL_CLI="$PWD" python ../capcut-skills/scripts/validate.py
