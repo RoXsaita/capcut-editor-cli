@@ -16,8 +16,7 @@ This exists because doing it by hand got a shot wrong. A coarse OCR search repor
 "reading files 168-318"; source 168 is actually the sidebar drawer, and the file list
 does not start until 176. The B-roll sat on the wrong content until frames were checked.
 Runs are collapsed and reported with their FIRST STABLE second, not the first flicker.
-When --strip is used, frames carry requested/delivered PTS evidence from frame_qa's
-accuracy-checked extractor before they are put in the contact sheet.
+--strip shows the picture that stands at each found second (the reader of `qa`).
 """
 import argparse
 import json
@@ -803,7 +802,7 @@ def _contact_sheet(options, picks):
     """Grab a frame per reported hit and tile them, because OCR matches text it cannot see."""
     if not options.strip or not picks:
         return
-    from frame_qa import contact_sheet, extract_frame
+    from frame_qa import contact_sheet, extract_frame, report_wrong_pictures
     out = os.path.abspath(options.strip)
     # Keep every extraction's intermediate images in a private per-invocation directory.
     # The old shared /tmp/capcutctl-find/f{second}.png let concurrent searches overwrite
@@ -814,12 +813,7 @@ def _contact_sheet(options, picks):
             frame = os.path.join(tmp, f"f{position:03d}.png")
             sample = extract_frame(options.media, at)
             sample.image.convert("RGB").save(frame)
-            retry = "  re-extracted accurately" if sample.reextracted else ""
-            print(
-                f"  frame {at:g}s requested PTS {sample.requested_pts:.6f}s "
-                f"delivered PTS {sample.delivered_pts:.6f}s "
-                f"drift {sample.drift:.6f}s ({sample.method}){retry}"
-            )
+            report_wrong_pictures([(options.media, sample)])
             tiles.append((frame, label))
         print(f"\n  -> {contact_sheet(tiles, out)}")
     print("     OCR sees text it cannot see is occluded. Check the frames before you cut.")
