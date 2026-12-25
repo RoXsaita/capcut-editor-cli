@@ -191,7 +191,7 @@ function shotChanged(a, b) {
 /**
  * Cuts the VIEWER can see: B-roll shot change or layout class change.
  * An A-roll splice over an unchanged files list is not a picture change —
- * decorating those is what made grok-build-final feel machine-made.
+ * decorating those is what made an early edit feel machine-made.
  */
 export function pictureChanges(doc, { minGap = 0.9, track = null, projectDir = null } = {}) {
   const principal = optionalPrincipal(doc, track);

@@ -229,7 +229,7 @@ export function spreadOverlapping(logos, rules, canvas = { width: 1080, height: 
 /**
  * "A scene with me only talking" — a principal-track clip carrying NO mask. A Split or
  * Circle mask means he is sharing the frame with a screen recording; without one he is the
- * whole picture, and that is where the push-in belongs. Verified against grok-build-final:
+ * whole picture, and that is where the push-in belongs. Verified against a finished edit:
  * exactly the two full-face beats come back, and none of the eight split-screen ones.
  */
 export function talkingHeadScenes(doc, trackIndex = null, minSeconds = 2.5) {
