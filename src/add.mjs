@@ -5,13 +5,13 @@ import path from 'node:path';
 import {
   CapcutError, clone, seededId, loadPreset, allSegments, selectSegments, localizeMedia,
   isLocalMedia, isCapCutCachePath, PRESET_PARK_GAP_US, contentEndUs, endWithFile, maxSegmentEndUs,
-  segmentsReferencing, privateMaterial,
+  segmentsReferencing, privateMaterial, placeBetween,
 } from './core.mjs';
 import { insertOverlayTrack, renumberTracks, recordMediaProvenance, sourceTakeId } from './layouts.mjs';
 import { assertOrigin, neutralVideoMaterial, stampOrigin } from './origin.mjs';
 import { rescaleKeyframes } from './pace.mjs';
 import { principalTrack } from './polish.mjs';
-import { applyFreeCurve } from './easing.mjs';
+import { applyFreeCurve, FREE_CURVE_HANDLES } from './easing.mjs';
 import { profileValue } from './profile.mjs';
 
 const US = s => {
@@ -115,18 +115,13 @@ function overlaps(a0, a1, b0, b1) {
   return a0 < b1 && b0 < a1;
 }
 
-function assertNoOverlap(track, startUs, durUs, exceptId = null, label = 'clip.add') {
-  const end = startUs + durUs;
-  for (const s of track.segments || []) {
-    if (exceptId && s.id === exceptId) continue;
-    const t = s.target_timerange;
-    if (!t) continue;
-    if (overlaps(startUs, end, t.start, t.start + t.duration)) {
-      throw new CapcutError(
-        `${label}: overlaps ${s.id} (${r3(S(t.start))}-${r3(S(t.start + t.duration))}s) on track "${track.name || track.id}".`,
-        { code: 'CLIP_OVERLAP', exitCode: 2 });
-    }
-  }
+/** The place of a clip on its track (see placeBetween), or a refusal that names what is in the way. */
+function roomFor(doc, track, startUs, durUs, { except = null, label = 'clip.add', fps = doc.fps } = {}) {
+  const { hit, ...room } = placeBetween(track.segments, startUs, durUs, { fps, except });
+  if (!hit) return room;
+  const span = t => `${r3(S(t.start))}-${r3(S(t.start + t.duration))}s`;
+  throw new CapcutError(`${label}: ${span({ start: startUs, duration: durUs })} overlaps ${hit.id} (${span(hit.target_timerange)}) `
+    + `on track "${track.name || track.id}".`, { code: 'CLIP_OVERLAP', exitCode: 2 });
 }
 
 const ADD_PLACES = new Set(['top', 'under-face']);
@@ -377,9 +372,8 @@ export function opClipAdd(doc, op, context = {}) {
   // caller's source before the first pass replaces `op.media` with its localized destination.
   const originalMedia = path.resolve(op.__sourceMedia || op.media);
   op.__sourceMedia ||= originalMedia;
-  const atUs = US(op.at);
-  const durUs = US(op.duration);
-  if (!(durUs > 0)) throw new CapcutError('clip.add: --dur must be positive.', { code: 'BAD_TIME', exitCode: 2 });
+  const askedUs = US(op.duration);
+  if (!(askedUs > 0)) throw new CapcutError('clip.add: --dur must be positive.', { code: 'BAD_TIME', exitCode: 2 });
   // Before anything is copied: is this media the human can still reframe, from a source they
   // can still find? Runs on the caller's source, not the localized destination.
   const cc = doc.canvas_config || {};
@@ -402,14 +396,15 @@ export function opClipAdd(doc, op, context = {}) {
   }
   let srcDur = op.srcDur != null ? US(op.srcDur)
     : op.cover ? US(op.cover[1] - op.cover[0])
-    : durUs;
-  const speed = srcDur / durUs;
+    : askedUs;
+  const speed = srcDur / askedUs;
 
   const dest = resolveAddTrack(doc, op.track, { place: op.layer ?? null });
   if (dest.track.flag === 0) {
     throw new CapcutError('clip.add: will not place on the main/cover track.', { code: 'MAIN_TRACK', exitCode: 2 });
   }
-  assertNoOverlap(dest.track, atUs, durUs);
+  const { start: atUs, duration: durUs } = roomFor(doc, dest.track, US(op.at), askedUs);
+  srcDur = Math.round(durUs * speed);
 
   if (op.localize && context.projectDir) {
     op.media = localizeMedia(context.projectDir, path.resolve(op.media), undefined, { dryRun: context.dryRun });
@@ -987,7 +982,7 @@ export function opScaleKeyframe(doc, op) {
       const isPosition = property === 'KFTypePositionX' || property === 'KFTypePositionY';
       const eased = isPosition ? easePosition : ease;
       // Native 9.4.0 keeps FreeCurveInOut and its handles, but clears graphID.
-      const written = eased ? applyFreeCurve(list) : list;
+      const written = eased ? applyFreeCurve(list, FREE_CURVE_HANDLES, i => (i === 1 ? to < from : i === 3 && to > from)) : list;
       const previous = (s.common_keyframes || []).find(k => k.property_type === property);
       const outside = (previous?.keyframe_list || []).filter(k => k.time_offset < written[0].time_offset || k.time_offset > written.at(-1).time_offset);
       const merged = [...outside, ...written].sort((a, b) => a.time_offset - b.time_offset)
@@ -1018,9 +1013,16 @@ export function opClipShift(doc, op, context = {}) {
   const entry = resolveOpClip(doc, op);
   if (op.by == null) throw new CapcutError('clip.shift requires by seconds.', { code: 'BAD_TIME', exitCode: 2 });
   const tt = entry.segment.target_timerange;
-  const next = tt.start + US(op.by);
+  let next = tt.start + US(op.by);
   if (next < 0) throw new CapcutError('clip.shift: target start would be negative.', { code: 'BAD_TIME', exitCode: 2 });
-  assertNoOverlap(entry.track, next, tt.duration, entry.segment.id, 'clip.shift');
+  const except = entry.segment.id, label = 'clip.shift';
+  const room = roomFor(doc, entry.track, next, tt.duration, { except, label });
+  // The clip keeps its length: it goes on by the sliver at its start, or stays back by the one at its end.
+  if (room.duration < tt.duration) {
+    next = Math.max(0, room.start > next ? room.start : next - (tt.duration - room.duration));
+    // There it must fit with its whole length: in a gap that is a sliver too short it lay over the other neighbour.
+    roomFor(doc, entry.track, next, tt.duration, { except, label, fps: Infinity });
+  }
   // Slide BEFORE moving: at its old start the clip is still behind the endcard, so it is not
   // itself caught by the slide and then moved a second time.
   const slid = slidePreserved(doc, context, next + tt.duration, op, { wasAtUs: tt.start });
@@ -1067,7 +1069,7 @@ export function opClipTrim(doc, op) {
   const oldStart = st.start, oldDur = st.duration;
   const speedFrom = oldDur / tt.duration;
   // --retime keeps the clip's current speed and resizes its slot on the timeline instead.
-  const targetDur = op.retime ? Math.round(srcDur / speedFrom) : tt.duration;
+  let targetDur = op.retime ? Math.round(srcDur / speedFrom) : tt.duration;
   if (!(targetDur > 0)) throw new CapcutError('clip.trim: the retimed clip would have no duration.', { code: 'BAD_TIME', exitCode: 2 });
   // The talking head plays at 1x. A longer or shorter window on the principal track used to
   // speed the face up or down silently (pace refuses the same thing with PRINCIPAL_TRACK).
@@ -1098,7 +1100,7 @@ export function opClipTrim(doc, op) {
         { code: 'PRINCIPAL_TRACK', exitCode: 2 });
     }
   }
-  if (op.retime) assertNoOverlap(entry.track, tt.start, targetDur, entry.segment.id, 'clip.trim');
+  if (op.retime) targetDur = roomFor(doc, entry.track, tt.start, targetDur, { except: entry.segment.id, label: 'clip.trim' }).duration;
   entry.segment.source_timerange = { start: srcStart, duration: srcDur };
   if (op.retime) {
     tt.duration = targetDur;
@@ -1149,7 +1151,7 @@ export function writeCameraPath(segment, points, { seed, ease = false } = {}) {
     const list = points.map(p => ({ ...clone(source.keyframe_list[0]),
       id: seededId(seed, `${segment.id}:${property}:${p.t}`), curveType: 'Line', time_offset: US(p.t),
       left_control: { x: 0, y: 0 }, right_control: { x: 0, y: 0 }, values: [p.v[j]], string_value: '', graphID: '' }));
-    block.keyframe_list = ease ? applyFreeCurve(list) : list;
+    block.keyframe_list = ease ? applyFreeCurve(list, FREE_CURVE_HANDLES, i => points[i].v[0] < points[i - 1].v[0]) : list;
     segment.common_keyframes = [...(segment.common_keyframes || []).filter(b => b.property_type !== property), block];
   }
 }

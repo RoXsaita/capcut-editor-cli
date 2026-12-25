@@ -3,9 +3,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -420,7 +422,7 @@ class PreviewAndSamplingTests(unittest.TestCase):
         calls = []
 
         class NoBatchFrames:
-            batch_paths = set()
+            batch_paths, fallbacks = set(), 0
 
         def fake_encoder(_project, _tl, _times, output, *_args, **_kwargs):
             calls.append(output)
@@ -465,7 +467,7 @@ class PreviewAndSamplingTests(unittest.TestCase):
         workspace.mkdir()
 
         class NoBatchFrames:
-            batch_paths = set()
+            batch_paths, fallbacks = set(), 0
 
         with patch.object(frame_qa, "preview_mode", return_value="compositor-stream"), \
                 patch.object(frame_qa, "_PreviewFrameProvider", return_value=NoBatchFrames()), \
@@ -789,6 +791,65 @@ class RealFfmpegPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(float(audio["duration"]), 2.0, places=2)
         self.assertGreater(first_frame[0], first_frame[1] * 2)
         self.assertGreater(first_frame[0], first_frame[2] * 2)
+
+    @contextlib.contextmanager
+    def encoder(self, code, seconds=20):
+        """A stand-in for ffmpeg. It is killed after this time: a fault fails the test and does not hang it."""
+        start, children = frame_qa._start_process, []
+
+        def child(_command, **kwargs):
+            children.append(start([sys.executable, "-c", code], **kwargs))
+            limit = threading.Timer(seconds, children[-1].kill)
+            limit.start()
+            self.addCleanup(limit.cancel)
+            return children[-1]
+        # Inside a preview the child has a process group of its own. Without that a stop would end this test too.
+        with patch.object(frame_qa, "_start_process", side_effect=child), frame_qa._PreviewRuntime():
+            yield children
+
+    def encode_sixty_frames(self, callback=None):
+        class Provider:
+            batch_paths, fallbacks, slow_files = set(), 0, set()
+
+        with patch.object(frame_qa, "render", return_value=(Image.new("RGB", (64, 64)), [], 64, 64)):
+            frame_qa._encode_compositor_stream("", {}, [i / 30 for i in range(60)], "out.mp4", 30, "track", (64, 64), Provider(),
+                                               False, False, None, 2.0, 0.0, callback)
+
+    def test_a_failed_encoder_says_what_ffmpeg_said_and_never_waits_for_a_full_pipe(self):
+        talk = "import sys; sys.stderr.write('x' * 65536 + '\\n'); sys.stdin.buffer.read({0}); sys.stderr.write('No space left on device\\n'); sys.exit(28)"
+        for take in (-1, 10):                    # it reads every frame and fails, or it goes away in the middle
+            with self.assertRaises(frame_qa.FrameExtractionError) as failed, self.encoder(talk.format(take)):
+                self.encode_sixty_frames()
+            self.assertRegex(str(failed.exception), r"^preview: ffmpeg failed \(exit 28\): x+ \| No space left on device$")
+        with self.assertRaisesRegex(frame_qa.FrameExtractionError, r"^preview: ffmpeg failed \(exit 8\): Bad filter$"), \
+                self.encoder("import sys; sys.stderr.write('frame=1\\nout_time_us=N/A\\nBad filter\\n'); sys.exit(8)"):
+            frame_qa._run_progress_encoder([], 60, 30, 0.0, None)
+
+    def test_a_preview_ends_when_the_reader_of_its_progress_goes_away(self):
+        def closed_pipe(completed, *_rest):
+            if completed == 2:
+                raise BrokenPipeError("the reader is gone")
+
+        with self.encoder("import sys; sys.stdin.buffer.read()") as children:
+            with self.assertRaisesRegex(BrokenPipeError, "the reader is gone"):
+                self.encode_sixty_frames(closed_pipe)
+            self.assertEqual([child.poll() for child in children], [-signal.SIGTERM])
+
+    def test_the_slow_path_is_counted_in_frames_and_names_the_file(self):
+        class Provider:
+            batch_paths, fallbacks, slow_files = set(), 0, {"clip.mov"}
+
+        provider = Provider()
+
+        def render(*_args, **_kwargs):
+            provider.fallbacks += 2              # two layers of one frame
+            return Image.new("RGB", (32, 32)), [], 32, 32
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(frame_qa, "render", side_effect=render), \
+                patch("sys.stdout", new_callable=io.StringIO) as said:
+            frame_qa._encode_compositor_stream("", {}, [0, 0.25, 0.5], str(Path(tmp) / "out.mp4"), 4, "track", (32, 32), provider,
+                                               False, False, None, 0.75, 0.0, None)
+        self.assertEqual(said.getvalue().splitlines()[-1], "preview: 3 of 3 frames were slow to draw: clip.mov could not be read in one go")
 
     def test_compositor_preview_matches_native_compositor_at_sampled_timestamps(self):
         """The proxy may differ only by H.264 rounding: mean channel error <= 8/255."""

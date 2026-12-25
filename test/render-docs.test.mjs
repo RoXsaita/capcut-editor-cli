@@ -22,14 +22,15 @@ test('the README command overview and docs/commands.md match the contract', () =
   }
 });
 
-test('every relative link in the README, the guide and the landing page resolves', () => {
+test('every relative link in the docs and the landing page resolves', () => {
   // The README moved most of its reference into docs/; a link left pointing at the old
   // place costs a stranger a 404 on the first page they read.
-  const pages = ['README.md', 'docs/guide.md', 'site/index.html'];
+  const docs = fs.readdirSync(path.join(ROOT, 'docs')).filter(name => name.endsWith('.md')).map(name => `docs/${name}`);
+  const pages = ['README.md', 'SETUP.md', ...docs, 'site/index.html'];
   for (const page of pages) {
     const text = fs.readFileSync(path.join(ROOT, page), 'utf8');
     const targets = [
-      ...text.matchAll(/\]\(([^)\s]+)\)/g),
+      ...(page.endsWith('.md') ? text.matchAll(/\]\(([^)\s]+)\)/g) : []),      // in a script `near['x'](e)` looks the same
       ...text.matchAll(/\b(?:src|href)="([^"]+)"/g),
     ].map(match => match[1]).filter(url => !/^(?:[a-z]+:|#|\/\/)/i.test(url));
     for (const target of targets) {

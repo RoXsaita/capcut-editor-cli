@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from audio_index import (
+    SEAM_TOTAL_MAX_S,
     SIL,
     SOFT,
     AudioIndex,
@@ -56,6 +57,8 @@ LEAD_FRAMES = 2          # start this many frames before the onset, so the attac
 AUDIO_RAMP_FRAMES = 2     # native audio fade on both sides of every generated splice
 HESITATION = 0.60        # silence longer than this inside a beat is dead air
 HESITATION_KEEP = 0.25   # ...trimmed back to this
+CLICK_MAX = 0.06         # a pause may hold this much quiet sound (a click)...
+CLICK_WINDOW = 0.20      # ...in this time; more of it is a quiet word
 MIN_BEAT = 0.25          # anything shorter is a fragment, not a beat
 DUPE_RATIO = 0.82        # normalised-text similarity that counts as the same line
 DUPLICATE_GAP = 2.5      # a source-time gap consistent with a separately recorded retry
@@ -63,6 +66,8 @@ WORD_START_MAX_LEAD = 0.35
 WORD_START_HARD_SILENCE = 0.30
 WORD_START_LOOKBACK = 0.80
 WORD_START_MIN_CONFIDENCE = 0.50
+WORD_CORRECTION_REACH = 1.0     # how far a start may be moved by hand in the index and still be the same word
+RUN_ON_GAP = 0.30        # kept neighbours this close, with sound between them, are one run of speech
 ONSET_SLACK = 0.10       # an onset this far past a segment's Whisper end is a different utterance
 
 
@@ -161,7 +166,8 @@ def transcribe(media, lang, model, cache_dir, force=False):
                 _write_json_atomic(cache, d)
             return d
 
-    mlx = shutil.which("mlx_whisper")
+    # `uv tool install` writes to ~/.local/bin, which a new Mac does not have on its PATH.
+    mlx = shutil.which("mlx_whisper") or shutil.which("mlx_whisper", path=os.path.expanduser("~/.local/bin"))
     if mlx and "/" in model:
         print(f"  transcribing with mlx_whisper {model} (lang={lang or 'auto'}) …", file=sys.stderr)
         with tempfile.TemporaryDirectory() as tmp:
@@ -175,7 +181,13 @@ def transcribe(media, lang, model, cache_dir, force=False):
                 raise SystemExit(f"mlx_whisper failed:\n{proc.stderr[-2000:]}")
             result = json.loads(Path(out).read_text())
     else:
-        import whisper
+        try:
+            import whisper
+        except ImportError:
+            raise SystemExit("cut needs a speech model on this computer. On Apple silicon: `uv tool install mlx-whisper`. "
+                             f"Else: `{sys.executable} -m pip install openai-whisper`, then cut with --model small.") from None
+        if "/" in model:
+            raise SystemExit(f"{model} needs mlx_whisper: `uv tool install mlx-whisper` (Apple silicon), or cut with --model small.")
         print(f"  transcribing with openai-whisper:{model} (lang={lang or 'auto'}) …", file=sys.stderr)
         result = whisper.load_model(model).transcribe(
             media, language=lang, word_timestamps=True, verbose=False,
@@ -335,6 +347,32 @@ def trustworthy_word_start(idx, word, acoustic_onset=None, floor=0.0, fps=FPS):
     except (AttributeError, TypeError):
         hard_silence = 0.0
     return hard_silence < WORD_START_HARD_SILENCE
+
+
+def audible_start(idx, start):
+    """A word cannot begin in hard silence. Where Whisper put its start there, the first sound after it counts."""
+    return start + idx.head_silence(start, thresh=SIL, cap=WORD_START_HARD_SILENCE)
+
+
+def settle_first_words(idx, words, beats):
+    """Where the first word of each beat begins, as the cut protects it.
+
+    A start that somebody corrected in the index (`words`, the list a person reads there) counts and is trusted. The
+    beat keeps the start it was indexed with, so a difference between the two is such a correction.
+    """
+    for beat in beats:
+        start, text = _number(beat.get("first_word_start")), beat.get("first_word")
+        if start is None or not text:
+            continue
+        same = [(abs(_word_start(word) - start), i) for i, word in enumerate(words or [])
+                if (word.get("text") or word.get("word") or "").strip() == text and _word_start(word) is not None]
+        if same and min(same)[0] <= WORD_CORRECTION_REACH:
+            beat["_first_word_index"] = min(same)[1]
+            listed = _word_start(words[min(same)[1]])
+            if abs(listed - start) > 0.001:
+                beat["first_word_start"], beat["first_word_trustworthy"] = listed, True
+        if beat.get("first_word_trustworthy"):
+            beat["first_word_start"] = audible_start(idx, beat["first_word_start"])
 
 
 def protected_word_in(word_start, floor=0.0, fps=FPS):
@@ -682,6 +720,8 @@ def cmd_index(args):
             word = first_word_in(seg, a, b)
             acoustic_onset = idx.onset_after(max(floor, a - 0.30))
             trusted = trustworthy_word_start(idx, word, acoustic_onset, floor=floor, fps=fps)
+            if trusted:
+                word["start"] = audible_start(idx, word["start"])
             snapped = snap(
                 idx, a, b, floor=floor,
                 word_start=word["start"] if word else None,
@@ -695,8 +735,10 @@ def cmd_index(args):
                 continue
             slice_text = words_in(seg, src_in, src_out) or text
             source_words = word_entries_in({"words": all_words}, src_in, src_out)
+            # A beat starts two frames before its first sound; a word that only reaches into these is not in it.
             foreign = [entry for entry in source_words
-                       if entry.get("_aroll_segment", segment_id) < segment_id]
+                       if entry.get("_aroll_segment", segment_id) < segment_id
+                       and (_word_end(entry) or src_out) > src_in + LEAD_FRAMES / fps]
             beat = {
                 "id": len(beats), "text": slice_text, "src_in": src_in, "src_out": src_out,
                 "dur": round(src_out - src_in, 3), "take": 0,
@@ -1106,7 +1148,7 @@ def apply_boundary_adjustments(idx, picked, boundaries, fps=FPS):
         base_in = quantise(beat["src_in"], fps=fps)
         base_out = quantise(beat["src_out"], fps=fps)
         new_in, new_out = base_in, base_out
-        resolved = {"src_in": base_in, "src_out": base_out}
+        resolved, notes = {"src_in": base_in, "src_out": base_out}, []
         if "inOffset" in rule and abs(rule["inOffset"]) > 0.5 * frame:
             requested = quantise(base_in + rule["inOffset"], fps=fps)
             if requested >= base_out - MIN_BEAT:
@@ -1116,12 +1158,18 @@ def apply_boundary_adjustments(idx, picked, boundaries, fps=FPS):
             onset = idx.onset_after(requested)
             if onset is None:
                 raise ValueError(f"beat {beat['id']} IN trim has no acoustic onset")
+            # A trusted first word can begin with a quiet sound. The lint measures to that word too.
+            word = _number(beat.get("first_word_start")) if beat.get("first_word_trustworthy") else None
+            if word is not None and requested <= word < onset:
+                onset = word
             new_in = quantise(onset - LEAD_FRAMES / float(fps), fps=fps)
             if new_in <= base_in + 0.5 * frame:
                 raise ValueError(f"beat {beat['id']} IN trim does not move to a later acoustic boundary")
             if new_in >= base_out - MIN_BEAT:
                 raise ValueError(f"beat {beat['id']} IN trim leaves less than {MIN_BEAT:.2f}s")
             resolved["src_in"] = new_in
+            if new_in - requested > LEAD_FRAMES * frame:
+                notes.append(f"asked for IN {requested:.3f}; used {new_in:.3f}, because the voice begins at {onset:.3f}")
             beat["_manual_min_src_in"] = new_in
             beat["_manual_in"] = True
         if "outOffset" in rule and abs(rule["outOffset"]) > 0.5 * frame:
@@ -1139,6 +1187,8 @@ def apply_boundary_adjustments(idx, picked, boundaries, fps=FPS):
             if new_out <= new_in + MIN_BEAT:
                 raise ValueError(f"beat {beat['id']} OUT trim leaves less than {MIN_BEAT:.2f}s")
             resolved["src_out"] = new_out
+            if abs(new_out - requested) > LEAD_FRAMES * frame:
+                notes.append(f"asked for OUT {requested:.3f}; used {new_out:.3f}, the nearest quiet place")
             beat["_manual_max_src_out"] = new_out
             beat["_manual_out"] = True
         beat["src_in"], beat["src_out"] = new_in, new_out
@@ -1147,6 +1197,7 @@ def apply_boundary_adjustments(idx, picked, boundaries, fps=FPS):
             "offsets": dict(rule),
             "indexed": {"src_in": base_in, "src_out": base_out},
             "resolved": resolved,
+            **({"notes": notes} if notes else {}),
         })
     return adjustments
 
@@ -1233,8 +1284,8 @@ def apply_outward_recoveries(idx, picked, recoveries, data, fps=FPS):
                         break
                     continuous.append(word)
                 if not continuous:
-                    _refuse_recovery(beat["id"], side, amount,
-                                     "candidate is separated by silence or dead air")
+                    _refuse_recovery(beat["id"], side, amount, f"the voice stops at {base_out:.2f} and \"{candidates[0]['text']}\" "
+                                     f"starts after a silence, at {candidates[0]['start']:.2f}. Keep that beat too (--keep)")
                 chosen = None
                 for index, word in enumerate(continuous):
                     upper = min(limit, continuous[index + 1]["start"] if index + 1 < len(continuous) else limit)
@@ -1457,8 +1508,32 @@ def _continuous_source(idx, start, end):
     return all(idx.at(min(end, start + sample * step)) >= SIL for sample in range(samples + 1))
 
 
+def runs_on(idx, clip, beat, boundaries):
+    """Does the voice run from this clip into the next beat of the source? A cut there goes through a word."""
+    previous = clip["beats"][-1]
+    if "outOffset" in boundaries.get(previous, {}) or "inOffset" in boundaries.get(beat["id"], {}):
+        return False
+    return (beat["id"] == previous + 1 and 0 <= beat["src_in"] - clip["src_out"] <= RUN_ON_GAP
+            and max(idx.at(clip["src_out"]), idx.at(beat["src_in"])) >= SOFT
+            and _continuous_source(idx, clip["src_out"], beat["src_in"]))
+
+
+def _join(clip, beat, lead=""):
+    """Let the clip run on through this beat."""
+    clip["continuity"].append({"from": clip["beats"][-1], "into": beat["id"], "foreign_lead": lead})
+    clip["beats"].append(beat["id"])
+    clip["src_out"] = beat["src_out"]
+    clip["text"] = _merge_text((clip["text"], lead, beat["text"]))
+    clip.update({key: beat[key] for key in ("last_word", "last_word_end") if key in beat})
+    for key in ("_manual_max_src_out", "_manual_out"):
+        if key in beat:
+            clip[key] = beat[key]
+        else:
+            clip.pop(key, None)
+
+
 def coalesce_continuous(idx, picked, boundaries=None):
-    """Turn an evidenced cross-segment utterance into one native source clip."""
+    """Speech that runs from one kept beat into the next is one native source clip, not two with a cut in a word."""
     for index, beat in enumerate(picked):
         previous = picked[index - 1]["id"] if index else None
         following = picked[index + 1]["id"] if index + 1 < len(picked) else None
@@ -1483,35 +1558,25 @@ def coalesce_continuous(idx, picked, boundaries=None):
                 detail = beat.get("foreign_lead") or "prior speech"
                 raise ValueError(f"beat {beat['id']} starts with b{previous}'s speech ({detail!r}); "
                                  f"keep b{previous} immediately before it")
-            if "outOffset" in (boundaries or {}).get(previous, {}) \
-                    or "inOffset" in (boundaries or {}).get(beat["id"], {}):
-                raise ValueError(f"b{previous}->b{beat['id']} is one continuous source span; "
-                                 "trim only its outer IN or OUT")
-            clip = clips[-1]
-            if not _continuous_source(idx, clip["src_out"], beat["src_in"]):
-                raise ValueError(f"b{previous}->b{beat['id']} has no continuous acoustic source span")
-            clip["beats"].append(beat["id"])
-            clip["src_out"] = beat["src_out"]
-            clip["text"] = _merge_text((clip["text"], beat.get("foreign_lead", ""), beat["text"]))
-            for key in ("last_word", "last_word_end"):
-                if key in beat:
-                    clip[key] = beat[key]
-            for key in ("_manual_max_src_out", "_manual_out"):
-                if key in beat:
-                    clip[key] = beat[key]
-                else:
-                    clip.pop(key, None)
-            clip["continuity"].append({
-                "from": previous,
-                "into": beat["id"],
-                "foreign_lead": beat.get("foreign_lead", ""),
-            })
+            # With a real pause between the two they are an ordinary cut: both are kept, in order, so no word is lost.
+            if _continuous_source(idx, clips[-1]["src_out"], beat["src_in"]):
+                if "outOffset" in (boundaries or {}).get(previous, {}) \
+                        or "inOffset" in (boundaries or {}).get(beat["id"], {}):
+                    raise ValueError(f"b{previous}->b{beat['id']} is one continuous source span; "
+                                     "trim only its outer IN or OUT")
+                _join(clips[-1], beat, beat["foreign_lead"])
+                continue
+        elif clips and runs_on(idx, clips[-1], beat, boundaries or {}):
+            _join(clips[-1], beat)
             continue
         clips.append({**beat, "beats": [beat["id"]], "continuity": []})
     return clips
 
 
 def _shell_command(parts):
+    """The command as a person types it: people paste it into a report, and the path of the tool holds their name."""
+    if len(parts) > 1 and str(parts[1]) == os.environ.get("CAPCUTCTL_BIN"):
+        parts = ["capcutctl", *parts[2:]]
     return " ".join(shlex.quote(str(part)) for part in parts)
 
 
@@ -1542,6 +1607,29 @@ def _run_capcutctl(cmd):
         print(f"error: could not run {cmd[0]!r}: not found. Run this through `capcutctl cut`, "
               "or put capcutctl on PATH.", file=sys.stderr, flush=True)
         return subprocess.CompletedProcess(cmd, 127, stdout="")
+
+
+def _pause_before(idx, t, cap):
+    """
+    Seconds of pause that end AT t: silence, and the clicks of a mouse or of the lips in it. A click is a sound
+    below SOFT with little in it. A last word that is said quietly has more, also when its level goes up and down:
+    the pause begins after it.
+    """
+    frame = pause = 0
+    clicks = []
+    while frame * idx.bin < cap:
+        level = idx.at(t - (frame + 1) * idx.bin)
+        if level >= SOFT:
+            break
+        if level < SIL:
+            pause = frame + 1
+        else:
+            clicks = [c for c in clicks if (frame - c) * idx.bin < CLICK_WINDOW] + [frame]
+            if len(clicks) * idx.bin > CLICK_MAX + 1e-9:
+                pause = clicks[0]
+                break
+        frame += 1
+    return pause * idx.bin
 
 
 def repair(idx, picked, fps=FPS):
@@ -1581,33 +1669,32 @@ def repair(idx, picked, fps=FPS):
                 fixed.append(f"b{b['id']} OUT remains blocking at {b['src_out']:.3f} "
                              "(no safe trough in the repair window)")
 
-        # dead air at the head -> slide IN forward to the real onset
-        head = idx.head_silence(b["src_in"])
-        if head > 0.30:
+        # dead air at the head -> move IN to where the voice begins
+        if idx.head_silence(b["src_in"]) > 0.30:
             # A quiet/unvoiced first consonant can look like dead air to the envelope. Once
             # Whisper's first word start passed the trust check, never slide beyond its
             # protected two-frame lead; doing so recreates the Arabic first-word crop.
-            protected = None
-            if b.get("first_word_trustworthy"):
-                protected = protected_word_in(b.get("first_word_start"),
-                                              floor=source_floor,
-                                              fps=fps)
-                if protected is not None:
-                    protected = max(protected, b.get("_manual_min_src_in", 0.0))
-                if protected is not None and not b.get("_manual_in") and b["src_in"] > protected:
-                    fixed.append(f"b{b['id']} IN {b['src_in']:.3f} -> {protected:.3f} "
-                                 "(protects trusted first word)")
-                    b["src_in"] = protected
-                if protected is not None and b["src_in"] <= protected:
-                    continue
-            on = idx.onset_after(b["src_in"])
-            if on is not None:
-                new_in = quantise(max(source_floor,
-                                      b.get("_manual_min_src_in", 0.0),
-                                      on - LEAD_FRAMES / float(fps)), fps=fps)
+            trusted = _number(b.get("first_word_start")) if b.get("first_word_trustworthy") else None
+            begins = [t for t in (idx.onset_after(b["src_in"]), trusted) if t is not None]
+            if begins:
+                new_in = quantise(max(source_floor, b.get("_manual_min_src_in", 0.0),
+                                      min(begins) - LEAD_FRAMES / float(fps)), fps=fps)
                 if b["src_in"] < new_in < b["src_out"] - MIN_BEAT:
-                    fixed.append(f"b{b['id']} IN {b['src_in']:.3f} -> {new_in:.3f} (cuts {head:.2f}s dead air)")
+                    fixed.append(f"b{b['id']} IN {b['src_in']:.3f} -> {new_in:.3f} (cuts {new_in - b['src_in']:.2f}s dead air)")
                     b["src_in"] = new_in
+                elif new_in < b["src_in"] and not b.get("_manual_in"):
+                    fixed.append(f"b{b['id']} IN {b['src_in']:.3f} -> {new_in:.3f} (protects trusted first word)")
+                    b["src_in"] = new_in
+
+    # A beat ends where the next one of the source begins, so it holds the whole pause after its last word.
+    # Only real silence is cut: a last word that is said quietly stays, and then the lint names the pause.
+    for left, right in pairwise(picked):
+        tail = _pause_before(idx, left["src_out"], cap=left["src_out"] - left["src_in"])
+        new_out = quantise(left["src_out"] - tail + HESITATION_KEEP, fps=fps)
+        if (tail + idx.head_silence(right["src_in"]) > SEAM_TOTAL_MAX_S and not left.get("_manual_out")
+                and left["src_in"] + MIN_BEAT < new_out < left["src_out"]):
+            fixed.append(f"b{left['id']} OUT {left['src_out']:.3f} -> {new_out:.3f} (cuts {left['src_out'] - new_out:.2f}s dead air)")
+            left["src_out"] = new_out
     return fixed
 
 
@@ -1699,6 +1786,24 @@ def apply_audio_ramps(destination, timeline, dry_run=False, track="content", fra
             Path(spec_path).unlink(missing_ok=True)
 
 
+def refusal(clipped, overlapping, findings, force, index="the index"):
+    """Why `cut` does not build this, with the way out; None when it does.
+
+    A clipped first word is a safety failure, not a matter of taste: `--force` is there for the acoustic findings that
+    somebody listened to, and never builds a cut that removes the start of a trusted Arabic word.
+    """
+    if clipped:
+        return ("the start of a first word is cut off. Listen to it. If the word is whole, Whisper put its start too early: "
+                f"correct \"start\" of that word in {index} and run the same cut again. If it is cut, trim less, "
+                "or take more with --recover-beat ID:in=S")
+    if overlapping:
+        return "the same source is used twice: trim one of the two (--trim-beat ID:out=-S), or drop it"
+    if findings and not force:
+        return ("open seam findings, see above. Move the edge (--trim-beat ID:in=+S or ID:out=-S), take more "
+                "(--recover-beat ID:out=S), or drop or reorder the beat. If you listened and it is right: --force")
+    return None
+
+
 def cmd_cut(args):
     data = json.loads(Path(args.index).read_text())
     fps = authoritative_fps(data, getattr(args, "fps", None))
@@ -1731,6 +1836,7 @@ def cmd_cut(args):
 
     idx = AudioIndex.build_or_load(data["media"])
     picked = [dict(beats[i]) for i in order]
+    settle_first_words(idx, data.get("words"), picked)
     # An index may have been produced at the default rate and later handed to a project
     # with a different FPS. Make the supplied/project rate authoritative before linting or
     # emitting any source boundary; otherwise core would validate a 30fps-looking plan for
@@ -1767,6 +1873,7 @@ def cmd_cut(args):
             "start": clip.get("first_word_start"),
             "word": clip.get("first_word", ""),
             "trustworthy": bool(clip.get("first_word_trustworthy")),
+            "index": clip.get("_first_word_index"),
         }
         for clip in clips
     ]
@@ -1835,6 +1942,8 @@ def cmd_cut(args):
             print(f"  b{adjustment['beat']}: {offsets}; "
                   f"indexed {indexed['src_in']:.6f}->{indexed['src_out']:.6f}; "
                   f"resolved {resolved['src_in']:.6f}->{resolved['src_out']:.6f}")
+            for note in adjustment.get("notes", []):
+                print(f"      {note}")
     else:
         print("\nboundary adjustments: none")
     if recoveries:
@@ -1865,7 +1974,7 @@ def cmd_cut(args):
               f"dur {t['dur']:>8.6f}  {t['text']}")
         if t.get("continuity"):
             evidence = ", ".join(
-                f"b{item['from']}→b{item['into']}: {item['foreign_lead']}" for item in t["continuity"]
+                f"b{item['from']}→b{item['into']}: {item['foreign_lead'] or 'no pause between them'}" for item in t["continuity"]
             )
             print(f"          coalesced continuous source ({evidence})")
     print(f"\nseam lint: {'CLEAN' if not findings else str(len(findings)) + ' findings'}")
@@ -1875,20 +1984,14 @@ def cmd_cut(args):
         print("  ! CTA " + f)
     print(f"wrote {plan_path}")
 
+    # A dry run gives the verdict of the real run.
+    refused = refusal(blocking_findings, overlap_findings, findings, getattr(args, "force", False),
+                      index=os.path.basename(args.index))
+    if refused and (destination or getattr(args, "dry_run", False)):
+        print(f"\nrefusing to build: {refused}", flush=True)
+        return 1
+
     if destination:
-        # First-word clipping is a safety failure, not a subjective seam warning. Keep
-        # `--force` useful for exploratory acoustic overrides, but never let it build a
-        # cut that is known to remove the start of a trusted Arabic word.
-        if blocking_findings:
-            print("\nrefusing to build with first-word clipping findings", flush=True)
-            return 1
-        if overlap_findings:
-            print("\nrefusing to build with overlapping source ranges", flush=True)
-            return 1
-        if findings and not getattr(args, "force", False):
-            print("\nrefusing to build with unresolved seam findings; re-run with --force to override",
-                  flush=True)
-            return 1
         if getattr(args, "project", None):
             root = getattr(args, "root", None)
             force_running = getattr(args, "force_running", False)

@@ -273,10 +273,13 @@ test('a scene that reads past the end of the media is refused', () => {
   );
 });
 
-test('a missing template names the alternatives instead of guessing', () => {
+test('without the preset draft a project starts from an empty timeline and says so; another draft is never copied unasked', () => {
   const { root, media } = templateLibrary();
   fs.renameSync(path.join(root, 'Preset 3'), path.join(root, 'Something Else'));
-  assert.throws(() => createProject('demo', opts({ root, media })), /Template "Preset 3" not found/);
+  const r = createProject('demo', opts({ root, media, scenes: '0:6' }));
+  assert.match(r.carriedOver, /^none: no draft called "Preset 3" here, so it starts from an empty timeline$/);
+  assert.equal(activeDoc(r.project).tracks.flatMap(t => t.segments || []).length, 1);
+  assert.throws(() => createProject('other', opts({ root, media, from: 'Preset 3' })), { code: 'PROJECT_NOT_FOUND' });
 });
 
 test('--blank without media actually empties the timeline', () => {

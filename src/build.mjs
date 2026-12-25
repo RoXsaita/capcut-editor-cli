@@ -194,9 +194,9 @@ function reusableRender(mograph, dir, id, fingerprint, format) {
 const UNSAFE = new Set(['MOGRAPH_SAFE_ZONE', 'SCENE_SAFE_ZONE']);
 
 /** The MOGRAPH_SAFE_ZONE refusal, with the box, the overlaps and a centre to try. */
-function refuseUnsafeBox(g, box, profile) {
+function refuseUnsafeBox(g, { box, meta }, profile) {
   if (g.allowUnsafe) return;
-  const advice = safeZoneAdvice(box, profile);
+  const advice = safeZoneAdvice(box, profile, meta.center);
   if (!advice.hits.length) return;
   fail('MOGRAPH_SAFE_ZONE', `${g.id} (${g.template}) sits in the platform UI: ${safeZoneText(box, advice)}. `
     + 'Move it with params.center/layout, or set "allowUnsafe": true if intended.', { id: g.id, box, ...advice });
@@ -233,10 +233,10 @@ async function renderGraphics(projectDir, graphics, { dryRun, profile, mograph, 
           file: `${file}.${g.format === 'png-still' ? 'png' : 'mov'}`, importVerified: g.format === 'png-still' };
       } else {
         rendered = await mograph.renderMograph({ template: g.template, params: g.params, out: file, format: g.format, profile,
-          checkBox: box => refuseUnsafeBox(g, box, profile) });
+          checkBox: (box, meta) => refuseUnsafeBox(g, { box, meta }, profile) });
         mograph.writeRenderCache(dir, g.id, rendered);
       }
-      refuseUnsafeBox(g, rendered.box, profile);          // a cached or probed box is checked here
+      refuseUnsafeBox(g, rendered, profile);          // a cached or probed box is checked here
     } catch (error) {
       if (!UNSAFE.has(error.code)) throw error;
       unsafe.push(error);
@@ -665,4 +665,43 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
   const { specWarnings } = await import('./layouts.mjs');
   const warnings = [...new Set(Object.values(stages).flatMap(stage => specWarnings(stage)))];
   return { dryRun, hash, stages, skipped, gate, ...(warnings.length ? { warnings } : {}) };
+}
+
+/** What a build did: one line for each stage that did something. `--json` prints the whole record. */
+export function stageText(stages = {}) {
+  const lines = [];
+  const say = (name, ...parts) => {
+    const text = parts.flat().filter(Boolean).join(', ');
+    if (text) lines.push(`  ${name.padEnd(9)} ${text}`);
+  };
+  const t = seconds => Number(seconds).toFixed(2);
+  const count = (n, one) => (n ? `${n} ${one}${n > 1 ? 's' : ''}` : '');
+  const { graphics, ending, music } = stages;
+  const done = [stages.shotsResult, stages.picture, graphics?.result, stages.sound].flatMap(report => report?.result?.[0]?.operations || []);
+  const op = name => done.find(row => row.op === name);
+  const signature = op('signature'), seams = op('polish'), loud = op('loudness');
+  const missing = [...new Set(done.flatMap(row => row.unavailableSfx || []))];
+  const steps = loud?.peakLimit?.steps || [];
+  const lowered = [...new Set(steps.map(step => step.stage))].map(stage =>
+    `${stage} ${r3(steps.filter(step => step.stage === stage).reduce((sum, step) => sum + step.gainDb, 0))} dB`);
+
+  say('again', stages.reason);
+  say('repaired', Object.entries(stages.repaired || {}).filter(([, n]) => n).map(([what, n]) => `${what} ${n}`));
+  say('shots', stages.shots && (stages.shots.reason || `${stages.shots.applied} placed`));
+  say('layouts', count(done.filter(row => /^layout/.test(row.op)).length, 'change'));
+  say('zooms', op('zoom.stress')?.punches.map(row => `${t(row.at)} "${row.word}"`));
+  say('graphics', graphics?.planned.map(g => `${t(g.at)} ${g.id} (${g.template || g.scene})`));
+  say('logos', signature?.logos.map(l => `${t(l.at)} ${l.brand}${l.skipped ? ` not placed: ${l.skipped}` : ''}`), stages.logosSkipped,
+    signature?.removedLogos && 'old ones taken out');
+  say('endcard', signature?.endcard && `${t(signature.endcard.at)} "${signature.endcard.text}"`);
+  say('ending', ending && `${t(ending.at)} to ${t(ending.end)}`,
+    ending?.captured?.approximate?.length && `its first frame is not exact: ${ending.captured.approximate.join('; ')}`,
+    ending?.captured?.onTop?.length && `cut away where it starts: ${ending.captured.onTop.map(name => name.slice(0, 40)).join('; ')}`);
+  say('music', music && (music.error || (music.wouldGenerate ? 'a real build generates it' : path.basename(music.file || ''))), stages.duck?.error);
+  say('seams', stages.seams?.skipped && `not placed: ${stages.seams.skipped}`, count(seams?.transitions, 'transition'), count(seams?.sfx, 'sound'),
+    seams?.removedTransitions && `${count(seams.removedTransitions, 'old transition')} taken out`);
+  say('loudness', loud?.afterMix && `${loud.beforeMix.lufs} to ${loud.afterMix.lufs} LUFS, true peak ${loud.afterMix.truePeak} dB`,
+    lowered.length && `lowered for the peak: ${lowered.join(', ')}`);
+  say('missing', missing.length && `CapCut has not downloaded ${missing.join('; ')}. For a sound use your own: capcutctl sfx --file SOUND.wav --cues TIMES`);
+  return lines.join('\n');
 }

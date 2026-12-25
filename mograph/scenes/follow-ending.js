@@ -265,7 +265,7 @@ SCENE.define({
       }
       const copy = value.trim(); c.font = K.font(weight, size);
       const fitted = Math.min(size, size * maxWidth / Math.max(1, c.measureText(copy).width));
-      if (fitted < min) throw new Error(`SCENE_PARAM: follow-ending ${name} is too wide; shorten the copy`);
+      if (fitted < min) throw new Error(`SCENE_PARAM: follow-ending ${name} is too wide: about ${Math.floor(copy.length * fitted / min)} letters fit, this has ${copy.length}`);
       s[name] = copy; s[`${name}Size`] = fitted;
     }
     const cover = Math.max(K.W / image.naturalWidth, K.H / image.naturalHeight);

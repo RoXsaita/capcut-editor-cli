@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from aroll import cmd_cut, cmd_index, seam_repeat_findings
-from audio_index import AudioIndex
+from aroll import cmd_cut, cmd_index, coalesce_continuous, repair, seam_repeat_findings
+from audio_index import AudioIndex, lint
 
 
 def cut_args(index, plan, keep, order):
@@ -96,6 +96,86 @@ class ArollContinuousSpeechTest(unittest.TestCase):
             with patch("aroll.AudioIndex.build_or_load", return_value=silent):
                 self.assertEqual(cmd_cut(cut_args(normal_index, normal_plan, "0,1", "0,1")), 0)
             self.assertEqual([item["beats"] for item in json.loads(normal_plan.read_text())["timeline"]], [[0], [1]])
+
+
+class SeamTest(unittest.TestCase):
+    """Two sentences, 0.5-2.0 and 2.0-3.5 s: the voice runs on between them, or stops for a moment."""
+
+    def picked(self, *edges, **extra):
+        return [{"id": i, "text": f"line {i}", "src_in": a, "src_out": b, **extra.get(f"b{i}", {})} for i, (a, b) in enumerate(edges)]
+
+    def voice(self, *spoken, quiet=-70.0):
+        return AudioIndex([-20.0 if any(a <= i / 100 < b for a, b in spoken) else quiet for i in range(600)], 0.01)
+
+    def test_a_cut_between_two_kept_sentences_never_goes_through_the_voice(self):
+        beats = lambda clips: [clip["beats"] for clip in clips]          # noqa: E731
+        runs_on = self.voice((0.5, 3.5))
+        clips = coalesce_continuous(runs_on, self.picked((0.5, 2.0), (2.0, 3.5)))
+        self.assertEqual((beats(clips), clips[0]["src_in"], clips[0]["src_out"], clips[0]["text"]), ([[0, 1]], 0.5, 3.5, "line 0 line 1"))
+        gap = self.picked((0.5, 1.9), (2.1, 3.5))
+        self.assertEqual(beats(coalesce_continuous(runs_on, gap)), [[0, 1]], "0.2 s that nobody dropped")
+        self.assertEqual(beats(coalesce_continuous(runs_on, gap, {1: {"inOffset": 0.1}})), [[0], [1]], "trimmed by hand")
+        self.assertEqual(beats(coalesce_continuous(runs_on, self.picked((0.5, 1.8), (2.2, 3.5)))), [[0], [1]], "0.4 s: a real cut")
+        self.assertEqual(beats(coalesce_continuous(runs_on, list(reversed(self.picked((0.5, 2.0), (2.0, 3.5)))))), [[1], [0]])
+        kept = self.picked((0.5, 1.0), (1.0, 1.9), (1.9, 3.5))
+        self.assertEqual(beats(coalesce_continuous(runs_on, [kept[0], kept[2]])), [[0], [2]], "the one between them was dropped")
+        stops = self.voice((0.5, 1.95), (2.0, 3.5))
+        self.assertEqual(beats(coalesce_continuous(stops, self.picked((0.5, 1.9), (2.0, 3.5)))), [[0], [1]], "a pause: an ordinary cut")
+
+    def test_a_pause_before_a_sentence_that_whisper_split_is_an_ordinary_cut(self):
+        lead = {"b0": {"continued_by": 1}, "b1": {"continuation_of": 0, "foreign_lead": "end"}}
+        trim = {0: {"outOffset": -0.1}}
+        for boundaries in (None, trim):
+            clips = coalesce_continuous(self.voice((0.5, 1.8), (2.0, 3.5)), self.picked((0.5, 1.95), (1.95, 3.5), **lead), boundaries)
+            self.assertEqual([clip["beats"] for clip in clips], [[0], [1]])
+        clips = coalesce_continuous(self.voice((0.5, 3.5)), self.picked((0.5, 1.95), (1.95, 3.5), **lead))
+        self.assertEqual([clip["beats"] for clip in clips], [[0, 1]])
+        with self.assertRaisesRegex(ValueError, "one continuous source span"):
+            coalesce_continuous(self.voice((0.5, 3.5)), self.picked((0.5, 1.95), (1.95, 3.5), **lead), trim)
+
+    def test_repair_cuts_the_pause_after_a_last_word(self):
+        spoken = self.voice((0.5, 1.5), (2.8, 3.5))
+        clips = self.picked((0.5, 2.7), (2.733333, 4.5))
+        self.assertEqual(repair(spoken, clips), ["b0 OUT 2.700 -> 1.767 (cuts 0.93s dead air)"])
+        self.assertAlmostEqual(clips[1]["src_out"], 4.5, msg="nothing follows the last one")
+        by_hand = self.picked((0.5, 2.7), (2.733333, 4.5), b0={"_manual_out": True})
+        self.assertEqual(repair(spoken, by_hand), [])
+        short = self.picked((0.5, 1.85), (2.733333, 4.5))
+        self.assertEqual(repair(spoken, short), [], "0.35 + 0.07 s is a normal pause")
+
+    def test_repair_never_takes_a_quiet_last_word_for_a_pause(self):
+        spoken = self.voice((0.5, 1.05), (2.0, 3.5))
+        spoken.db[105:170] = [-50.0] * 65
+        clips = self.picked((0.5, 1.7), (1.933333, 3.5))
+        self.assertEqual((repair(spoken, clips), clips[0]["src_out"]), ([], 1.7))
+        self.assertRegex("".join(lint(spoken, [(f"b{c['id']}", c["src_in"], c["src_out"]) for c in clips])), "^b0->b1 SEAM  0.7")
+        spoken.db[105:170] = ([-50.0] * 3 + [-57.0] * 2) * 13
+        self.assertEqual((repair(spoken, clips), clips[0]["src_out"]), ([], 1.7), "its level goes up and down")
+        spoken.db[200:280] = [-70.0] * 80
+        self.assertEqual(repair(spoken, self.picked((0.5, 2.7), (2.733333, 3.5))), ["b0 OUT 2.700 -> 1.933 (cuts 0.77s dead air)"], "0.25 s after it")
+
+    def test_repair_goes_past_a_click_in_a_pause(self):
+        spoken = self.voice((0.5, 1.5), (2.8, 3.5))
+        spoken.db[200:205] = [-48.0] * 5
+        spoken.db[240:242] = spoken.db[244:246] = [-50.0] * 2
+        self.assertEqual(repair(spoken, self.picked((0.5, 2.7), (2.733333, 4.5))), ["b0 OUT 2.700 -> 1.767 (cuts 0.93s dead air)"])
+        spoken.db[200:205] = [-40.0] * 5
+        self.assertEqual(repair(spoken, self.picked((0.5, 2.7), (2.733333, 4.5))), ["b0 OUT 2.700 -> 2.300 (cuts 0.40s dead air)"], "loud: it stays")
+
+    def test_a_word_that_only_reaches_the_lead_in_is_not_in_the_beat(self):
+        def lead(end):
+            with tempfile.TemporaryDirectory() as tmp:
+                media, index = Path(tmp) / "face.mp4", Path(tmp) / "face.aroll.json"
+                media.write_bytes(b"fixture media")
+                words = [{"word": "one", "start": 0.6, "end": 1.2}, {"word": "two", "start": 1.2, "end": end}], [{"word": "three", "start": 2.0, "end": 3.4}]
+                transcript = {"segments": [{"start": w[0]["start"], "end": w[-1]["end"], "text": " ".join(x["word"] for x in w), "words": w} for w in words]}
+                args = Namespace(media=str(media), lang="en", model="fixture", reindex=False, fps=30.0, out=str(index))
+                with patch("aroll.AudioIndex.build_or_load", return_value=self.voice((0.5, 1.8), (2.0, 3.5))), \
+                        patch("aroll.transcribe", return_value=transcript), patch("aroll.snap", side_effect=[(0.5, 1.9), (1.933333, 3.5)]):
+                    self.assertEqual(cmd_index(args), 0)
+                return json.loads(index.read_text())["beats"][1].get("foreign_lead")
+        self.assertIsNone(lead(1.98))
+        self.assertEqual(lead(2.1), "two")
 
 
 def word(text, start, end):

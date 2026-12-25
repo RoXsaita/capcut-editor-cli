@@ -45,6 +45,9 @@ export function userDir() {
   return path.join(xdg ? path.resolve(expandHome(xdg)) : path.join(os.homedir(), '.config'), 'capcutctl');
 }
 
+/** A file that the profile names: `~` is the home folder, and a relative path starts beside profile.json. */
+export const besideProfile = value => path.resolve(userDir(), expandHome(String(value)));
+
 /** The user layer's path, whether or not it exists. */
 export const userProfilePath = () => path.join(userDir(), 'profile.json');
 

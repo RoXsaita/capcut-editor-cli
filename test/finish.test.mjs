@@ -155,6 +155,29 @@ test('timeline ASCII shows stacked tracks and a gap in B-roll', () => {
   assert.ok(view.text.split('\n').some(l => l.includes('·')), 'gap shown as ·');
 });
 
+test('the timeline draws each clip as what it is, under the whole name of its track', () => {
+  const clip = (material_id, start, duration, desc = '') => ({ id: `${material_id}-${start}`, material_id, desc,
+    target_timerange: { start: start * 1e6, duration: duration * 1e6 }, source_timerange: { start: 0, duration: duration * 1e6 } });
+  const video = (id, file, extra = {}) => ({ id, type: 'video', path: `/media/${file}`, width: 1080, height: 1920, ...extra });
+  const track = (name, type, ...segments) => ({ name, type, flag: 2, segments });
+  const d = { name: 'demo', duration: 24e6, canvas_config: { width: 1080, height: 1920 },
+    materials: { videos: [video('A', 'IMG_01.mov'), video('S', 'settings.mov'), video('C', 'twin-circle.mov'), video('G', 'slab.mov', { capcutctl_mograph: { id: 'g' } }),
+      video('P', 'plate.png', { type: 'photo' })],
+    audios: [{ id: 'V', name: 'take 1' }, { id: 'M', name: 'bed' }, { id: 'X', name: 'Soft Woosh' }], texts: [{ id: 'T' }] },
+    tracks: [track('', 'video', clip('A', 0, 12), clip('S', 12, 6, 'screen: settings'), clip('A', 18, 6)), track('circle over the recording', 'video', clip('C', 12, 6)),
+      track('a graphic', 'video', clip('G', 0, 6), clip('P', 6, 6)), track('Voice', 'audio', clip('V', 0, 24)), track('Music', 'audio', clip('M', 0, 24)),
+      track('Sound', 'audio', clip('X', 12, 1)), track('captions', 'text', clip('T', 0, 6))] };
+  const rows = renderTimeline(d, { width: 24 }).text.split('\n').slice(5);
+  assert.deepEqual(rows, [
+    '0:face                      ████████████▓▓▓▓▓▓██████',
+    '1:circle over the recording ············██████······',
+    '2:a graphic                 ░░░░░░□□□□□□············',
+    '3:Voice                     vvvvvvvvvvvvvvvvvvvvvvvv',
+    '4:Music                     ♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪♪',
+    '5:Sound                     ············W···········',
+    '6:captions                  TTTTTT··················']);
+});
+
 test('finish scorecard reports per-segment peak upscale and warns above 1.5×', () => {
   const d = slicedScreen();
   d.canvas_config = { width: 1080, height: 1920 };

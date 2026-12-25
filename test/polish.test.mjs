@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { principalTrack, sliceAt, planPolish, pictureChanges, cutPoints, seamVariety, isCalloutPlate, calloutPlates, opCalloutSfx, opPolish, brollWindows, mapVtToTimeline, planInteractions, opInteractions, coldOpen } from '../src/polish.mjs';
+import { principalTrack, sliceAt, planPolish, pictureChanges, cutPoints, seamVariety, isCalloutPlate, calloutPlates, opCalloutSfx, opPolish, brollWindows, mapVtToTimeline, planInteractions, opInteractions, coldOpen, talkingTrack } from '../src/polish.mjs';
 
 /** Every pair of segments a single track carries, in time order, that share any time. */
 function overlaps(d) {
@@ -345,6 +345,11 @@ test('the callout lane is not left behind empty when the last callout goes', () 
   const r = opCalloutSfx(d, { __seed: 'GONE' });
   assert.equal(r.changed, 0);
   assert.equal(d.tracks.find(t => t.name === 'polish-callout'), undefined);
+});
+
+test('a project without a video says how to make one', () => {
+  assert.throws(() => principalTrack({ materials: {}, tracks: [{ type: 'video', flag: 0, segments: [] }] }),
+    { code: 'NO_PRINCIPAL_TRACK', message: /has no video yet.*capcutctl cut VIDEO --keep IDS --project NEW_NAME/ });
 });
 
 test('--no-transitions still plans seams on a draft with no principal track', () => {
@@ -846,4 +851,18 @@ test('the meta ledger forgets a legacy layout:<name> tag on the face, but still 
   assert.equal(saved.tracks[0].segments[0].desc, '');
   assert.equal(saved.tracks[0].segments[1].desc, 'layout:seam-bar');
   assert.deepEqual(restored, [{ segment: 'BAR', key: 'desc' }]);
+});
+
+test('a face that speaks or has the name stays the talking head, whatever the recording under it is called', () => {
+  const doc = (face, volume, under) => ({ duration: US(20), canvas_config: { width: 1080, height: 1920 },
+    materials: { videos: [{ id: 'F', type: 'video', path: `/x/${face}` }, { id: 'U', type: 'video', path: `/x/${under}` }] },
+    tracks: [{ type: 'video', flag: 2, name: 'broll', segments: [seg(2, 11, 0, { id: 'u', material_id: 'U', volume: 1 })] },
+      { type: 'video', flag: 2, name: 'content', segments: [0, 5, 10, 15].map((t, i) =>
+        seg(t, 5, t, { id: `f${t}`, material_id: 'F', volume, desc: `scene ${i + 1}` })) }] });   // the labels of `capcutctl new`
+  assert.equal(talkingTrack(doc('IMG_2231.mp4', 1, 'living-room.mp4')).index, 1);
+  assert.equal(talkingTrack(doc('settings.mp4', 0, 'face.mp4')).index, 0, 'a silent recording over the whole edit hides the named face');
+  const film = doc('face.mp4', 0, 'living-room.mp4');   // the voice is on a track of its own, and scenes fill most of the main track
+  film.materials.videos.push({ id: 'S', type: 'video', path: '/x/drawing.mov' });
+  for (const s of film.tracks[1].segments.slice(1)) s.material_id = 'S';
+  assert.equal(talkingTrack(film).index, 1, 'a named face on the main track stays, also without sound');
 });

@@ -17,6 +17,7 @@ import {
   opLayoutApply,
   opLayoutBroll,
   opLayoutScreen,
+  plateStatus,
   presets,
   screenFrameClip
 } from '../src/layouts.mjs';
@@ -25,6 +26,7 @@ import {
 // The clear room plate the layouts put behind a circle or screen card (never a blur).
 import { execFileSync } from 'node:child_process';
 import { loadProfile } from '../src/profile.mjs';
+import { LEDGER_RELATIVE, metaRecord } from '../src/repair.mjs';
 import { blurredBackgrounds } from '../src/house-rules.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 function withPlate(fn, { plate = true } = {}) {
@@ -283,7 +285,7 @@ test('background finds circle scenes and lands the clear room plate (never a blu
 test('with no room plate in the profile, background adds nothing — never a blurred face', () => withPlate(() => {
   const f = fixture();
   applySpec(f.project, buildLayoutSpec(f.project, 'circle', { segments: ['SUBJECT'] }), { forceRunning: true });
-  applySpec(f.project, buildLayoutSpec(f.project, 'background', {}), { forceRunning: true });
+  applySpec(f.project, { version: 1, operations: [{ op: 'layout.background' }] }, { forceRunning: true });
   const doc = activeDoc(f);
   assert.ok(!doc.tracks.some(t => t.segments?.some(s => s.desc === 'layout:background-blur')));
   assert.ok(!(doc.materials.video_effects || []).some(e => e.name === 'Blur'));
@@ -336,13 +338,13 @@ test('a blur cut from a since-swapped face becomes the plate; a blurred B-roll c
   assert.equal(broll.material_id, 'BROLL'); assert.deepEqual(broll.extra_material_refs, []);
 }));
 
-test('background is a no-op when no circle scene has a ring', () => {
+test('background is a no-op when no circle scene has a ring', () => withPlate(() => {
   const f = fixture();
   const result = applySpec(f.project, buildLayoutSpec(f.project, 'background', {}), { forceRunning: true });
   const op = result.result[0].operations[0];
   assert.equal(op.changed, 0);
   assert.match(op.note, /no circle scenes/);
-});
+}));
 
 test('scenes always lists desc, media basename and source window', () => {
   const f = fixture();
@@ -763,6 +765,84 @@ test('layout screen rejects an invalid source window without expanding shared me
   assert.equal(material.duration, 2_000_000);
   assert.equal(doc.tracks.find(track => track.name === 'screen-source').segments.length, 1);
 });
+
+test('recordings whose times meet but for a rounding are neighbours, and a second run finds them again', () => {
+  const f = fixture(), media = path.join(f.temp, 'new-screen.mp4');
+  fs.writeFileSync(media, 'screen');
+  const doc = activeDoc(f);
+  const place = (at, duration, src) => opLayoutScreen(doc, { media, at, duration, src, track: 'shots', width: 720, height: 1050,
+    mediaDuration: 9_000_000, localize: false, __seed: 'NEIGHBOURS' }, { projectDir: f.project });
+  for (let run = 0; run < 2; run++) {
+    place(0, 1.066667, 0);
+    place(1.066666, 0.933334, 2);
+    assert.deepEqual(doc.tracks.find(t => t.name === 'shots').segments.map(s => [s.target_timerange, s.source_timerange, s.speed]), [
+      [{ start: 0, duration: 1_066_667 }, { start: 0, duration: 1_066_667 }, 1],
+      [{ start: 1_066_667, duration: 933_333 }, { start: 2_000_000, duration: 933_333 }, 1]]);
+  }
+  assert.throws(() => place(1.9, 1, 4), { code: 'CLIP_OVERLAP' });
+});
+
+test('--at takes the clip that the layout is for: the face, or what is not the face', () => withPlate(() => {
+  const f = fixture();
+  addScreenRecording(f);
+  const chosen = (name, opts = {}) => buildLayoutSpec(f.project, name, { at: [1], ...opts }).operations.map(op => op.selector.id);
+  assert.deepEqual([chosen('circle'), chosen('split-screen'), chosen('background')], [['SUBJECT'], ['SUBJECT'], ['SUBJECT']]);
+  assert.deepEqual([chosen('screen'), chosen('broll', { row: 500 })], [['RECORDING'], ['RECORDING']]);
+  assert.deepEqual(chosen('circle', { track: 2 }), ['RECORDING'], 'a track that you name is the track you get');
+  const doc = activeDoc(f);
+  doc.tracks.push({ ...structuredClone(doc.tracks[2]), id: 'T3', name: 'more', segments: [{ ...doc.tracks[2].segments[0], id: 'SECOND' }] });
+  writeDoc(f.timelineDir, doc);
+  assert.deepEqual(chosen('circle'), ['SUBJECT']);
+  assert.throws(() => chosen('broll', { row: 500 }), { code: 'SELECTOR_AMBIGUOUS',
+    message: '3 segments cover 1s: track 1 "usage-10pct", track 2 "screen-source", track 3 "more". Re-run with --track NAME|N.' });
+}));
+
+test('--at refuses where a clip beside the talking head is called a face too', () => {
+  const f = fixture();
+  addScreenRecording(f);
+  const doc = activeDoc(f), [face, recording] = doc.materials.videos;
+  face.path = '/x/IMG_2231.mp4'; recording.path = '/x/living-room.mp4';
+  subjectOf(doc).desc = 'scene 1';   // the label of `capcutctl new`
+  doc.tracks.splice(1, 0, doc.tracks.pop());
+  writeDoc(f.timelineDir, doc);
+  const chosen = (name, opts) => buildLayoutSpec(f.project, name, { at: [1], ...opts }).operations.map(op => op.selector.id);
+  for (const name of ['circle', 'broll']) assert.throws(() => chosen(name, { row: 500 }), { code: 'SELECTOR_AMBIGUOUS' }, name);
+  assert.deepEqual(chosen('circle', { track: 2 }), ['SUBJECT']);
+});
+
+test('--at never takes a graphic, a bar, a logo or a photo for the recording', () => withPlate(() => {
+  const f = fixture();
+  const chosen = (name = 'broll') => buildLayoutSpec(f.project, name, { at: [1], row: 500 }).operations.map(op => op.selector.id);
+  const alone = readJson(path.join(f.timelineDir, 'draft_info.json'));
+  const lay = (doc, id, desc, material) => {
+    doc.materials.videos.push({ id, path: `/${id}-face.mov`, duration: 9_000_000, width: 1080, height: 1920, ...material });
+    doc.tracks.push({ ...doc.tracks[1], id: `T-${id}`, name: id, segments: [{ ...subjectOf(doc), id, material_id: id, desc,
+      target_timerange: { start: 500_000, duration: 1_000_000 } }] });
+  };
+  const others = [['super', 'mograph:super-1', { type: 'video' }], ['saved', '', { type: 'video', capcutctl_mograph: { id: 'super-2' } }],
+    ['bar', 'layout:seam-bar', { type: 'photo' }], ['logo', 'sig:logo', { type: 'video' }], ['still', '', { type: 'photo' }],
+    ['title', 'motion:title:f1:d1', { type: 'video' }], ['pointer', 'cursor:halo:1', { type: 'video' }]];
+  const ledger = path.join(f.project, LEDGER_RELATIVE);
+  fs.mkdirSync(path.dirname(ledger), { recursive: true });
+  for (const other of others) for (const savedInCapcut of [false, true]) {
+    const doc = structuredClone(alone);
+    lay(doc, ...other);
+    if (savedInCapcut) doc.materials.videos.at(-1).path = '/x.mov';   // called nothing at all
+    fs.writeFileSync(ledger, JSON.stringify(metaRecord([doc])));
+    if (savedInCapcut) {   // it takes the labels away, and only the ledger has them
+      delete doc.materials.videos.at(-1).capcutctl_mograph;
+      delete doc.tracks.at(-1).segments[0].desc;
+    }
+    writeDoc(f.timelineDir, doc);
+    assert.throws(() => chosen(), { code: 'SELECTOR_AMBIGUOUS' }, `${other[0]} ${savedInCapcut}`);
+    assert.deepEqual(chosen('circle'), ['SUBJECT'], `${other[0]} is no second face`);
+  }
+  const doc = structuredClone(alone);
+  lay(doc, 'recording', 'layout:screen-recording', { type: 'video', path: '/settings.mov' });
+  for (const other of others) lay(doc, ...other);
+  writeDoc(f.timelineDir, doc);
+  assert.deepEqual(chosen(), ['recording']);
+}));
 
 test('layout screen validates new media bounds and fills a missing stored duration', () => {
   const f = fixture();
@@ -1229,17 +1309,32 @@ test('with no room plate, layout screen and layout background warn; with one the
     const screen = opLayoutScreen(doc, { selector: { id: 'RECORDING' }, pipSelector: { id: 'SUBJECT' }, __seed: 'WARN' }, { projectDir: f.project });
     const g = fixture();
     applySpec(g.project, buildLayoutSpec(g.project, 'circle', { segments: ['SUBJECT'] }), { forceRunning: true });
-    const result = applySpec(g.project, buildLayoutSpec(g.project, 'background', {}), { forceRunning: true });
-    const background = result.result[0].operations[0];
+    const [background] = applySpec(g.project, { version: 1, operations: [{ op: 'layout.background' }] }, { forceRunning: true }).result[0].operations;
     if (plate) {
       assert.equal(screen.warnings, undefined);
       assert.equal(background.warnings, undefined);
     } else {
+      assert.throws(() => buildLayoutSpec(g.project, 'background', {}), { code: 'NO_ROOM_PLATE' }, 'a command that can do nothing is no success');
       assert.match(screen.warnings[0], /no room plate \(brand\.background\.plate is not set\): 1 span\(s\) over black/);
       assert.match(background.warnings[0], /no room plate .*: 1 span\(s\) over black/);
     }
   }, { plate });
 });
+
+test('a relative room plate lies beside profile.json, and a missing one says where it was looked for', () => withPlate(file => {
+  const profile = path.join(path.dirname(file), 'profile.json');
+  const set = plate => { fs.writeFileSync(profile, JSON.stringify({ brand: { background: { plate } } })); loadProfile({ refresh: true }); };
+  set('room.png');
+  assert.deepEqual(plateStatus(), { ok: true, reason: null });
+  const f = fixture();
+  applySpec(f.project, buildLayoutSpec(f.project, 'circle', { segments: ['SUBJECT'] }), { forceRunning: true });
+  applySpec(f.project, buildLayoutSpec(f.project, 'background', {}), { forceRunning: true });
+  assertClearPlate(activeDoc(f), activeDoc(f).tracks.find(t => t.name === 'layout-background').segments[0]);
+  set('gone.png');
+  assert.equal(plateStatus().reason, 'gone.png not found beside profile.json');
+  set('/nowhere/gone.png');
+  assert.equal(plateStatus().reason, 'gone.png not found');
+}));
 
 test('the gate names the moments no clip covers', () => {
   const clip = (start, duration, extra) => ({ target_timerange: { start: start * 1e6, duration: duration * 1e6 }, ...extra });

@@ -14,7 +14,7 @@ export function stubMograph({ sfx = 'pop', duration = 1.5 } = {}) {
     const [x, y, w, h] = params.testBox || [205, 1212, 582, 188];
     return { x, y, w, h };
   };
-  const metaOf = template => ({ name: template, duration, fps: 30, still: 1, sfx, motion: 'rich', pad: 24 });
+  const metaOf = template => ({ name: template, duration, fps: 30, still: 1, sfx, motion: 'rich', pad: 24, center: [400, 180] });
   return {
     ...real,
     calls,

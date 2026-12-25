@@ -1,149 +1,102 @@
-# Native editable word captions (experimental)
+# Word captions
 
-`capcutctl captions` uses the Staging caption engine for word grouping/correction
-and inserts **ordinary editable CapCut text clips**. It never invokes CapCut's
-paid recognition, subtitle templates, or premium caption effects. It never
-burns captions into imported media and does not export a video.
-
-**Not yet certified as visually identical to Staging.** Native size 28 was measured
-in a CapCut export (a word about 94px tall at 1080x1920, outline included). A valid draft
-is not evidence of correct Arabic shaping, font metrics, or face clearance.
-
-## Usage
-
-Close CapCut before project writes:
+`capcutctl captions` writes one caption for each spoken word, as normal CapCut text clips. You can
+edit, move or delete each word in CapCut. It does not use CapCut's paid captions, and it does not
+burn text into the picture.
 
 ```sh
-capcutctl captions --project "My Edit" --dry-run
-capcutctl captions --project "My Edit"
-capcutctl captions --project "My Edit" --script script.txt
-capcutctl captions --project "My Edit" --track narration
+capcutctl captions --project "My Edit"                       # from the sound of the edit
+capcutctl captions --project "My Edit" --script script.txt   # your script corrects the spelling
+capcutctl captions --project "My Edit" --cues cues.json      # your own words and times
+capcutctl captions --project "My Edit" --replace             # write them again
+capcutctl captions --project "My Edit" --reposition          # new places after a layout change
+capcutctl captions --project "My Edit" --restyle             # every word in the one style
 ```
 
-With no cue file, the command mixes **the edited narration track only**, preserving
-its source trims, order, constant speed, volume, and timeline gaps. Music and SFX
-are excluded. It transcribes the resulting temporary audio, not the unedited
-source take. Temporary analysis audio is never imported into the project.
-The default narration track is the CLI's principal talking-head track; explicitly
-select one video/audio track when that heuristic is not appropriate. Reverse and
-curve-speed narration are refused, not silently mistimed.
+Close CapCut, and run it when the cut is final. `--dry-run` shows the plan and writes nothing.
 
-Existing Staging cues can be imported without transcription or Python:
+## From the sound
+
+- It mixes only the voice track of the edit, with its cuts, order, speed and volume. Music and
+  sounds stay out. `--track` names another track. Reversed or curve-speed voice is refused.
+- It needs a speech model on this computer, so the sound stays here. The first run downloads the
+  model. `capcutctl preflight` says if something is missing.
+
+  ```sh
+  .venv/bin/python -m pip install mlx-whisper      # Apple silicon; else faster-whisper
+  ```
+
+- One word is one caption. An article that cannot stand alone joins the next word («الـ CV»).
+- Small speech models are refused: their word times are not good enough.
+
+## Correct a word
+
+The report prints the whole text to read, and the path of a file with every word:
+`.capcutctl/captions.json` in the folder of your project. In that file, change the `text` of the word
+under `cues`. Then:
 
 ```sh
-capcutctl captions --project "My Edit" --cues captions.json --dry-run
-capcutctl captions --project "My Edit" --cues captions.json
+capcutctl captions --replace --cues ".../My Edit/.capcutctl/captions.json" --project "My Edit"
 ```
 
-Accepted input is a cue array, `{ "version": 1, "language": "ar", "cues": [...] }`,
-or the command's own JSON report containing `bundle`. Cue timestamps must be
-**seconds in the current edited timeline**, not source-media timestamps. Every cue
-needs a unique `id`, numeric `start`/`end`, `text`, and optional `position` (percent
-from bottom, default 20). Do not import cues from a differently cut video.
-The JSON report retains original ASR words, cue timings, placement, and review
-metadata, so it can also be saved as the reusable caption artifact.
+- Each word stays at the time and the place that it has on the timeline now. So you can correct a word
+  after `ripple`, after `--reposition`, and after an edit in CapCut.
+- You can also change the `start`, the `end` and the `position` of a word, join two words, or divide
+  one. A new word needs an `id` of its own. The times in the file are those of the last run. When the
+  timeline changed since, first run the command once without a change: then the file has the times of now.
+- A word that you changed in CapCut stays, and so does a word that you added to the caption track. Their
+  size, colour and place from left to right do not: all words get the one style again. In an Arabic edit
+  «50%» becomes «٥٠٪» again, and vowel marks go.
+- A word that you split in CapCut or with `split` is one caption again, with one place.
+- A text of three or more words on the caption track is no caption, and the command refuses it. The same
+  for a text that is under 5 or over 85 percent from the bottom. Move such a text to a text track of its
+  own: there it stays as it is.
+- When a word was cut out of the video, delete it from `cues` too. Else the command refuses and names it.
+  Do the same when you went back to an older version (`restore`, `stage discard`) and the command names a
+  word. After that run the file has the words of the timeline, and you can correct them there.
+- Do not change or delete `written`: with it the command finds each word on the timeline. Without it the
+  times in the file count as they are, and they can be old. To make the file again from the timeline,
+  set `"cues": []` and run the command.
 
-Generated layers are on `captions:suheil`. Text, placement, timing, and later
-keyframes remain native properties. `--name ID` changes that label, not the style.
-One managed caption track is allowed: reruns with identical untouched imported
-cues are no-ops; different inputs or native/manual edits refuse. Remove the old
-caption track explicitly in CapCut before replacing it. Generation refuses an
-existing track before doing ASR, protecting manual edits and avoiding duplicate
-captions. Normal snapshots and root/active-timeline mirror transactions apply.
+The path is the same while you work on a staged copy (`capcutctl stage start`). `--replace` without
+`--cues` writes all words again from the sound.
 
-## Dependencies
+## Your own words
 
-Import mode needs only the bundled Changa ExtraBold font. Every word, Arabic or
-English, is set in it at the same size, colour and stroke (2026-10-11: English
-captions must match the Arabic ones; the old Arial Unicode fallback for Latin
-words is gone). `gate` fails `caption-style` when any caption word differs.
-Font files are localized into the project. No
-system-wide font install or CapCut effect-cache download is required.
+A cue file is a list, or `{ "version": 1, "language": "ar", "cues": [...] }`. Each cue has an `id`,
+`start` and `end` in seconds of the **edited** timeline, `text` of one or two words, and maybe a
+`position` in percent from the bottom (default 27). These times count as they are. This way needs no
+speech model and no Python.
 
-For generation, use the CLI's Python environment:
+## Look and place
 
-```sh
-uv venv .venv
-uv pip install --python .venv/bin/python -e . mlx-whisper
-```
+White Changa ExtraBold in size 28 with a thin black edge: a word is about 94 px tall in a real
+1080x1920 export. The font is in the package. Arabic text gets Arabic digits, and a Latin word keeps
+its own («GPT-5»).
 
-On non-Apple hardware, install `faster-whisper` instead. FFmpeg is required.
-Strong large-v3/large-v2 model metadata and word timestamps are mandatory: a base
-fallback is refused. First use can download model weights. There is no implicit
-paid transcription API. Native UI acceptance currently targets macOS CapCut.
+The place follows the layout: under the chin on a full face, on the line of a split, away from a face
+in a circle. `capcutctl gate` stops an edit with a word on the face, a word under the buttons of the
+apps, or two styles.
 
-## Staging behaviour retained
+## The typo pass
 
-- The word-cue, spelling, and placement parts of `dashboard/caption_engine`, with its
-  license and the Changa ExtraBold font. No dashboard server, database, or local
-  dashboard path is required. The source Staging system is untouched.
-- One word per cue, with Staging's two-token particle exception.
-- Script-aware monotonic alignment and the deterministic برومبت spelling guard.
-- Staging's bounded sparse typo-correction prompt and validation, when a model
-  hook is configured. IDs, timings, and positions are not rewritten by that hook.
-- Arabic stays in logical Unicode order; NFC, diacritic/digit normalization,
-  Latin words in the same Changa ExtraBold (no fallback font), white fill, and
-  one black glyph outline. No box, shadow, glow, yellow karaoke, or uppercase
-  conversion.
-- Staging's half-open render windows, so adjacent text clips do not overlap.
-- Native split-screen shots use 50% from bottom; full-face shots use 20%.
-  For one untouched, canvas-sized imported master, Staging's real shot detector
-  and Apple Vision face placement inspect the source pixels. For native edited
-  multi-layer projects, actual timeline layouts supply the shot presets, rather
-  than trying to infer them again from a low-quality proxy.
+One small language model reads the text once and corrects typing errors. It uses the first of your own
+signed-in command line tools in `CAPCUTCTL_CAPTION_TEXT_CHAIN` (default `claude-haiku,codex-luna`), so
+**the text of the captions goes to that service**. With `off`, nothing leaves your computer.
 
-This is a **cut-down port**, not an automatically synchronized engine: the code that burned
-text into a video is gone. `provenance.json` hashes every file. Keep adapter changes outside
-that directory; after a change inside it, write the new hash and run the caption tests.
+A correction counts only when it changes 1 letter, or 2 letters that are at most 30% of the word. Else
+a model also changes words that are right. When the pass fails, the text stays as it was heard, and the
+report says so in `warnings`.
 
-## Model typo pass
+`CAPCUTCTL_CAPTION_TEXT_COMMAND` runs a command of your own instead: a JSON list of arguments, the
+prompt on stdin, `{"fixes": []}` on stdout, at most 90 seconds, no shell.
 
-On by default. With no `CAPCUTCTL_CAPTION_TEXT_COMMAND`, `tools/caption_text_llm.py` sends the
-Staging prompt to the first signed-in CLI in `CAPCUTCTL_CAPTION_TEXT_CHAIN`
-(default `claude-haiku,codex-luna`), falling through on error or unparseable output.
-Each runs with tools off from an empty temp directory; missing CLIs are skipped. `off` disables it.
+## What you check yourself
 
-| Backend | Command | On the 119 cues of one edit |
-|---|---|---|
-| `codex-luna` | `codex exec -m gpt-6-luna`, low effort | 13s; caught القياسات and يقارن |
-| `claude-haiku` | `claude -p --model haiku`, thinking off | 4s; missed القياسات, rewrote Gmail to email |
-| `opencode` (only when named: it runs with its own rights) | `opencode run` (`CAPCUTCTL_OPENCODE_MODEL`) | not measured |
+CapCut draws this text, so `preview` and `qa` do not show it. Export, then let `capcutctl xray scan
+VIDEO --project "My Edit"` read the words in the real picture, and watch the video once.
 
-Models also replace a word with a different one. The adapter keeps a fix only when it changes
-at most 1 character, or at most 2 that are no more than 30% of the word, and adds no words; the
-rest are dropped one by one. It cannot recover a word the ASR heard as nonsense (الغشرية).
+## For contributors
 
-`CAPCUTCTL_CAPTION_TEXT_COMMAND` (a JSON argv array; prompt on stdin, `{"fixes":[]}` on stdout,
-90-second timeout, no shell) still overrides the chain. A failed pass leaves the Whisper text
-and a visible `text_polish` warning.
-
-## Verification status and remaining acceptance gates
-
-Exercised locally: real Arabic speech -> MLX large-v3-turbo -> Staging cues ->
-Apple Vision/shot placement -> native text transaction in an isolated disposable
-project. The 8.1-second fixture produced 19 clips, both 20/50 presets, and zero
-structural doctor errors. Root/timeline mirrors, localized fonts, non-overlapping
-windows, untouched source media tracks, conflict protection, and dry-run are
-covered by tests. A valid file structure does not prove native playback.
-
-Still required before claiming identical behaviour or a finished handoff:
-
-1. Unlock the Mac and open the disposable project in real CapCut. The session was
-   locked during implementation; no lock bypass, forced app termination, native
-   screenshot claim, or final export was used as a substitute.
-2. Select and edit Arabic and mixed Latin clips, save/reopen, and verify they
-   remain editable text. Compare actual native pixels against Staging for size,
-   baseline/center, black-outline thickness, shaping, and both position presets.
-   Size 28 is measured on one export; stroke thickness is not yet compared with Staging.
-3. Configure and exercise the selected model typo pass.
-4. Inspect **native captioned pixels** for face clearance. No automated native
-   captioned-grid review/correction loop is wired yet. The CLI correctly returns
-   `needs_review`, `native_verified=false`; Staging's burned-grid QA cannot certify
-   a different renderer. Existing CLI proxy QA does not render these text clips.
-5. Test a longer, cut/reordered multi-layout real project, including short words
-   at edit boundaries. Export only if explicitly requested.
-
-`--dry-run` with cues validates the planned transaction without fonts/snapshots/
-draft writes. Without cues it is explicitly `planOnly`: no audio extraction,
-ASR, model calls, or side effects. It does not claim to validate captions that
-have not been generated.
+`tools/caption_engine` is a small copy of another caption engine, with its license. `provenance.json`
+has the hash of every file. After a change in there, write the new hash and run the caption tests.

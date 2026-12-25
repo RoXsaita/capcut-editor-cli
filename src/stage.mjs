@@ -38,8 +38,7 @@ const posix = rel => rel.split(path.sep).join('/');
 
 /** Never copied, compared or swapped: capcutctl's own bookkeeping and in-flight temp files. */
 function skipped(rel) {
-  return rel === '.capcutctl/history' || rel.startsWith('.capcutctl/history/')
-    || rel.startsWith('.capcutctl/write.lock')
+  return rel === '.capcutctl/history' || rel.startsWith('.capcutctl/history/') || rel.startsWith('.capcutctl/write.lock')
     || rel === posix(STAGE_MARKER) || rel === posix(STAGE_OF)
     || /\.capcutctl-[^/]*\.tmp$/.test(rel) || /\.capcutctl-staged$/.test(rel);
 }
@@ -58,6 +57,10 @@ export function listFiles(dir) {
   return out.sort();
 }
 
+/** The caption words: a stage has none, the file in the project serves both. A variant is a project of its own and has a copy. */
+const isCaptionFile = rel => rel === '.capcutctl/captions.json';
+const stagedFiles = dir => listFiles(dir).filter(rel => !isCaptionFile(rel));
+
 /** Bytes for anything small; size + whole-second mtime for media, which capcutctl never edits in place. */
 function fingerprint(file) {
   const stat = fs.statSync(file);
@@ -66,7 +69,7 @@ function fingerprint(file) {
 }
 
 function fingerprints(dir) {
-  return Object.fromEntries(listFiles(dir).map(rel => [rel, fingerprint(path.join(dir, rel))]));
+  return Object.fromEntries(stagedFiles(dir).map(rel => [rel, fingerprint(path.join(dir, rel))]));
 }
 
 const sameMap = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -118,7 +121,8 @@ function readMarker(liveDir) {
  */
 export function copyDraftTree(from, to, { extraSkip = null } = {}) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
-  copyTree(from, to, { preserveTimestamps: true, filter: rel => !skipped(rel) && !(extraSkip && extraSkip(rel)) });
+  // From the real folder: of a draft that is a link, the copy would be a link to the live project.
+  copyTree(fs.realpathSync(from), to, { preserveTimestamps: true, filter: rel => !skipped(rel) && !(extraSkip && extraSkip(rel)) });
 }
 
 /**
@@ -163,7 +167,7 @@ export function startStage(liveDir, { root = stageRoot(), repair = true } = {}) 
   for (let attempt = 0; attempt < COPY_ATTEMPTS && !base; attempt++) {
     fs.rmSync(stage, { recursive: true, force: true });
     const before = fingerprints(liveDir);
-    copyDraftTree(liveDir, stage);
+    copyDraftTree(liveDir, stage, { extraSkip: isCaptionFile });
     const after = fingerprints(liveDir);
     if (sameMap(before, after) && sameMap(before, fingerprints(stage))) base = before;
   }
@@ -197,8 +201,8 @@ export function stagePlan(liveDir) {
   liveDir = path.resolve(liveDir);
   const marker = readMarker(liveDir);
   const { stage, base } = marker;
-  const stageFiles = new Set(listFiles(stage));
-  const liveFiles = new Set(listFiles(liveDir));
+  const stageFiles = new Set(stagedFiles(stage));
+  const liveFiles = new Set(stagedFiles(liveDir));
   const changed = [], added = [], removed = [];
   for (const rel of stageFiles) {
     if (!(rel in base)) added.push(rel);

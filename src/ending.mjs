@@ -7,7 +7,7 @@ import {
   CapcutError, allSegments, applySpec, assertCapcutClosed, loadProject, managedFile, preservedRange,
   principalEndUs, requireBinary, resolveMediaPath,
 } from './core.mjs';
-import { loadProfile, profileLayers, userDir } from './profile.mjs';
+import { besideProfile, loadProfile, profileLayers, userDir } from './profile.mjs';
 import { FOLLOW_ENDING_ID, isFollowEnding } from './mograph-place.mjs';
 import { probeScene, renderScene, sceneFingerprint } from './mograph-scene.mjs';
 import { principalTrack } from './polish.mjs';
@@ -133,7 +133,7 @@ export function endingInput({ frame, profileFile = null, noSfx = false, copy = {
   const picture = key => {
     if (config[key] === undefined) return {};
     if (typeof config[key] !== 'string' || !config[key].trim()) fail('ENDING_PROFILE', `ending.${key} must be a PNG or JPEG path.`);
-    const pictureFile = path.resolve(userDir(), expandHome(config[key]));
+    const pictureFile = besideProfile(config[key]);
     try { return { [`${key}Data`]: uri(fs.readFileSync(pictureFile), key) }; } catch (error) {
       if (error.code === 'ENDING_FRAME') throw error;
       fail('ENDING_FRAME', `could not read ending ${key} ${pictureFile}: ${error.message}`);

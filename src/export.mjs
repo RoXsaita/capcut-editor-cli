@@ -52,7 +52,9 @@ function assertWhole(file) {
   try {
     while (at < size) {
       fs.readSync(film, head.fill(0), 0, 16, at);
-      const said = head.readUInt32BE(0), length = said === 1 ? Number(head.readBigUInt64BE(8)) : said || size - at;        // 0 = to the end
+      const said = head.readUInt32BE(0), pictures = head.toString('latin1', 4, 8) === 'mdat';
+      // 0 = to the end of the file. The part with the index has it too, while it is written.
+      const length = said === 1 ? Number(head.readBigUInt64BE(8)) : said || (pictures ? size - at : 0);
       if (length < 8) break;
       at += length;
     }
@@ -97,20 +99,20 @@ export async function waitForStagedExport(staged, expected, {
   now = awakeNow, timeoutMs = 600000, startMs = 90000, intervalMs = 250, alive = () => true, look = lookAtCapcut,
 } = {}) {
   const began = now();
-  let priorSize = -1, stable = 0, came = false;
+  let priorSize = -1, stable = 0, came = false, why = '';
   while (now() - began < (came ? timeoutMs : startMs)) {
     await sleep(intervalMs);
     const running = alive(), bytes = size(staged);
     came ||= bytes > 0;
     stable = bytes > 0 && bytes === priorSize ? stable + 1 : 0; priorSize = bytes;
     let probed = null;
-    if (stable >= 2) try { probed = await probe(staged); } catch { /* not whole yet */ }
+    if (stable >= 2) try { probed = await probe(staged); } catch (error) { why = ` (${error.message.trim()})`; }        // not whole yet
     if (probed) { checkExport(probed, expected, staged); return probed; }
     if (!running && (!bytes || stable >= 2)) stop('EXPORT_APP_CLOSED', 'CapCut closed before it had written the whole video. Export again.', { staged, expected });
   }
   const { shows, screen } = await look();
   if (!came) stop('EXPORT_NO_FILE', `CapCut wrote no video within ${Math.round(startMs / 1000)} s. ${shows}. Export again. If it says this twice, open the project in CapCut and export it once by hand.`, { staged, expected, screen });
-  return stop('EXPORT_TIMEOUT', `CapCut had not finished the video after ${Math.round(timeoutMs / 60000)} minutes. ${shows}. An existing output is untouched. Export again.`, { staged, expected, screen });
+  return stop('EXPORT_TIMEOUT', `CapCut had not finished the video after ${Math.round(timeoutMs / 60000)} minutes${why}. ${shows}. An existing output is untouched. Export again.`, { staged, expected, screen });
 }
 
 /**

@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { applySpec, readJson } from '../src/core.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { normalizePlan, runBuild } from '../src/build.mjs';
-import { clipBox, placementFor, safeZoneAdvice, safeZoneViolations } from '../src/mograph-geometry.mjs';
+import { clipBox, placementFor, safeZoneAdvice, safeZoneText, safeZoneViolations } from '../src/mograph-geometry.mjs';
 import { anchoredStart, liveMographStart, opMographPlace } from '../src/mograph-place.mjs';
 import { opRipple } from '../src/ripple.mjs';
 import { loadProfile } from '../src/profile.mjs';
@@ -130,20 +130,20 @@ test('webm is refused for placement', () => {
 
 test('safeZoneAdvice gives the overlap in px and the smallest move that clears every zone', () => {
   const box = { x: 100, y: 100, w: 600, h: 200 };
-  const advice = safeZoneAdvice(box);
+  const advice = safeZoneAdvice(box, undefined, [410, 180.4]);
   assert.deepEqual(advice.hits.map(h => h.name), ['top-bar']);
   const top = advice.hits[0];
   assert.equal(top.overlapY, 190, 'y 100–300 against a 290 px top bar');
   assert.equal(top.overlapX, 600);
   assert.deepEqual(top.zone, { x: 0, y: 0, w: 1080, h: 290 });
-  assert.ok(advice.suggestCenter, 'a single move clears it');
-  const [cx, cy] = advice.suggestCenter;
-  const moved = { x: cx - box.w / 2, y: cy - box.h / 2, w: box.w, h: box.h };
-  assert.deepEqual(safeZoneViolations(moved), [], `the suggested centre ${advice.suggestCenter} is clear`);
-  assert.equal(advice.shift.y, 190, 'down by exactly the overlap');
+  assert.deepEqual(advice.shift, { x: 0, y: 190 }, 'down by exactly the overlap');
+  assert.deepEqual(safeZoneViolations({ ...box, y: box.y + advice.shift.y }), []);
+  assert.deepEqual(advice.suggestCenter, [410, 371], 'from where the graphic stands, never a part of a pixel short');
+  assert.match(safeZoneText(box, advice), /try params\.center \[410, 371\]$/);
+  assert.match(safeZoneText(box, safeZoneAdvice(box)), /move it by \[0, 190\]$/, 'a graphic that has no centre');
   // Nothing to move inside the safe band; nothing a single move can fix for the whole canvas.
   assert.deepEqual(safeZoneAdvice({ x: 100, y: 1180, w: 600, h: 200 }).hits, []);
-  assert.equal(safeZoneAdvice({ x: 0, y: 0, w: 1080, h: 1920 }).suggestCenter, null);
+  assert.match(safeZoneText(box, safeZoneAdvice({ x: 0, y: 0, w: 1080, h: 1920 })), /no single move clears it: make it smaller$/);
 });
 
 test('liveMographStart reads where a graphic sits now; anchoredStart leads a template, not a scene', () => {

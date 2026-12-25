@@ -15,11 +15,12 @@ export function safeZoneViolations(box, profile = loadProfile(), { slack = 0 } =
 
 /**
  * The numbers behind a safe-zone refusal: every zone the box intersects with its overlap in
- * px, and `suggestCenter` — the centre of the box after the smallest single horizontal or
- * vertical shift that clears every zone and stays on the canvas (null when none does). The
- * box is centred on the graphic, so that centre is the params.center to try.
+ * px, and the smallest single horizontal or vertical `shift` that clears every zone and stays
+ * on the canvas (null when none does). `suggestCenter` is the params.center that makes this move:
+ * `center` is where the graphic stands now. The box is no help for it: shadows, a tag and the
+ * way in make it larger on one side.
  */
-export function safeZoneAdvice(box, profile = loadProfile()) {
+export function safeZoneAdvice(box, profile = loadProfile(), center = null) {
   const zones = profile.safeZones?.forbidden || [];
   const canvas = profile.canvas || { width: 1080, height: 1920 };
   const found = zones.filter(z => hits(box, z)).map(z => ({
@@ -39,18 +40,17 @@ export function safeZoneAdvice(box, profile = loadProfile()) {
     if (zones.some(z => hits(moved, z))) continue;
     if (!best || Math.abs(shift.x) + Math.abs(shift.y) < Math.abs(best.x) + Math.abs(best.y)) best = shift;
   }
-  return {
-    hits: found,
-    shift: best,
-    suggestCenter: best ? [Math.round(box.x + best.x + box.w / 2), Math.round(box.y + best.y + box.h / 2)] : null,
-  };
+  const moved = (at, by) => (by < 0 ? Math.floor : by > 0 ? Math.ceil : Math.round)(at + by);
+  return { hits: found, shift: best, suggestCenter: best && center ? [moved(center[0], best.x), moved(center[1], best.y)] : null };
 }
 
-/** One line for a MOGRAPH_SAFE_ZONE message: the box, each overlap and the centre to try. */
+/** One line for a MOGRAPH_SAFE_ZONE message: the box, each overlap and the move that clears it. */
 export function safeZoneText(box, advice) {
+  const { shift, suggestCenter } = advice;
   const where = advice.hits.map(h => `${h.name} [${h.zone.x},${h.zone.y} ${h.zone.w}×${h.zone.h}] by ${h.overlapX}×${h.overlapY}px`);
   return `box [${box.x},${box.y} ${box.w}×${box.h}] overlaps ${where.join(', ')}; `
-    + (advice.suggestCenter ? `try params.center [${advice.suggestCenter.join(', ')}]` : 'no single move clears it: make it smaller');
+    + (suggestCenter ? `try params.center [${suggestCenter.join(', ')}]`
+      : shift ? `move it by [${shift.x}, ${shift.y}]` : 'no single move clears it: make it smaller');
 }
 
 /** CapCut clip geometry for a canvas-pixel box: media is fitted to the canvas at scale 1. */

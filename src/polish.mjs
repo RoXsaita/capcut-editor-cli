@@ -129,13 +129,16 @@ export function faceClips(doc, principal, videos = videosById(doc), { everyTake 
 }
 
 /**
- * The track of the talking head, or null. principalTrack wants one without gaps; an edit in the style of a film takes the
- * face away under full-frame scenes. Then the clips that are named as a face tell which track it is.
+ * The track of the talking head, or null. principalTrack wants one without gaps, and of two it takes the upper one: an
+ * edit in the style of a film takes the face away under full-frame scenes, and a recording can run for the whole video.
+ * Then the clips that are named as a face tell which track it is, when they are there for half as long as the main track.
+ * A name is only a hint: with "living-room.mp4" under a face that speaks, the main track stays.
  */
 export function talkingTrack(doc) {
   const videos = videosById(doc), principal = optionalPrincipal(doc, null);
-  if (principal && [...faceClips(doc, principal, videos)].some(s => clipOpacity(s, principal.track) > 0)) return principal;
-  let best = null, most = 0;
+  const own = principal ? [...faceClips(doc, principal, videos)].filter(s => clipOpacity(s, principal.track) > 0) : [];
+  if (own.some(s => isNamedFace(s, videos) || Number(s.volume ?? 1) > 0)) return principal;
+  let best = null, most = own.length ? principal.span * 5e5 : 0;
   for (const [index, track] of doc.tracks.entries()) {
     if (track.type !== 'video') continue;
     const seconds = (track.segments || []).filter(s => isNamedFace(s, videos) && !isLayoutOrPlate(doc, s, videos)
@@ -602,9 +605,11 @@ export function principalTrack(doc, explicit = null) {
       heard: segs.some(s => (s.volume ?? 1) > 0 && videos.get(s.material_id)?.has_audio !== false) });
   }
   if (!candidates.length) {
-    throw new CapcutError(
-      'no principal track: no video track is gapless from t=0 (the talking head). '
-      + 'Transitions must ride one continuous track or CapCut drops them on load. Pass --track N to override.',
+    const empty = !doc.tracks.some(t => t.type === 'video' && (t.segments || []).length);
+    throw new CapcutError(empty
+      ? 'no principal track: this project has no video yet. `capcutctl cut VIDEO --keep IDS --project NEW_NAME` makes a project from a talking head.'
+      : 'no principal track: no video track is gapless from t=0 (the talking head). '
+        + 'Transitions must ride one continuous track or CapCut drops them on load. Pass --track N to override.',
       { code: 'NO_PRINCIPAL_TRACK', exitCode: 2 });
   }
   const usable = candidates.filter(c => c.shown || (c.heard && !candidates.some(o => o.shown && o.heard)));

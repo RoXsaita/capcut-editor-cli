@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { opScaleKeyframe } from '../src/add.mjs';
-import { applyFreeCurve, FREE_CURVE_HANDLES, freeCurveControls } from '../src/easing.mjs';
+import { applyFreeCurve, FREE_CURVE_HANDLES, freeCurveControls, keyframeValue } from '../src/easing.mjs';
 import { opPunch } from '../src/punch.mjs';
 
 const U = x => Math.round(x * 1e6);
@@ -81,6 +81,23 @@ test('--focus eases PositionX/Y with scale by default; --no-ease returns both to
   const scale2 = s2.common_keyframes.find(k => k.property_type === 'KFTypeScaleX').keyframe_list;
   assert.ok(pos2.every(k => k.curveType === 'Line'));
   assert.ok(scale2.every(k => k.curveType === 'Line'));
+});
+
+test('a picture that fills the frame covers it on every frame of a move', () => {
+  const W = 1080, H = 1920;
+  for (const move of [{ to: 1.08, hold: 0.8 }, { focus: [80, 140, 540, 960], hold: 0.8 }, { from: 1.2, to: 1, hold: 0 }]) {
+    const s = { ...clip('face'), source_timerange: { start: 0, duration: U(10) }, clip: { scale: { x: 1, y: 1 }, transform: { x: 0, y: 0 }, alpha: 1 } };
+    const d = { ...doc(s), materials: { videos: [{ id: 'video', width: W, height: H }], common_mask: [] } };
+    opScaleKeyframe(d, { selector: { id: s.id }, at: 2, ramp: 0.4, ...move });
+    const at = (property, t, rest) => keyframeValue(s.common_keyframes.find(k => k.property_type === property)?.keyframe_list, t, rest);
+    let most = 0;
+    for (let t = U(2); t <= U(5); t += U(1 / 30)) {
+      const scale = at('KFTypeScaleX', t), x = at('KFTypePositionX', t, 0), y = at('KFTypePositionY', t, 0);
+      assert.ok(scale >= 1 + Math.max(Math.abs(x), Math.abs(y)) - 1e-6, `${JSON.stringify(move)}: a black edge at ${t / 1e6}s (scale ${scale})`);
+      most = Math.max(most, scale);
+    }
+    if (move.to === 1.08) assert.ok(most > 1.081, 'the push itself still runs a little past its end');
+  }
 });
 
 test('applyFreeCurve matches freeCurveControls on neighbouring legs', () => {

@@ -15,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from aroll import (
     AROLL_INDEX_VERSION,
+    _shell_command,
+    capcutctl_cmd,
     cmd_cut,
     cmd_index,
     first_word_in,
@@ -80,6 +82,31 @@ class ArollCacheFindingsTest(unittest.TestCase):
                 self.assertEqual(transcribe(str(media), "en", "tiny", tmp)["language"], "en")
             self.assertEqual(calls, ["ar", "en"])
             self.assertEqual(list(Path(tmp).glob(".audio-index-*")), [])
+
+    def test_the_speech_program_is_found_without_the_path_and_its_absence_is_one_sentence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "take.mp4"
+            media.write_bytes(b"source")
+            home = {"HOME": tmp, "PATH": "/usr/bin:/bin"}
+            with patch.dict(os.environ, home), patch.dict(sys.modules, {"whisper": None}):
+                with self.assertRaisesRegex(SystemExit, "^cut needs a speech model on this computer.*uv tool install mlx-whisper.*--model small"):
+                    transcribe(str(media), "ar", "org/model", cache_dir=tmp)
+                # `uv tool install` puts it here, and a new Mac has no such folder on its PATH.
+                program = Path(tmp) / ".local/bin/mlx_whisper"
+                program.parent.mkdir(parents=True)
+                program.write_text("""#!/bin/sh
+while [ "$1" != --output-dir ]; do shift; done
+echo '{"segments": [], "from": "uv"}' > "$2/out.json"
+""")
+                program.chmod(0o755)
+                self.assertEqual(transcribe(str(media), "ar", "org/model", cache_dir=tmp)["from"], "uv")
+            with patch.dict(os.environ, {**home, "HOME": str(Path(tmp) / "nobody")}), patch.dict(sys.modules, {"whisper": SimpleNamespace()}):
+                with self.assertRaisesRegex(SystemExit, "org/other needs mlx_whisper.*--model small"):
+                    transcribe(str(media), "ar", "org/other", cache_dir=tmp)
+
+    def test_a_printed_command_has_no_path_of_the_tool_in_it(self):
+        with patch.dict(os.environ, {"CAPCUTCTL_NODE": "/opt/node", "CAPCUTCTL_BIN": "/opt/cli/bin/capcutctl.mjs"}):
+            self.assertEqual(_shell_command(capcutctl_cmd("new", "--project", "My Edit")), "capcutctl new --project 'My Edit'")
 
     def test_same_path_same_size_fast_overwrite_invalidates_aroll_index(self):
         with tempfile.TemporaryDirectory() as tmp:

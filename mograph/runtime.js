@@ -258,8 +258,9 @@
   /**
    * Position an absolutely positioned element (its current size) at the layout centre. A
    * default placement is clamped into the safe rectangle; an explicit params.center is honoured.
-   * Returns the element's final canvas rect.
+   * Returns the element's final canvas rect; ready() reports its centre, the params.center it stands at.
    */
+  let placedAt = null;
   function place(el, lay) {
     const r = el.getBoundingClientRect();
     let left = lay.center[0] - r.width / 2, top = lay.center[1] - r.height / 2;
@@ -270,6 +271,7 @@
     }
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
+    placedAt = [left + r.width / 2, top + r.height / 2];
     return { x: left, y: top, w: r.width, h: r.height };
   }
   /** Font size (px) that fits `el` into maxW×maxH, from `base` down to `min`. Sets it and returns it. */
@@ -414,7 +416,7 @@
             still: spec.still ? spec.still(params, tokens, MG) : duration * 0.6,
             sfx: spec.sfx === undefined ? null : spec.sfx, motion: spec.motion || 'rich',
             pad: spec.pad == null ? 24 : spec.pad, family, sample,
-            words: root.querySelectorAll('.mg-word').length,
+            words: root.querySelectorAll('.mg-word').length, center: placedAt,
           };
         })(),
         /**

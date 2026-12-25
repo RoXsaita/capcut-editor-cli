@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { applySpec, contentEndUs, loadWorkingDoc, readJson, stableJson } from '../src/core.mjs';
 import { foldBuildStages, gateReport } from '../src/gate.mjs';
 import { planEnding } from '../src/ending.mjs';
-import { normalizePlan, runBuild } from '../src/build.mjs';
+import { normalizePlan, runBuild, stageText } from '../src/build.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
 import { capcutResave } from './helpers/capcut-resave.mjs';
 
@@ -125,6 +125,7 @@ test('logos:false removes the earlier pop, its sound and their materials; the en
 
   const result = await runBuild(dir, quiet({ logos: false, endcard: {} }), RUN);
   assert.deepEqual(result.stages.graphics.cleared, ['clearLogos']);
+  assert.match(stageText(result.stages), /^ {2}logos {5}old ones taken out\n {2}endcard {3}\d+\.\d\d ".+"$/, 'one line per stage that did something');
   assert.equal(count(dir, 'sig:logo'), 0);
   assert.equal(count(dir, 'sig:sfx:logo'), 0);
   assert.ok(!docOf(dir).tracks.some(t => /^sig-logo/.test(t.name || '')), 'no empty sig-logo track left');
@@ -140,6 +141,7 @@ test('logos:false with no pop to clear writes nothing: the clear-only pass is a 
   for (const options of [RUN, { ...RUN, force: true }]) {
     const result = await runBuild(dir, quiet(), options);
     assert.deepEqual(result.stages.graphics.cleared, ['clearLogos']);
+    assert.equal(stageText(result.stages), '', 'nothing was taken out, so nothing is said');
     assert.equal(result.stages.graphics.result.committed, false, 'no transaction write');
     assert.equal(fs.readFileSync(path.join(dir, 'draft_info.json'), 'utf8'), bytes, 'the draft is byte-identical');
   }
@@ -275,6 +277,12 @@ test('a loudness refusal falls back and FAILs the gate; any other sound error pr
 
 // ---- seams ----------------------------------------------------------------------------------------
 
+test('a build that places no seams says why', async () => {
+  const { stages } = await runBuild(buildProject(), quiet({ sound: { seams: true } }), RUN);
+  assert.equal(stages.seams.skipped, 'first picture is not proof; fix the opening, then rebuild');
+  assert.equal(stageText(stages), `  seams     not placed: ${stages.seams.skipped}`);
+});
+
 test('seams:false takes back the transitions and cues an earlier build placed, and only those', async () => {
   const dir = buildProject();
   const broll = path.join(path.dirname(dir), 'screen.mp4');
@@ -359,4 +367,32 @@ test('edit.json "pauses" reach the build gate, and declaring one does not rebuil
   const fresh = await runBuild(dir, quiet({ pauses: [4.1] }), { ...RUN, force: true });
   assert.equal(seam(fresh).ok, true, 'and the full build gate sees it too');
   assert.deepEqual(recorded(), [4.1]);
+});
+
+test('the text of a build says what each stage placed and when, and which sounds are not on this Mac', () => {
+  const report = (...operations) => ({ validation: [], result: [{ group: 'root', operations }, { group: 'timeline:T', operations }] });
+  const placed = { op: 'mograph.place', unavailableSfx: ['Pop', 'Click'] };
+  assert.equal(stageText({
+    repaired: { merged: 4, restored: 0 },
+    shots: { applied: 3 },
+    picture: report({ op: 'layout.broll' }, { op: 'layout.circle' }, { op: 'zoom.stress', punches: [{ word: 'here', at: 4.066 }] }),
+    graphics: { planned: [{ id: 'hook', template: 'slab-super', at: 0.2 }, { id: 'open', scene: 'reveal', at: 12 }],
+      result: report(placed, placed, { op: 'signature', logos: [{ brand: 'one', at: 3 }, { brand: 'two', at: 99, skipped: 'past-end' }], endcard: { text: 'Guide', at: 40 } }) },
+    ending: { at: 42, end: 45, captured: { approximate: ['mask'], onTop: ['text sig:endcard'] } },
+    music: { file: '/a/b/bed.wav' },
+    sound: report({ op: 'polish', transitions: 1, sfx: 2, removedTransitions: 0 }, { op: 'loudness', beforeMix: { lufs: -12, truePeak: 3 }, afterMix: { lufs: -14.9, truePeak: -1.2 },
+      peakLimit: { steps: [{ stage: 'around-voice', gainDb: -3.7 }, { stage: 'around-voice', gainDb: -1.2 }, { stage: 'whole-mix', gainDb: -0.7 }] } }),
+  }), `  repaired  merged 4
+  shots     3 placed
+  layouts   2 changes
+  zooms     4.07 "here"
+  graphics  0.20 hook (slab-super), 12.00 open (reveal)
+  logos     3.00 one, 99.00 two not placed: past-end
+  endcard   40.00 "Guide"
+  ending    42.00 to 45.00, its first frame is not exact: mask, cut away where it starts: text sig:endcard
+  music     bed.wav
+  seams     1 transition, 2 sounds
+  loudness  -12 to -14.9 LUFS, true peak -1.2 dB, lowered for the peak: around-voice -4.9 dB, whole-mix -0.7 dB
+  missing   CapCut has not downloaded Pop; Click. For a sound use your own: capcutctl sfx --file SOUND.wav --cues TIMES`);
+  assert.equal(stageText({ music: { error: 'no brief', wouldGenerate: true } }), '  music     no brief');
 });

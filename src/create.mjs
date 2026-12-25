@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import {
   CapcutError, DEFAULT_ROOT, LIVE_FILE_NAMES, PRESET_PARK_GAP_US, activeStage, assertCapcutClosed,
-  clone, copyTree, listProjects, loadPreset, readJson, resolveProject, shq, stableJson, uuid, localizeMedia,
+  clone, copyTree, loadPreset, readJson, resolveProject, shq, stableJson, uuid, localizeMedia,
   requireBinary, withProjectLock
 } from './core.mjs';
 import { STATE_DIR } from './native.mjs';
@@ -122,9 +122,8 @@ export function probeMedia(file) {
 /**
  * Materialise the bundled skeleton as a throwaway template directory.
  *
- * `--blank` is the documented route for someone building their own style, but it still cloned
- * `Preset 3` for the document SHAPE — so on a machine with no drafts it could not run at all,
- * which is every fresh install. `presets/blank-draft.json` is that shape: a real CapCut draft
+ * A Mac without a draft called `Preset 3` has nothing to copy the document SHAPE from, which is
+ * every fresh install. `presets/blank-draft.json` is that shape: a real CapCut draft
  * with its identity, media, materials and segments removed and only the track shells and
  * CapCut-owned defaults left. Nothing is invented here either — it was harvested, then
  * stripped.
@@ -152,7 +151,10 @@ function materialiseBlankTemplate() {
   return dir;
 }
 
-function pickTemplate(root, from, { blank = false } = {}) {
+const emptied = ({ noPreset }) => noPreset ? `none: no draft called "${DEFAULT_TEMPLATE}" here, so it starts from an empty timeline` : 'none (--blank)';
+
+/** The draft to copy: --from, else the user's own preset draft, else null. */
+function pickTemplate(root, from) {
   if (from) {
     // The live folder, never its stage: the copy is registered and has to stand on its own.
     const source = resolveProject(from, root, { live: true });
@@ -163,13 +165,7 @@ function pickTemplate(root, from, { blank = false } = {}) {
     return source;
   }
   const dir = path.join(root, DEFAULT_TEMPLATE);
-  if (fs.existsSync(path.join(dir, 'draft_info.json'))) return dir;
-  if (blank) return materialiseBlankTemplate();
-  const names = listProjects(root).map(p => p.name || p).slice(0, 8);
-  throw new CapcutError(
-    `Template "${DEFAULT_TEMPLATE}" not found in ${root}. Pass --from NAME of a draft you already have, or --blank for an empty timeline. Available: ${names.join(', ') || '(none)'}`,
-    { code: 'NO_TEMPLATE', exitCode: 2 }
-  );
+  return fs.existsSync(path.join(dir, 'draft_info.json')) ? dir : null;
 }
 
 /** The preset, file by file (cloned where big), without its mask cache or capcutctl state. */
@@ -417,7 +413,8 @@ export function createProject(name, options = {}) {
   if (fs.existsSync(projectDir)) {
     throw new CapcutError(`${projectDir} already exists. Pick another name or delete it first.`, { code: 'PROJECT_EXISTS', exitCode: 2 });
   }
-  const templateDir = pickTemplate(root, options.from, { blank: Boolean(options.blank) });
+  const preset = pickTemplate(root, options.from), templateDir = preset || materialiseBlankTemplate();
+  if (!preset && !options.blank) options = { ...options, blank: true, noPreset: true };
 
   let probe = null;
   let origin = null;
@@ -467,7 +464,7 @@ export function createProject(name, options = {}) {
   if (options.dryRun) {
     return {
       project: projectDir, template: templateDir, media: options.media || null, created: false, dryRun: true,
-      blank: Boolean(options.blank), canvas, fps,
+      blank: Boolean(options.blank), canvas, fps, ...(options.blank ? { carriedOver: emptied(options) } : {}),
       scenes: scenes.map(s => ({ start: s.start / 1e6, end: (s.start + s.duration) / 1e6, source: s.source / 1e6 }))
     };
   }
@@ -614,7 +611,7 @@ function finishCreate(projectDir, { name, root, templateDir, options, probe, sce
     media: options.media || null,
     contentTrack,
     scenes: scenes.map(s => ({ start: s.start / 1e6, end: (s.start + s.duration) / 1e6, source: s.source / 1e6 })),
-    carriedOver: options.blank ? 'none (--blank)' : `preset content shifted by ${(shifted / 1e6).toFixed(3)}s`,
+    carriedOver: options.blank ? emptied(options) : `preset content shifted by ${(shifted / 1e6).toFixed(3)}s`,
     duration: durationUs / 1e6,
     canvas: canvas || null,
     fps: fps || null,

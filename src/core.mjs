@@ -34,7 +34,7 @@ import { opMographPlace, opMographPrune, isFollowEnding } from './mograph-place.
 import { opAnimation } from './animations.mjs';
 import { opVariantHook } from './variant.mjs';
 import { isPreframed } from './origin.mjs';
-import { profileValue as readProfileValue, userDir } from './profile.mjs';
+import { besideProfile, profileValue as readProfileValue, userDir } from './profile.mjs';
 import { preflightPython } from './python.mjs';
 import { runningExport } from './export-guard.mjs';
 import { LEDGER_RELATIVE, clampOverruns, nextLedger, readLedgerFile, readMetaRecord, restoreMeta } from './repair.mjs';
@@ -355,9 +355,10 @@ function preflightAssetPath(layouts, basename) {
 }
 
 function preflightWhisper({ binaryCheck, commandRunner, interpreter = null }) {
-  const mlxOnPath = binaryCheck('mlx_whisper');
-  const mlx = mlxOnPath
-    ? commandRunner('mlx_whisper', ['--help'])
+  // `uv tool install` writes to ~/.local/bin, which a new Mac does not have on its PATH. `cut` looks there too.
+  const program = ['mlx_whisper', path.join(os.homedir(), '.local', 'bin', 'mlx_whisper')].find(name => binaryCheck(name));
+  const mlx = program
+    ? commandRunner(program, ['--help'])
     : { ok: false, detail: 'mlx_whisper is not on PATH' };
   // Ask the interpreter `cut` will actually spawn. Importing whisper under a different
   // python3 is how "transcription is ready" and "No module named 'whisper'" coexist.
@@ -376,7 +377,7 @@ function preflightWhisper({ binaryCheck, commandRunner, interpreter = null }) {
     detail = 'openai-whisper is importable; use a supported local/official --model because the default MLX model is unavailable';
   } else {
     // For a program or a module that is not there, "not installed" says it all. Any other failure keeps its message.
-    const broken = [mlxOnPath && `mlx_whisper: ${mlx.detail}`,
+    const broken = [program && `mlx_whisper: ${mlx.detail}`,
       !/No module named 'whisper'/.test(whisper.detail) && `openai-whisper: ${whisper.detail}`].filter(Boolean);
     detail = `${broken.join('; ') || 'not installed'} (\`cut\` needs it; \`captions\` from sound has its own row above)`;
   }
@@ -1090,6 +1091,24 @@ function refuseLinks(projectDir, relative) {
   }
 }
 
+/**
+ * Room for a clip among the others on its track, in microseconds. Times typed as seconds miss a
+ * neighbour by a microsecond, so less than half a frame is no overlap: that edge moves to the
+ * neighbour. `hit` is the clip that is really in the way.
+ */
+export function placeBetween(segments, start, duration, { fps = 30, except = null } = {}) {
+  const sliver = Math.min(5e5 / (fps > 0 ? fps : 30), duration / 2);
+  let end = start + duration;
+  for (const segment of segments || []) {
+    const t = segment.target_timerange, from = t?.start, to = t?.start + t?.duration;
+    if (!t || segment.id === except || start >= to || from >= end) continue;
+    if (to - start < sliver) start = to;
+    else if (end - from < sliver) end = from;
+    else return { start, duration: end - start, hit: segment };
+  }
+  return { start, duration: end - start, hit: null };
+}
+
 export const STAGE_MARKER = path.join('.capcutctl', 'stage.json');
 export const STAGE_OF = path.join('.capcutctl', 'stage-of.json');
 
@@ -1479,11 +1498,11 @@ export function validateDocument(doc, {
     if (source && Number.isFinite(material?.duration) && source.start + source.duration > material.duration + 1) {
       issues.push(issue('error', 'SOURCE_AFTER_END', `Segment ${segment.id} exceeds source material duration.`, { file, id: segment.id, materialId: segment.material_id }));
     }
-    // source = target × speed. 1ms of slack: CapCut's own rounding drifts a microsecond
-    // or two, which is not a ramp bug. A 10% miss is.
+    // source = target × speed, to one frame: CapCut puts the end of a clip on a frame and leaves the
+    // source as long as the file is. On 200 real projects 4,953 clips are inside that frame, 7 outside.
     if (source && target && Number.isFinite(segment.speed) && segment.speed > 0 && target.duration > 0) {
       const expected = target.duration * segment.speed;
-      if (Math.abs(source.duration - expected) > 1000) {
+      if (Math.abs(source.duration - expected) > frameUs + 1) {
         issues.push(issue('warning', 'SPEED_INVARIANT',
           `${segment.id}: source ${source.duration}us ≠ target ${target.duration}us × speed ${segment.speed}.`,
           { file, id: segment.id }));
@@ -1651,7 +1670,7 @@ export function preflightBackground({
   if (!plate) {
     row('background plate', true, 'no brand.background.plate in the profile: the room is left as shot');
   } else {
-    const file = expandHome(String(plate));
+    const file = besideProfile(plate);
     if (!exists(file)) {
       row('background plate', false, `brand.background.plate does not exist: ${file}`,
         'point brand.background.plate at the clear room image, or remove it to leave the room as shot');
@@ -1665,7 +1684,7 @@ export function preflightBackground({
 
   const pipeline = value('pipeline');
   if (pipeline) {
-    const file = expandHome(String(pipeline));
+    const file = besideProfile(pipeline);
     row('background pipeline', exists(file), exists(file) ? file : `brand.background.pipeline does not exist: ${file}`,
       exists(file) ? null : 'restore the background pipeline, or remove brand.background.pipeline from the profile');
   }
@@ -1696,7 +1715,7 @@ export function preflightBackground({
     exists(python) ? null : 'point brand.background.python at the pipeline interpreter');
   }
 
-  const weights = listOf(value('weights')).map(expandHome);
+  const weights = listOf(value('weights')).map(besideProfile);
   if (weights.length) {
     const missing = weights.filter(file => !exists(file));
     row('background pipeline weights', !missing.length,
@@ -2043,7 +2062,8 @@ export function doctor(projectDir, { checkFiles = true, duplicateBaseline = null
       let mirrorHash;
       try { mirrorHash = sha256(fs.readFileSync(mirror)); readJson(mirror); }
       catch (error) { issues.push(issue('error', 'INVALID_MIRROR', error.message, { file: mirror, group: group.name })); continue; }
-      if (mirrorHash !== canonicalHash) issues.push(issue('warning', 'MIRROR_DRIFT', `Mirror differs from canonical: ${mirror}`, { file: mirror, group: group.name }));
+      // CapCut keeps the save before the last one in .bak, so after every save of its own that one differs.
+      if (mirrorHash !== canonicalHash && !mirror.endsWith('.bak')) issues.push(issue('warning', 'MIRROR_DRIFT', `Mirror differs from canonical: ${mirror}`, { file: mirror, group: group.name }));
     }
   }
   if (state.groups.length > 1) {

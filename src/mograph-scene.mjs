@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { CapcutError, requireBinary } from './core.mjs';
 import { PREMULTIPLY_FILTER, PRORES_ALPHA_ARGS } from './alpha.mjs';
 import { loadProfile } from './profile.mjs';
-import { FONT_DIR, MOGRAPH_DIR, launch, loadPlaywright, offlineContext, pngPipeEncoder, transparentPage, writeAtomic } from './mograph.mjs';
+import { FONT_DIR, MOGRAPH_DIR, encodeFrames, launch, loadPlaywright, offlineContext, transparentPage, writeAtomic } from './mograph.mjs';
 
 export const SCENE_DIR = path.join(MOGRAPH_DIR, 'scenes');
 export const SCENE_FORMATS = Object.freeze(['prores', 'mp4']);
@@ -144,10 +144,6 @@ function encoderArgs(format, fps, out) {
   return [...input, '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-profile:v', 'high', out];
 }
 
-function spawnEncoder(format, fps, out) {
-  return pngPipeEncoder(encoderArgs(format, fps, out), out, 'SCENE_ENCODE');
-}
-
 /**
  * Render a scene. Returns { scene, file, format, meta, frames, fingerprint, unsafe }.
  * `out` is the path without extension. Refuses unsafe readable text unless allowUnsafe.
@@ -186,14 +182,15 @@ export async function renderScene({ scene, params = {}, out, format = 'prores', 
       try {
         const { page } = await openScene(browser, scene, params, { profile, fps });
         await transparentPage(page);
-        const enc = spawnEncoder(format, meta.fps, seg);
-        for (let i = from; i < to; i++) {
-          await page.evaluate(([i, samples]) => window.__scene.frame(i, samples ? { samples } : undefined), [i, samples]);
-          await enc.write(await page.screenshot({ type: 'png' }));
-          done++;
-          if (onProgress) onProgress(done, total);
-        }
-        await enc.end();
+        const frames = async function* () {
+          for (let i = from; i < to; i++) {
+            await page.evaluate(([i, samples]) => window.__scene.frame(i, samples ? { samples } : undefined), [i, samples]);
+            yield await page.screenshot({ type: 'png' });
+            done++;
+            if (onProgress) onProgress(done, total);
+          }
+        };
+        await encodeFrames(encoderArgs(format, meta.fps, seg), seg, 'SCENE_ENCODE', frames());
         return seg;
       } finally { await browser.close(); }
     }));

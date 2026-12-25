@@ -24,13 +24,12 @@ import { isSoundEffect } from './loudness.mjs';
 import { clipBox, clipOpacity, fileTimeUs, hidesBelow, safeZoneAdvice, safeZoneViolations } from './mograph-geometry.mjs';
 import { loadProfile } from './profile.mjs';
 import { findCircleScenes, splitGaps } from './layouts.mjs';
-import { isLayoutPlateDesc } from './repair.mjs';
+import { GRAPHIC_LABEL, isLayoutPlateDesc } from './repair.mjs';
 import { lastVoice, seamWords } from './seam-words.mjs';
 import { SEAM_HEAD_MAX_S, SEAM_TOTAL_MAX_S, headSilence, loadEnergy10, tailSilence } from './stress.mjs';
 
 const S = us => (us || 0) / 1e6;
 const r2 = n => Math.round(n * 100) / 100;
-const GRAPHIC = /^(mograph:(?!sfx:)|sig:logo|sig:endcard|motion:)/;
 const MOVE_PROPS = new Set(['KFTypeScaleX', 'KFTypePositionX', 'KFTypePositionY', 'KFTypeRotation']);
 
 const startOf = s => S(s.target_timerange?.start);
@@ -52,7 +51,7 @@ export function graphicEvents(doc) {
   for (const { track, trackIndex: index, segment } of allSegments(doc)) {
     const desc = segment.desc || '';
     if (captionTrack(track)) continue;   // word captions are subtitles, not graphic beats
-    const isGraphic = GRAPHIC.test(desc) || (track.name || '').startsWith('motion:')
+    const isGraphic = GRAPHIC_LABEL.test(desc) || (track.name || '').startsWith('motion:')
       || track.type === 'text' || (principal && index > principal.index && track.type === 'video'
         && !desc.startsWith('layout:') && !(track.name || '').startsWith('sig-') && !/^mograph-\d+$/.test(track.name || '')
         && !desc.startsWith('polish:') && !desc.startsWith('cursor'));
@@ -115,7 +114,7 @@ export function cameraMoves(doc) {
   const out = [];
   for (const { track, segment } of allSegments(doc)) {
     if (track.type !== 'video') continue;
-    if (GRAPHIC.test(segment.desc || '')) continue;
+    if (GRAPHIC_LABEL.test(segment.desc || '')) continue;
     for (const run of moveLegs(segment)) out.push({ t: r2(run.start), end: r2(run.end), property: run.property });
   }
   // Scale + position of one move are one move.
@@ -362,7 +361,7 @@ function keepsMoving(segment, run) {
 export function openingSnaps(doc, { within = 0.6, snap = 0.15 } = {}) {
   const out = [];
   for (const { track, segment } of allSegments(doc)) {
-    if (track.type !== 'video' || GRAPHIC.test(segment.desc || '')) continue;
+    if (track.type !== 'video' || GRAPHIC_LABEL.test(segment.desc || '')) continue;
     const t0 = startOf(segment);
     // A run keyed at the first frame, or from before the window into it, still shows on screen
     // after the cut; only a run that has finished by the first frame is invisible.
@@ -634,6 +633,7 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
   // A long effects file holds many sounds: the draft cannot see when they come.
   const unpaired = silentAt.filter(g => !sfx.some(s => s.heard && s.end - s.t > 3 && s.t <= g.t && g.t < s.end)), inFile = silentAt.length - unpaired.length;
   add('graphic-sfx', 'FAIL', !unpaired.length, unpaired.length ? `graphics without a sound: ${unpaired.map(g => `${g.template || g.kind}@${g.t}s`).join(', ')}`
+    + `. Put one there: capcutctl sfx --project NAME --file SOUND.wav --cues ${unpaired.map(g => g.t).join(',')}`
     : `every graphic has a sound${inFile ? ` (${inFile} inside one long effects file: listen)` : ''}`);
   const logos = graphics.filter(g => g.kind === 'logo').map(g => g.t);
   const chipClash = graphics.filter(g => g.template === 'brand-chip' && logos.some(t => Math.abs(t - g.t) <= d.brandChipLogoGap));

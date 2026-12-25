@@ -162,12 +162,91 @@ class ArollFindingsTest(unittest.TestCase):
                 index=str(index), keep=None, drop=None, no_repair=True, force=True,
                 project="should-not-be-created", into=None, dry_run=False, plan=None,
             )
-            with patch.object(__import__("aroll").AudioIndex, "build_or_load", return_value=AudioIndex([-70.0] * 200, 0.01)), \
+            # -50 dB: too quiet to count as speech, but not silence. A first consonant sounds like that.
+            with patch.object(__import__("aroll").AudioIndex, "build_or_load", return_value=AudioIndex([-50.0] * 200, 0.01)), \
                     patch("aroll.subprocess.run") as run:
                 result = cmd_cut(args)
 
         self.assertEqual(result, 1)
         run.assert_not_called()
+
+    def plan_two_beats(self, lead_db, *, first_word_start=2.0, src_in=1.933333, words=(), **options):
+        """Speech, a pause, then "Every": Whisper puts its start at 2.00, the loud part begins at 2.30.
+        `lead_db` is the level between the two. Returns the exit code, what was printed, and the plan."""
+        db = [-60.0] * 400
+        db[0:100] = [-15.0] * 100
+        db[200:230] = [lead_db] * 30
+        db[230:350] = [-15.0] * 120
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / "face.aroll.json"
+            index.write_text(json.dumps({
+                "media": str(Path(tmp) / "face.mp4"), "fps": 30.0, "source_duration": 4.0, "words": list(words), "default_keep": [0, 1],
+                "beats": [beat(0, "one two", 0, 0.0, 1.0),
+                          beat(1, "Every clip", 0, src_in, 3.6, first_word="Every", first_word_start=first_word_start,
+                               first_word_trustworthy=True)],
+            }))
+            args = Namespace(**{**dict(index=str(index), keep=None, drop=None, no_repair=False, force=False, project=None, into=None,
+                                       dry_run=True, plan=None), **options})
+            said = io.StringIO()
+            with patch.object(AudioIndex, "build_or_load", return_value=AudioIndex(db, 0.01)), contextlib.redirect_stdout(said):
+                result = cmd_cut(args)
+            return result, said.getvalue(), json.loads((Path(tmp) / "face.plan.json").read_text())
+
+    def test_a_word_cannot_begin_in_hard_silence(self):
+        # An index from before this rule holds the early start and an IN in front of it: 0.36 s of dead air that no trim could remove.
+        result, said, plan = self.plan_two_beats(-60.0)
+        self.assertEqual((result, plan["lint"]), (0, []), said)
+        self.assertAlmostEqual(plan["timeline"][1]["src_in"], 2.2333333, places=5)
+
+    def test_the_pause_ends_where_a_trusted_quiet_consonant_begins(self):
+        result, said, plan = self.plan_two_beats(-50.0)
+        self.assertEqual((result, plan["lint"]), (0, []), said)
+        self.assertAlmostEqual(plan["timeline"][1]["src_in"], 1.9333333, places=5)
+        idx = AudioIndex([-15.0] * 10 + [-50.0] * 50 + [-15.0] * 60, 0.01)
+        spans = [("b0", 0.0, 0.1), ("b1", 0.1, 1.0)]
+        self.assertTrue(any("SEAM" in finding for finding in lint(idx, spans)))
+        self.assertEqual([f for f in lint(idx, spans, first_word_starts=[None, {"start": 0.17, "word": "s"}]) if "SEAM" in f], [])
+        late = [f for f in lint(idx, spans, first_word_starts=[None, {"start": 0.5, "word": "s"}]) if "SEAM" in f]
+        self.assertIn("move b1 IN to 0.433", late[0])       # not to 0.533, which FIRST_WORD_CLIPPED would refuse
+
+    def test_a_trim_stops_at_a_quiet_first_word_only_when_its_time_is_trusted(self):
+        idx = AudioIndex([-60.0] * 150 + [-50.0] * 80 + [-15.0] * 120, 0.01)
+        for trusted, edge in ((True, 1.9333333), (False, 2.2333333)):
+            picked = [{"id": 1, "src_in": 1.5, "src_out": 3.4, "first_word_start": 2.0, "first_word_trustworthy": trusted}]
+            apply_boundary_adjustments(idx, picked, {1: {"inOffset": 0.2}})
+            self.assertAlmostEqual(picked[0]["src_in"], edge, places=5)
+
+    def test_the_advice_for_a_pause_is_an_edge_that_cut_accepts(self):
+        self.assertIn("move b1 IN to 1.933", self.plan_two_beats(-50.0, src_in=1.5, no_repair=True)[1])
+        result, said, plan = self.plan_two_beats(-50.0, src_in=1.5, no_repair=True, trim_beat=["1:in=+0.433"])
+        self.assertEqual((result, plan["lint"]), (0, []), said)
+        self.assertAlmostEqual(plan["timeline"][1]["src_in"], 1.9333333, places=5)
+
+    def test_a_start_corrected_in_the_index_counts(self):
+        words = [{"text": "Every", "start": 2.0, "end": 2.6}, {"text": "clip", "start": 2.6, "end": 3.0}]
+        trim = {"trim_beat": ["1:in=+0.2"]}
+        result, said, _ = self.plan_two_beats(-50.0, words=words, force=True, **trim)
+        self.assertEqual(result, 1)
+        self.assertIn("(words[0] of the index)", said)
+        self.assertIn('correct "start" of that word in face.aroll.json', said)
+        words[0]["start"] = 2.3
+        result, said, plan = self.plan_two_beats(-50.0, words=words, **trim)
+        self.assertEqual((result, plan["lint"]), (0, []), said)
+
+    def test_a_dry_run_gives_the_verdict_of_the_real_run(self):
+        words = [{"text": "Every", "start": 2.3, "end": 2.6}]
+        for options, code in (({"dry_run": True}, 1), ({"dry_run": True, "force": True}, 0), ({"dry_run": False}, 0)):
+            result, said, plan = self.plan_two_beats(-50.0, words=words, no_repair=True, **options)
+            self.assertEqual(result, code, said)
+            self.assertTrue(plan["lint"])
+            self.assertEqual("refusing to build: open seam findings" in said, code == 1)
+        self.assertLess(self.plan_two_beats(-50.0, words=words, no_repair=True)[1].index("--trim-beat"),
+                        self.plan_two_beats(-50.0, words=words, no_repair=True)[1].index("--force"))
+
+    def test_a_trim_says_when_it_used_another_place(self):
+        said = self.plan_two_beats(-60.0, trim_beat=["1:in=+0.03"])[1]
+        self.assertIn("asked for IN 1.967; used 2.233, because the voice begins at 2.30", said)
+        self.assertNotIn("asked for", self.plan_two_beats(-60.0, trim_beat=["1:in=+0.3"])[1])
 
     def test_order_is_an_exact_permutation_and_trim_flags_are_inward_only(self):
         data = {

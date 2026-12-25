@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { applySpec, readJson } from '../src/core.mjs';
 import { normalizePlan } from '../src/build.mjs';
 import { gateReport, graphicEvents } from '../src/gate.mjs';
-import { launch, loadPlaywright } from '../src/mograph.mjs';
+import { encodeFrames, launch, loadPlaywright } from '../src/mograph.mjs';
 import { SCENE_DIR, listScenes, probeScene, renderScene, sceneInput } from '../src/mograph-scene.mjs';
 import { loadProfile } from '../src/profile.mjs';
 import { CUE_KINDS, synthesize } from '../mograph/scenes/sound.mjs';
@@ -346,6 +346,30 @@ test('readable text in the platform UI refuses to render (SCENE_SAFE_ZONE) befor
     err => err.code === 'SCENE_SAFE_ZONE');
 });
 
+const programs = async () => {
+  await new Promise(done => setTimeout(done, 100));   // a program that ended leaves the list one turn later
+  return process.getActiveResourcesInfo().filter(name => name === 'ProcessWrap').length;
+};
+
+test('a drawing that breaks off ends its ffmpeg too: nothing keeps the command alive', async t => {
+  const running = await programs();
+  const input = ['-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '30', '-c:v', 'png', '-i', '-', '-f', 'null', '-'];
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', 'base64');
+  await assert.rejects(encodeFrames(input, 'x.mov', 'TEST_ENCODE', (async function* () { yield png; throw new Error('the page is gone'); })()), /the page is gone/);
+  assert.equal(await programs(), running);
+  // The other way round: ffmpeg stops while frames still come.
+  await assert.rejects(encodeFrames(['-nonsense', ...input], 'x.mov', 'TEST_ENCODE', (async function* () { for (let i = 0; i < 64; i++) yield Buffer.alloc(1 << 20); })()),
+    error => error.code === 'TEST_ENCODE' && /could not encode x\.mov/.test(error.message));
+  assert.equal(await programs(), running);
+
+  const b = await sharedBrowser();
+  if (b.skip) return t.skip(b.skip);
+  const before = await programs();
+  await assert.rejects(renderScene({ scene: 'ignition', params: CASES.ignition.params, out: path.join(fs.mkdtempSync('/tmp/scene-'), 'x'), profile, workers: 1, samples: 1,
+    onProgress: () => { throw new Error('the page is gone'); } }), /the page is gone/);
+  assert.equal(await programs(), before);
+});
+
 test('bad params and unknown scenes fail by name', async t => {
   const b = await sharedBrowser();
   if (b.skip) return t.skip(b.skip);
@@ -354,6 +378,14 @@ test('bad params and unknown scenes fail by name', async t => {
   for (const scene of ['claude-brief', 'format-morph']) {
     await assert.rejects(probeScene({ scene, params: { presentation: 'screen' }, profile }),
       err => err.code === 'SCENE_PARAM' && /presentation/.test(err.message));
+  }
+  // A text that is too wide: the message names a length that does fit.
+  for (const [scene, long, params] of [['seam-wipe', 40, text => ({ text })], ['format-morph', 16, text => ({ labels: ['App', text, 'Web'] })],
+    ['claude-brief', 14, text => ({ text: 'Hi', then: text, presentation: 'overlay' })], ['follow-ending', 40, headline => ({ ...CASES['follow-ending'].params, headline })]]) {
+    const error = await probeScene({ scene, params: params('W'.repeat(long)), profile }).then(() => assert.fail(`${scene} takes ${long} letters`), e => e);
+    const [, fits, has] = error.message.match(/about (\d+) letters fit, this has (\d+)/) || assert.fail(error.message);
+    assert.equal(Number(has), long);
+    await probeScene({ scene, params: params('W'.repeat(Number(fits))), profile });
   }
 });
 

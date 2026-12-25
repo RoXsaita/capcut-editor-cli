@@ -21,8 +21,12 @@ export function freeCurveControls({
   };
 }
 
-/** Stamp FreeCurveInOut + harvested handles on an already-timed keyframe_list. */
-export function applyFreeCurve(list, handles = FREE_CURVE_HANDLES) {
+/**
+ * Stamp FreeCurveInOut + harvested handles on an already-timed keyframe_list. The curve runs a little
+ * past its end and comes back. `shrinks(i)` names the legs on which the picture gets smaller: those end
+ * without that, or a picture that fills the frame shows a black edge for a few frames.
+ */
+export function applyFreeCurve(list, handles = FREE_CURVE_HANDLES, shrinks = () => false) {
   return (list || []).map((point, i, all) => {
     const prev = all[i - 1], next = all[i + 1];
     const controls = freeCurveControls({
@@ -30,7 +34,7 @@ export function applyFreeCurve(list, handles = FREE_CURVE_HANDLES) {
       outSpan: next ? next.time_offset - point.time_offset : 0,
       inDv: prev ? point.values[0] - prev.values[0] : 0,
       outDv: next ? next.values[0] - point.values[0] : 0,
-      handles,
+      handles: prev && shrinks(i) ? { ...handles, inY: 0 } : handles,
     });
     return {
       ...point,

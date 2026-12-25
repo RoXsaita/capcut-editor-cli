@@ -108,6 +108,19 @@ test('stage: writes land on a copy outside the drafts folder while CapCut runs; 
   assert.equal(resolveProject('Hook Edit', fx.root), fx.project, 'commands target the live draft again');
 });
 
+test('stage: of a draft that is a link, the copy is a real folder', () => {
+  const fx = fixture(), real = path.join(fx.temp, 'elsewhere');
+  fs.renameSync(fx.project, real);
+  fs.symlinkSync(real, fx.project);
+  const { stage } = startStage(fx.project, { root: fx.stages });
+  assert.equal(fs.lstatSync(stage).isSymbolicLink(), false);
+  applySpec(stage, patch('SHOT', { clip: { alpha: 0.5 } }), { processProbe: RUNNING });
+  assert.equal(segment(live(real), 'SHOT').clip.alpha, 1, 'the live draft is untouched until the swap');
+  commitStage(fx.project, { processProbe: CLOSED });
+  assert.equal(segment(live(real), 'SHOT').clip.alpha, 0.5);
+  assert.equal(fs.lstatSync(fx.project).isSymbolicLink(), true);
+});
+
 test('stage commit keeps the snapshots taken during the staged session, as snapshots of the live draft', () => {
   const fx = fixture();
   const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
@@ -501,6 +514,37 @@ test('cli: stage start → edits by project name → stage commit; doctor --fix 
     assert.equal(report.repair.committed, true);
     assert.ok(report.repair.merged >= 1 && report.repair.clamped >= 1);
     assert.equal(report.errors, 0);
+  } finally {
+    if (previous == null) delete process.env.CAPCUTCTL_STAGE_DIR; else process.env.CAPCUTCTL_STAGE_DIR = previous;
+  }
+});
+
+test('a caption word can be corrected before and after stage commit, with the same path and without a conflict', async () => {
+  const fx = fixture(), at = ['--project', 'Hook Edit', '--root', fx.root];
+  const previous = process.env.CAPCUTCTL_STAGE_DIR;
+  process.env.CAPCUTCTL_STAGE_DIR = fx.stages;
+  const input = path.join(fx.temp, 'cues.json'), words = () => {
+    const { doc } = loadWorkingDoc(resolveProject('Hook Edit', fx.root)), texts = new Map(doc.materials.texts.map(m => [m.id, JSON.parse(m.content).text]));
+    return doc.tracks.at(-1).segments.map(s => texts.get(s.material_id));
+  };
+  try {
+    fs.writeFileSync(input, JSON.stringify([{ id: 1, start: 0, end: 1, text: 'one' }, { id: 2, start: 1, end: 2, text: 'two' }]));
+    const { file } = (await cli(['captions', ...at, '--cues', input, '--force-running'])).captions;
+    const correct = async (from, to) => {
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`"${from}"`, `"${to}"`));
+      const { captions } = await cli(['captions', ...at, '--replace', '--cues', file, '--force-running']);
+      assert.equal(captions.file, file);
+      assert.ok(!captions.toCorrectAWord.includes(fx.stages), captions.toCorrectAWord);
+      assert.equal(words()[0], to);
+    };
+    const { stage } = await cli(['stage', 'start', ...at]);
+    assert.equal(fs.existsSync(path.join(stage, '.capcutctl', 'captions.json')), false, 'one file for both');
+    await correct('one', 'won');
+    await correct('won', 'wan');
+    const committed = await cli(['stage', 'commit', ...at, '--force-running']);
+    assert.deepEqual([committed.committed, committed.conflicts, fs.existsSync(stage)], [true, [], false]);
+    await correct('wan', 'one');
+    assert.deepEqual(words(), ['one', 'two']);
   } finally {
     if (previous == null) delete process.env.CAPCUTCTL_STAGE_DIR; else process.env.CAPCUTCTL_STAGE_DIR = previous;
   }
