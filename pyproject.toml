@@ -64,5 +64,6 @@ ignore = [
 # vulture gives an unused function, class, constant or field a confidence of 60; at 80 it hides them.
 min_confidence = 60
 paths = ["tools"]
-# Only a library uses the names in these two: unittest the test classes, pydantic the answers.
-exclude = ["tools/watcher/test_privacy.py", "tools/xray_jev.py"]
+# Only a library uses these: unittest the test classes, pydantic the questions and answers of xray_jev.py.
+exclude = ["tools/watcher/test_privacy.py"]
+ignore_names = ["support", "supported", "contradicted", "unrelated", "noticeable", "likely", "possible", "unlikely", "insufficient_evidence"]

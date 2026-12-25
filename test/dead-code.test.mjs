@@ -12,14 +12,14 @@ import { fileURLToPath } from 'node:url';
  */
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Exports of src/ that need no user here: scripts next to a video project import them; the last row is for tests. */
-const KEEP = `
-  applySpec captureLastFrame commitProjectFiles contentEndUs createSnapshot endingCard endingInput forbiddenHits
-  generateLyria launch ledgerContentEndUs loadPlaywright loadProfile loadProject loadRulebook loadWorkingDoc
-  planEnding principalEndUs renderMograph resolveMediaPath resolveProject rewritePaths speechGates stableJson
-  summarizeDoc uuid voiceEnvelope
-  renderFrames setOutput
-`.trim().split(/\s+/);
+/** Exports of src/ that need no user here: scripts next to a video project import them, from these files. */
+const KEEP = Object.entries({
+  core: 'applySpec commitProjectFiles contentEndUs createSnapshot ledgerContentEndUs loadProject loadWorkingDoc principalEndUs '
+    + 'resolveMediaPath resolveProject stableJson uuid',
+  diff: 'summarizeDoc', ending: 'captureLastFrame endingInput planEnding', gate: 'endingCard speechGates voiceEnvelope',
+  mograph: 'launch loadPlaywright renderFrames renderMograph',        // renderFrames is for tests, like setOutput
+  cli: 'setOutput', music: 'generateLyria', profile: 'loadProfile', rulebook: 'forbiddenHits loadRulebook', stage: 'rewritePaths',
+}).flatMap(([file, names]) => names.split(' ').map(name => `src/${file}.mjs: ${name}`));
 
 const files = ['.github', 'bin', 'examples', 'mograph', 'scripts', 'src', 'test']
   .flatMap(dir => fs.readdirSync(path.join(ROOT, dir), { recursive: true }).map(name => path.join(dir, name)))
@@ -38,16 +38,17 @@ test('every top-level name has a user, in its own file or in one that imports it
   for (const { file, code, count } of files) {
     const inSrc = file.startsWith('src');
     // A test is no user of src/: code that only a test calls does nothing for the tool.
-    const importers = files.filter(f => f.file !== file && !(inSrc && f.file.startsWith('test'))
-      && f.code.includes(`/${path.basename(file)}`));
+    const named = new RegExp(`['"/]${path.basename(file).replaceAll('.', '\\.')}`);      // './a.mjs', or a join that ends in 'a.mjs'
+    const importers = files.filter(f => f.file !== file && !(inSrc && f.file.startsWith('test')) && named.test(f.code));
     for (const [, isExport, name] of code.matchAll(DECLARED)) {
-      if (inSrc && isExport) exported.add(name);
-      if (count.get(name) > 1 || (inSrc && KEEP.includes(name)) || (isExport && importers.some(f => f.count.has(name)))) continue;
-      unused.push(`${file}: ${name}`);
+      const id = `${file}: ${name}`;
+      if (inSrc && isExport) exported.add(id);
+      if (count.get(name) > 1 || KEEP.includes(id) || (isExport && importers.some(f => f.count.has(name)))) continue;
+      unused.push(id);
     }
   }
   assert.deepEqual(unused, [], 'delete these, or add a name to KEEP when code outside this repository needs it');
-  assert.deepEqual(KEEP.filter(name => !exported.has(name)), [], 'scripts outside this repository import these names');
+  assert.deepEqual(KEEP.filter(id => !exported.has(id)), [], 'scripts outside this repository import these names from these files');
 });
 
 test('every imported name is used', () => {
