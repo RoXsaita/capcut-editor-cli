@@ -24,7 +24,7 @@ export function isBrollSegment(segment, material) {
   if (material.type && material.type !== 'video') return false;
   const file = String(material.path || '').toLowerCase();
   if (PLATE_EXT.test(file)) return false;
-  if (desc.startsWith('broll:') || desc.startsWith('b-roll:') || desc.startsWith('screen:')) return true;
+  if (/^(broll|b-roll|screen|match):/.test(desc)) return true;
   return /screen_recording|screen-recording|screen\.mp4|gameplay/i.test(file);
 }
 
@@ -67,7 +67,7 @@ export function lintBroll(segments, { moments, words } = {}) {
   const findings = [];
   const hasChange = moments !== undefined || (segments || []).some(seg => seg.moments !== undefined);
   if (!hasChange) {
-    skipped.push({ code: 'BROLL_IN_MOTION', reason: 'no change sidecar' });
+    skipped.push({ code: 'BROLL_IN_MOTION', reason: 'no change.ndjson beside the recordings: only an rl2 take has one' });
   }
   if (words === undefined) {
     skipped.push({ code: 'BROLL_OUT_MIDWORD', reason: 'no transcript' });
@@ -81,7 +81,7 @@ export function lintBroll(segments, { moments, words } = {}) {
       if (score >= BROLL_IN_MOTION_SCORE) {
         findings.push({
           code: 'BROLL_IN_MOTION', id, srcIn: r3(srcIn), score: r3(score),
-          message: `${id} IN BROLL_IN_MOTION  src ${r3(srcIn)}s score ${r3(score)} (≥ ${BROLL_IN_MOTION_SCORE})`,
+          message: `${id} starts at ${r3(srcIn)}s of its recording, while the screen is changing (score ${r3(score)}, from ${BROLL_IN_MOTION_SCORE})`,
         });
       }
     }
@@ -92,8 +92,8 @@ export function lintBroll(segments, { moments, words } = {}) {
         findings.push({
           code: 'BROLL_OUT_MIDWORD', id, timelineOut: r3(out),
           word: word.word || word.text || '',
-          message: `${id} OUT BROLL_OUT_MIDWORD  ${r3(out)}s falls inside ${JSON.stringify(word.word || word.text || 'word')} `
-            + `${r3(word.start)}-${r3(word.end)}s`,
+          message: `${id} ends at ${r3(out)}s, inside the word ${JSON.stringify(String(word.word || word.text || '').trim())} `
+            + `(${r3(word.start)}-${r3(word.end)}s)`,
         });
       }
     }
@@ -101,7 +101,7 @@ export function lintBroll(segments, { moments, words } = {}) {
     if (Number.isFinite(held) && held < BROLL_TOO_SHORT) {
       findings.push({
         code: 'BROLL_TOO_SHORT', id, onScreen: r3(held),
-        message: `${id} BROLL_TOO_SHORT  ${r3(held)}s on screen after pace (min ${BROLL_TOO_SHORT}s)`,
+        message: `${id} is ${r3(held)}s on screen (at least ${BROLL_TOO_SHORT}s)`,
       });
     }
   }
@@ -269,15 +269,7 @@ export function lintProjectBroll(doc, { projectDir = null, moments, words } = {}
     }
   }
   const result = lintBroll(clips, { moments: resolvedMoments, words: resolvedWords });
-  const issues = [
-    ...result.skipped.map(row => ({
-      level: 'warning', code: row.code,
-      message: `skipped ${row.code}: ${row.reason}`,
-      details: row,
-    })),
-    ...result.findings.map(row => ({
-      level: 'warning', code: row.code, message: row.message, details: row,
-    })),
-  ];
+  // A check that could not run is not a fault of the project: it stays in `skipped`.
+  const issues = result.findings.map(row => ({ level: 'warning', code: row.code, message: row.message, details: row }));
   return { ...result, clips: clips.length, issues };
 }

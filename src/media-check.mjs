@@ -20,7 +20,7 @@
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { CapcutError, loadProject } from './core.mjs';
+import { CapcutError, loadProject, shq } from './core.mjs';
 import { loadProfile } from './profile.mjs';
 import { pythonForTool, PACKAGE_ROOT } from './python.mjs';
 
@@ -262,7 +262,7 @@ export function checkExportReport(scan, { profile = loadProfile(), expected = nu
     if (truePeak != null) {
       // Loudness already on target: only the peak is off, so limit it without re-matching the clips.
       const peakOnly = truePeak > peakLimit + 0.05 && lufs != null && Math.abs(lufs - lufsTarget) <= 1
-        ? `: capcutctl loudness --project ${project || 'NAME'} --peak-only, then re-export` : '';
+        ? `: capcutctl loudness --project ${shq(project || 'NAME')} --peak-only, then re-export` : '';
       add('true-peak', 'FAIL', truePeak <= peakLimit + 0.05, `true peak ${truePeak} dBTP (limit ${peakLimit})${peakOnly}`, truePeak, peakLimit);
     }
   }
@@ -279,7 +279,7 @@ export function checkExportReport(scan, { profile = loadProfile(), expected = nu
     expected,
     checks,
     inspect: times,
-    next: times.length ? `capcutctl export-grid --media ${JSON.stringify(scan.media)} --out check-grid.png --times ${times.join(',')}` : null,
+    next: times.length ? `capcutctl export-grid --media ${shq(scan.media)} --out check-grid.png --times ${times.join(',')}` : null,
     sheet: scan.sheet ?? null,
   };
 }

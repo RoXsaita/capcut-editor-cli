@@ -1470,14 +1470,13 @@ def render_score(doc, ledger, video, sx):
 
 def render_queue_lines(doc, video):
     # Quoted for a POSIX shell: a filename must never be able to end the command.
-    rel = shlex.quote(os.path.basename(video))
     out = []
     for q in doc["queue"]:
         a0, b0 = q["frames"]
         # The reason can carry text read off the video; no control character may leave the
         # comment and start a new shell line when someone pastes this.
         why = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]", " ", q["why"])[:110]
-        out.append(f"  capcutctl xray window {rel} --frames {a0}-{b0}   # {why}")
+        out.append(f"  capcutctl xray window {shlex.quote(os.path.basename(video))} --frames {a0}-{b0}   # {why}")
     return out
 
 
@@ -1731,7 +1730,7 @@ def _selftest_text(check):
         lines = xt.merge_reads(rec)
         hit = [ln for ln in lines if "caption" in ln["text"].lower()]
         check("Vision reads a drawn caption with both language orders", bool(hit),
-              f"{[ln['text'] for ln in lines]}")
+              f"{rec.get('error') or [ln['text'] for ln in lines]}")
         if hit:
             y, h = hit[0]["y"] * 1920, hit[0]["h"] * 1920
             check("its box sits where it was drawn", 1180 <= y <= 1230 and 50 <= h <= 130, f"y={y:.0f} h={h:.0f}")

@@ -57,7 +57,7 @@ An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the me
 | `shift` **T** | Move a clip in time. | `capcutctl shift --project NAME --at 5 --track broll --by 0.2 --dry-run` |
 | `split` **T** | Cut one clip in two at a timeline second; the left half keeps the id, the output names both. | `capcutctl split --project NAME --segments ID --at 5.2 --dry-run` |
 | `trim` **T** | Change a clip's source window (source seconds); the talking head stays 1x unless --retime. | `capcutctl trim --project NAME --at 5 --track broll --src 90-94 --dry-run` |
-| `verify-shots` | Blind before/action/after check of placed shots; CONTRADICTED blocks. | `capcutctl verify-shots --project NAME --shots shots.json` |
+| `verify-shots` | Blind before/action/after check of placed shots, by the words on the screen; exit 1 on CONTRADICTED. | `capcutctl verify-shots --project NAME --shots shots.json` |
 | `volume` **T** | Set a clip's volume. | `capcutctl volume --project NAME --at 5 --track broll --level 0 --dry-run` |
 
 ## Layouts and picture
@@ -210,7 +210,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `profile`: `--dry-run` `--force` `--json` `--profile`
 - `projects`: `--json` `--root`
 - `punch`: `--at` `--dry-run` `--ease` `--ease-position` `--hold` `--kind` `--no-ease` `--on` `--plan` `--project` `--ramp` `--segment` `--segments` `--track` `--word` `--words` `--zoom`
-- `qa`: `--allow-missing` `--at-broll` `--at-cuts` `--at-scenes` `--cut-window` `--expect` `--fps` `--from` `--guide` `--label` `--languages` `--max-minutes` `--native` `--no-cache` `--no-grade` `--ocr` `--out` `--preview` `--project` `--rects-only` `--resolution` `--selftest` `--sheet` `--times` `--to` `--width` `--z`
+- `qa`: `--allow-missing` `--at-broll` `--at-cuts` `--at-scenes` `--captions` `--cut-window` `--expect` `--fps` `--from` `--guide` `--label` `--languages` `--max-minutes` `--native` `--no-cache` `--no-grade` `--ocr` `--out` `--preview` `--project` `--rects-only` `--resolution` `--selftest` `--sheet` `--times` `--to` `--width` `--z`
 - `ramp`: `--at` `--dry-run` `--project` `--reach-back` `--reach-forward` `--result-at` `--segment` `--settle` `--speed` `--track`
 - `reference`: `--build-threshold` `--cut-threshold` `--json` `--media` `--overwrite` `--profile` `--profile-out` `--project` `--sheet`
 - `reframe`: `--auto` `--dry-run` `--plan` `--project` `--segment`

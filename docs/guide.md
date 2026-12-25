@@ -16,8 +16,7 @@ brief — and `build` does the mechanics in a fixed order, with the style profil
   "shots": "shots.json",
   "graphics": [
     { "template": "hook-title",    "say": "بنيت موقع",  "params": { "text": "موقع كامل بدقيقة" } },
-    { "template": "number-pop",    "say": "تسعين",      "params": { "value": 90, "suffix": "%", "label": "أسرع" } },
-    { "template": "cta-card",      "say": "اكتب",       "params": { "keyword": "AI" } }
+    { "template": "number-pop",    "say": "تسعين",      "params": { "value": 90, "suffix": "%", "label": "أسرع" } }
   ],
   "endcard": { "text": "Follow" },
   "sound": { "music": { "prompt": "tense minimal synth pulse that opens up at the reveal" } }
@@ -121,7 +120,9 @@ capcutctl captions --project "My Edit"
 ```
 
 One caption for each spoken word, as normal text clips that you can edit in CapCut. A speech model on
-this computer listens to the edit; CapCut's paid captions are not used. See
+this computer listens to the edit; CapCut's paid captions are not used. The text then goes once to a small
+language model, through your own `codex` or `claude` command, for typing errors. With
+`CAPCUTCTL_CAPTION_TEXT_CHAIN=off` in front of the command it stays on this computer. See
 [word captions](native-captions.md) for a script, your own words, and how to correct one.
 
 ## A first safe edit
@@ -332,8 +333,9 @@ They are intentionally separate so a quick preview is not mistaken for pixel-lev
 ## Presets and machine-local resources
 
 The built-in layout artwork ships in `assets/`. CapCut effect and sound IDs do not: CapCut
-creates them when a user downloads those resources on a particular Mac. Missing SFX are
-reported and skipped instead of creating an invalid project.
+creates them when a user downloads those resources on a particular Mac. A missing click, pop or
+impact of a graphic or a logo plays as our own sound (`assets/sfx`). Any other missing sound is
+reported and left out, so the project stays valid.
 
 Third-party logos are not included. `capcutctl brands` reports which configured brands
 have a usable local image.

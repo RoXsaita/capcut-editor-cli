@@ -2,7 +2,7 @@
 // Reads image paths from stdin, one per line; writes one JSON object per line:
 //   {"path": P, "text": [{text, confidence, x, y, w, h}], "faces": [{x, y, w, h, confidence}]}
 // Boxes are normalised with a top-left origin, the same shape as ocr.swift and face.swift.
-// One process instead of one per frame: loading the Vision models dominates a single call.
+// One process for many frames: loading the Vision models takes longer than reading a frame.
 import Foundation
 import Vision
 import ImageIO

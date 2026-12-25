@@ -17,6 +17,7 @@ import { resolvePython } from '../src/python.mjs';
 import { writeCliProject } from './helpers/cli-project.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
 import { applySpec } from '../src/core.mjs';
+import { startStage } from '../src/stage.mjs';
 
 /**
  * A stand-in interpreter for the Python handoff tests.
@@ -397,9 +398,9 @@ test('Python tools call back into THIS capcutctl, and cut forwards --root and --
   }
 });
 
-test('preview with no --to, and qa --project, forward the live content range to Python', async () => {
+test('preview with no --to, and qa --project, forward the content range and the working folder to Python', async () => {
   const project = buildProject();
-  const temp = path.dirname(project);
+  const temp = path.dirname(project), stages = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-stages-'));
   const log = path.join(temp, 'env.json');
   const fakePython = path.join(temp, 'python3');
   writeFakePython(fakePython, [
@@ -416,12 +417,23 @@ test('preview with no --to, and qa --project, forward the live content range to 
     let seen = JSON.parse(fs.readFileSync(log, 'utf8'));
     assert.equal(seen.range, '0,8000000');
     assert.ok(!seen.args.includes('--to'));
-    run = spawnSync(process.execPath, [bin, 'qa', `--project=${project}`, '--times', '1'], { encoding: 'utf8', env });
+    run = spawnSync(process.execPath, [bin, 'qa', `--project=${path.basename(project)}`, `--root=${temp}`, '--times', '1'], { encoding: 'utf8', env });
     assert.equal(run.status, 0, run.stderr || run.stdout);
     seen = JSON.parse(fs.readFileSync(log, 'utf8'));
+    assert.deepEqual(seen.args.slice(1), ['--times', '1', '--project', project], 'the folder, once, and no --root: Python does not know it');
     assert.equal(seen.range, '0,8000000');
+    // Each picture comes from the staged copy: `qa` drew CapCut's own folder while `preview` drew the copy.
+    const { stage } = startStage(project, { root: stages, repair: false });
+    const name = ['--project', path.basename(project), '--root', temp];
+    for (const command of [['qa', ...name, '--times', '1'], ['preview', ...name, '--out', path.join(temp, 'p.mp4')], ['xray', 'scan', 'final.mp4', ...name]]) {
+      run = spawnSync(process.execPath, [bin, ...command], { encoding: 'utf8', env });
+      assert.equal(run.status, 0, run.stderr || run.stdout);
+      const { args } = JSON.parse(fs.readFileSync(log, 'utf8'));
+      assert.equal(args[args.indexOf('--project') + 1], stage, command[0]);
+      assert.ok(!args.includes('--root'), 'the tool has no --root');
+    }
   } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
+    for (const dir of [temp, stages]) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -479,4 +491,32 @@ test('a write and a doctor print each kind of warning once, with how often; --js
 
   assert.match(await run('doctor'), /^WARN {2}SPEED_INVARIANT: A: .* \(and 3 more of this kind: --json\)$/m);
   assert.equal(speed(JSON.parse(await run('doctor', '--json')).issues).length, 4);
+});
+
+test('what a write prints says each thing once: the two live copies, their files', async t => {
+  const project = buildProject(), live = 'timeline:TIMELINE-ONE';
+  let out = '';
+  t.after(setOutput(chunk => { out += chunk; return true; }));
+  t.after(() => { process.exitCode = undefined; });
+  const spec = path.join(path.dirname(project), 'spec.json');
+  const write = async (operation, ...flags) => {
+    fs.writeFileSync(spec, JSON.stringify({ version: 1, operations: [operation] }));
+    out = '';
+    await main(['apply', '--project', project, '--spec', spec, '--force-running', ...flags]);
+    return JSON.parse(out);
+  };
+  const volume = { op: 'segment.patch', selector: { id: 'A' }, set: { volume: 0.5 } };
+  const planned = await write(volume, '--dry-run');
+  assert.deepEqual([planned.committed, planned.changedGroups, planned.documents, planned.changedFiles], [false, ['root', live], undefined, undefined]);
+  const same = await write(volume);
+  assert.deepEqual(same.changedGroups, ['root', live]);
+  assert.deepEqual(same.result.map(row => [row.group, row.alsoIn]), [['root', [live]]]);
+  assert.deepEqual(same.durations.map(row => [row.name, row.alsoIn]), [['root', [live]]]);
+  assert.equal(same.result[0].operations[0].op, 'segment.patch', 'a reader still finds the operations in result[0]');
+  assert.equal('documents' in same || 'changedFiles' in same, false);
+
+  // Copies that say different things are both printed.
+  const only = await write({ ...volume, set: { volume: 0.7 }, documents: ['root'] });
+  assert.deepEqual(only.result.map(row => row.group), ['root', live]);
+  assert.deepEqual(only.changedGroups, ['root']);
 });

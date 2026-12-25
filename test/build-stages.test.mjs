@@ -135,13 +135,13 @@ test('logos:false removes the earlier pop, its sound and their materials; the en
   assert.equal(count(dir, 'sig:sfx:endcard'), 1, 'the endcard keeps its cue');
 });
 
-test('logos:false with no pop to clear writes nothing: the clear-only pass is a no-op', async () => {
+test('logos:false with no pop to clear writes nothing and says nothing about logos', async () => {
   const dir = buildProject();
   const bytes = fs.readFileSync(path.join(dir, 'draft_info.json'), 'utf8');
   for (const options of [RUN, { ...RUN, force: true }]) {
     const result = await runBuild(dir, quiet(), options);
-    assert.deepEqual(result.stages.graphics.cleared, ['clearLogos']);
-    assert.equal(stageText(result.stages), '', 'nothing was taken out, so nothing is said');
+    assert.equal(result.stages.graphics.cleared, undefined);
+    assert.doesNotMatch(stageText(result.stages), /logos/);
     assert.equal(result.stages.graphics.result.committed, false, 'no transaction write');
     assert.equal(fs.readFileSync(path.join(dir, 'draft_info.json'), 'utf8'), bytes, 'the draft is byte-identical');
   }
@@ -164,9 +164,11 @@ test('endcard:false clears the card; endcard left out keeps it', async () => {
   assert.equal(count(dir, 'sig:endcard'), 1);
   await runBuild(dir, quiet({ endcard: null, notes: 'keep' }), RUN);
   assert.equal(count(dir, 'sig:endcard'), 1, 'null is "not this build\'s business"');
-  await runBuild(dir, quiet({ endcard: false }), RUN);
+  const cleared = async options => (await runBuild(dir, quiet({ endcard: false }), options)).stages.graphics.cleared;
+  assert.deepEqual(await cleared(RUN), ['clearEndcard']);
   assert.equal(count(dir, 'sig:endcard'), 0);
   assert.equal(count(dir, 'sig:sfx:endcard'), 0);
+  assert.equal(await cleared({ ...RUN, force: true }), undefined, 'no card stands');
 });
 
 // ---- preflight and rollback ----------------------------------------------------------------------
@@ -371,12 +373,12 @@ test('edit.json "pauses" reach the build gate, and declaring one does not rebuil
 
 test('the text of a build says what each stage placed and when, and which sounds are not on this Mac', () => {
   const report = (...operations) => ({ validation: [], result: [{ group: 'root', operations }, { group: 'timeline:T', operations }] });
-  const placed = { op: 'mograph.place', unavailableSfx: ['Pop', 'Click'] };
+  const placed = { op: 'mograph.place', unavailableSfx: ['Pop', 'Click'], standIn: ['pop.wav'] };
   assert.equal(stageText({
     repaired: { merged: 4, restored: 0 },
     shots: { applied: 3 },
     picture: report({ op: 'layout.broll' }, { op: 'layout.circle' }, { op: 'zoom.stress', punches: [{ word: 'here', at: 4.066 }] }),
-    graphics: { planned: [{ id: 'hook', template: 'slab-super', at: 0.2 }, { id: 'open', scene: 'reveal', at: 12 }],
+    graphics: { planned: [{ id: 'hook', template: 'slab-super', at: 0.2, duration: 2.3 }, { id: 'open', scene: 'reveal', at: 12, duration: 1 }],
       result: report(placed, placed, { op: 'signature', logos: [{ brand: 'one', at: 3 }, { brand: 'two', at: 99, skipped: 'past-end' }], endcard: { text: 'Guide', at: 40 } }) },
     ending: { at: 42, end: 45, captured: { approximate: ['mask'], onTop: ['text sig:endcard'] } },
     music: { file: '/a/b/bed.wav' },
@@ -386,13 +388,14 @@ test('the text of a build says what each stage placed and when, and which sounds
   shots     3 placed
   layouts   2 changes
   zooms     4.07 "here"
-  graphics  0.20 hook (slab-super), 12.00 open (reveal)
+  graphics  0.20 to 2.50 hook (slab-super), 12.00 to 13.00 open (reveal)
   logos     3.00 one, 99.00 two not placed: past-end
   endcard   40.00 "Guide"
   ending    42.00 to 45.00, its first frame is not exact: mask, cut away where it starts: text sig:endcard
   music     bed.wav
   seams     1 transition, 2 sounds
   loudness  -12 to -14.9 LUFS, true peak -1.2 dB, lowered for the peak: around-voice -4.9 dB, whole-mix -0.7 dB
+  sounds    pop.wav of capcutctl, because CapCut has not downloaded the sounds of the palette here
   missing   CapCut has not downloaded Pop; Click. For a sound use your own: capcutctl sfx --file SOUND.wav --cues TIMES`);
   assert.equal(stageText({ music: { error: 'no brief', wouldGenerate: true } }), '  music     no brief');
 });

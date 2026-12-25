@@ -61,7 +61,7 @@ export const TOOL_OPTIONS = Object.freeze({
     '--review', '--root', '--selftest', '--trim-beat',
   ]),
   qa: Object.freeze([
-    '--allow-missing', '--at-broll', '--at-cuts', '--at-scenes', '--cut-window', '--expect',
+    '--allow-missing', '--at-broll', '--at-cuts', '--at-scenes', '--captions', '--cut-window', '--expect',
     '--fps', '--from', '--guide', '--label', '--languages', '--max-minutes', '--native', '--no-cache', '--no-grade',
     '--ocr', '--out', '--preview', '--project', '--rects-only', '--resolution', '--selftest',
     '--sheet', '--times', '--to', '--width', '--z',
@@ -133,6 +133,9 @@ export function commandHelp(name, help = HELP) {
   if (contract?.summary) out.push(contract.summary);
   if (contract?.example) out.push(`Example: ${contract.example}`);
   if (contract?.options?.length) out.push(`Options: ${contract.options.join(' ')}`);
+  if (contract?.transactional && !contract.options.includes('--force-running')) {
+    out.push('While CapCut is open: `capcutctl stage start` first. --force-running writes all the same, and CapCut can save over it.');
+  }
   out.push('', 'Run `capcutctl help` for every command.');
   return `${out.join('\n')}\n`;
 }

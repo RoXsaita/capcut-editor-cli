@@ -189,21 +189,30 @@ echo '{"segments": [], "from": "uv"}' > "$2/out.json"
             self.assertEqual(json.loads(legacy.read_text())["language"], "legacy-first",
                              "the legacy unkeyed transcript is still never overwritten")
 
-    def test_arabic_prefix_chain_is_review_only_and_all_beats_are_retained(self):
+    def test_a_beat_that_the_next_beat_says_again_in_full_leaves_the_default_list(self):
         beats = [
             beat(0, "اضغطوا على زر النشر", 0, 0.0, 2.0),
             beat(1, "اضغطوا على زر النشر وبعدها انتظروا", 0, 2.1, 5.0),
             beat(2, "اضغطوا على زر النشر وبعدها انتظروا للنتيجة", 0, 5.1, 8.0),
+            # Whisper gave the first word of the next sentence to this beat.
+            beat(3, "If something is missing, the gate says no. If", 0, 9.0, 12.0),
+            beat(4, "If something is missing, the gate says no, and names the fix.", 0, 12.1, 16.0),
         ]
 
-        groups = group_duplicates(beats)
+        self.assertEqual(suggested_keep(beats, group_duplicates(beats)), [2, 4])
 
-        self.assertFalse(any(
-            len(group["members"]) > 1 and group.get("status") != "review"
-            for group in groups
-        ))
-        self.assertTrue(any(group.get("status") == "review" for group in groups))
-        self.assertEqual(suggested_keep(beats, groups), [0, 1, 2])
+    def test_beats_that_only_open_alike_stay_and_the_first_is_a_question(self):
+        beats = [
+            beat(0, "An agent edited this. No, again. An", 0, 0.0, 4.0),
+            beat(1, "An agent edited this video, and it never opened CapCut.", 0, 4.1, 8.0),
+            beat(2, "You do not need a camera.", 0, 9.0, 11.0),
+            beat(3, "You do not need a studio.", 0, 11.1, 13.0),
+            beat(4, "And then", 0, 13.1, 14.0),
+            beat(5, "And then you post it.", 0, 14.1, 16.0),
+        ]
+
+        self.assertEqual(suggested_keep(beats, group_duplicates(beats)), [0, 1, 2, 3, 4, 5])
+        self.assertEqual([(b["id"], b["false_start"]["beat"]) for b in beats if b.get("false_start")], [(0, 1), (2, 3)])
 
     def test_first_word_in_preserves_explicit_trust_even_with_low_confidence(self):
         word = first_word_in({

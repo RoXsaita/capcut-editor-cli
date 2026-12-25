@@ -44,7 +44,7 @@ export const COMMAND_DOCS = Object.freeze({
 
   find: doc('broll', 'When is it on screen (--shows), said (--says) or did anything happen (--moments).', 'capcutctl find "publish" --media screen.mp4 --shows --strip'),
   match: doc('broll', 'Sentence → screen-moment shot list; weak matches stay on the face; --apply writes.', 'capcutctl match --project NAME --screen screen.mp4 --out shots.json', true),
-  'verify-shots': doc('broll', 'Blind before/action/after check of placed shots; CONTRADICTED blocks.', 'capcutctl verify-shots --project NAME --shots shots.json'),
+  'verify-shots': doc('broll', 'Blind before/action/after check of placed shots, by the words on the screen; exit 1 on CONTRADICTED.', 'capcutctl verify-shots --project NAME --shots shots.json'),
   add: doc('broll', 'Place full-frame source media on an overlay track.', 'capcutctl add --project NAME --media screen.mp4 --at 5 --dur 3 --track broll --dry-run', true),
   'replace-media': doc('broll', 'Relink a clip to another file, keeping its keyframes.', 'capcutctl replace-media --project NAME --file new.mp4 --at 5 --track broll --dry-run', true),
   alpha: doc('check', 'Premultiply ProRes alpha overlays in place; CapCut paints a straight file\'s hidden colour as a haze.', 'capcutctl alpha --project NAME'),

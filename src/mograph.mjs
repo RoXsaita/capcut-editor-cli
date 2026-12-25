@@ -146,9 +146,9 @@ async function openTemplate(browser, template, params, { profile, fps, scale = 1
   try {
     meta = await page.evaluate(() => window.__mograph.ready);
   } catch (error) {
-    const message = String(error.message || error);
-    const code = /MOGRAPH_[A-Z_]+/.exec(message)?.[0] || 'MOGRAPH_TEMPLATE_ERROR';
-    fail(code, `${template}: ${message.split('\n')[0].replace(/^.*?Error:\s*/, '')}`);
+    const said = String(error.message || error).split('\n')[0].replace(/^.*?Error:\s*/, '');
+    const [, code = 'MOGRAPH_TEMPLATE_ERROR', message] = said.match(/^(?:(MOGRAPH_[A-Z_]+): )?(.*)$/);
+    fail(code, message.startsWith(template) ? message : `${template}: ${message}`);
   }
   if (errors.length) fail('MOGRAPH_TEMPLATE_ERROR', `${template}: ${errors[0]}`);
   const box = await page.evaluate(() => window.__mograph.bounds());

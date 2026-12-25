@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import privacy
 import rl2_take
+from swift_helper import helper_path
 
 BIG_BLOCKS = 12      # of 64 (8x8 mask)
 BIG_SCORE = 7.0      # ~99th percentile on 165029
@@ -52,7 +53,6 @@ SEND_TITLE = re.compile(r"^send( message)?$", re.I)
 PROMPT_KEYS = 20      # a typed burst this long is him writing a prompt, not a shortcut
 OVERSAMPLE = 1.6      # privacy + OCR dupes drop frames after the cap; pick extra, trim after
 WIDTH = 1280
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def take_start(take_dir):
@@ -275,16 +275,6 @@ def build_timeline(events, apps, rules):
     return tl, filtered
 
 
-def ocr_binary():
-    cache = os.path.expanduser("~/.cache/capcutctl/watcher")
-    os.makedirs(cache, exist_ok=True)
-    src = os.path.join(HERE, "ocr.swift")
-    exe = os.path.join(cache, "ocr")
-    if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
-        subprocess.run(["swiftc", "-O", "-o", exe, src], check=True)
-    return exe
-
-
 def extract(video, vt, dst):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{vt:.3f}", "-i", video, "-frames:v", "1",
                     "-vf", f"scale={WIDTH}:-2", "-q:v", "4", dst], check=True)
@@ -371,7 +361,7 @@ def main():
             extract(os.path.join(take, "screen-clean.mp4"), k["vt"], k["tmp"])
         timing["extract_s"] = round(time.time() - t, 2)
         t = time.time()
-        exe = ocr_binary()
+        exe = helper_path("watcher/ocr.swift")
         recs = {}
         if gated:
             res = subprocess.run([exe] + [k["tmp"] for k in gated], check=True, capture_output=True, text=True)

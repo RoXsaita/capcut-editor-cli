@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import find  # noqa: E402
 import path_batch  # noqa: E402
+import swift_helper  # noqa: E402
 import xray_text  # noqa: E402
 
 
@@ -64,10 +66,19 @@ class PathBatchTests(unittest.TestCase):
         self.assertEqual(len(short.stdout.split("\n")[:-1]), 36, "missing answers stay missing")
 
     def test_both_text_readers_use_it(self):
-        with patch.object(find, "run_on_paths", return_value=subprocess.CompletedProcess([], 0, "[]\n[]\n")) as run:
-            self.assertEqual(len(find._ocr_frames(["a.png", "b.png"])), 2)
-        self.assertEqual(run.call_args.args[1], ["a.png", "b.png"])
-        with patch.object(xray_text, "run_on_paths", return_value=subprocess.CompletedProcess([], 0, '{"path": "a.png"}\n')) as run:
+        def answers(module, stdout, code=0):
+            return patch.object(module, "run_on_paths", return_value=subprocess.CompletedProcess([], code, stdout, "it broke"))
+
+        with patch.object(swift_helper, "helper_path"):
+            with answers(swift_helper, "[]\n[]\n") as run:
+                self.assertEqual(len(find._ocr_frames(["a.png", "b.png"])), 2)
+            self.assertEqual(run.call_args.args[1], ["a.png", "b.png"])
+            # A picture that nobody could read is named; it is never a picture without text.
+            for stdout, code, said in (('[]\n{"error": "cannot read it"}\n', 0, "b.png: cannot read it"),
+                                       ("[]\n", 0, "it broke"), ("", 1, "it broke")):
+                with answers(swift_helper, stdout, code), self.assertRaisesRegex(SystemExit, said):
+                    find._ocr_frames(["a.png", "b.png"])
+        with answers(xray_text, '{"path": "a.png"}\n') as run:
             self.assertEqual(xray_text.run_vision("helper", ["a.png"]), {"a.png": {"path": "a.png"}})
         self.assertEqual(run.call_args.args[1], ["a.png"])
 
@@ -87,7 +98,8 @@ class FindIndexTests(unittest.TestCase):
                 patch.object(find, "load_ocr_record", return_value=({0: "q", 1: "other"}, {})), \
                 contextlib.redirect_stdout(output):
             find.main()
-        self.assertNotIn("held", output.getvalue())
+        self.assertEqual(output.getvalue().splitlines()[1:], ["       0s ->      0s   held    1s  (shorter than --settle 1.5s)"],
+                         "a run too short to count as stable was counted, and its time was not told")
 
     def test_same_basename_sources_use_their_own_ocr_indexes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,7 +127,7 @@ class FindIndexTests(unittest.TestCase):
             cache.mkdir()
             missing = root / "missing.mp4"
             missing.write_bytes(b"missing")
-            with patch.object(find, "CACHE", str(cache)), self.assertRaisesRegex(SystemExit, "--refresh"):
+            with patch.object(find, "CACHE", str(cache)), self.assertRaisesRegex(SystemExit, "--shows$"):
                 load_ocr(missing)
 
             stale = root / "stale.mp4"
@@ -124,7 +136,7 @@ class FindIndexTests(unittest.TestCase):
             stale.write_bytes(b"after")
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0), \
-                    self.assertRaisesRegex(SystemExit, "stale.*--refresh"):
+                    self.assertRaisesRegex(SystemExit, "stale.*--shows$"):
                 load_ocr(stale)
 
             incomplete = root / "incomplete.mp4"
@@ -132,14 +144,14 @@ class FindIndexTests(unittest.TestCase):
             write_ocr(cache, incomplete, {0: "partial", 1: "partial"}, 4.0)
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=4.0), \
-                    self.assertRaisesRegex(SystemExit, "incomplete OCR coverage.*--refresh"):
+                    self.assertRaisesRegex(SystemExit, "incomplete OCR coverage.*--shows$"):
                 load_ocr(incomplete)
 
             legacy = root / "legacy.mp4"
             legacy.write_bytes(b"legacy")
             (cache / "legacy.ocr.json").write_text(json.dumps({"0": "unverified"}))
             with patch.object(find, "CACHE", str(cache)), \
-                    self.assertRaisesRegex(SystemExit, "untrusted legacy.*--refresh"):
+                    self.assertRaisesRegex(SystemExit, "untrusted legacy.*--shows$"):
                 load_ocr(legacy)
 
     def test_same_basename_whisper_caches_are_selected_by_token(self):
@@ -217,17 +229,37 @@ class FindIndexTests(unittest.TestCase):
             self.assertEqual(find._base_stem("Downloads__screen"), "screen")
             self.assertEqual(find._base_stem("F7ED__screen__1a2b3c4d_2"), "screen")
 
+    def test_the_first_search_reads_the_recording_and_the_next_uses_what_it_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media, cache = Path(tmp).resolve() / 'my "$(id)" screen.mp4', Path(tmp) / "cache"
+            media.write_bytes(b"a recording")
+
+            def read(source, _cache_dir):
+                return json.loads(write_ocr(cache, source, {0: {"text": "hit publish", "boxes": []}}, 1.0).read_text())
+
+            with patch.object(find, "CACHE", str(cache)), patch.object(find, "_probe_duration", return_value=1.0):
+                with self.assertRaisesRegex(SystemExit, re.escape(f"find \"WORDS\" --media '{media}' --shows") + "$"):
+                    find.ocr_boxes(media, 0)       # a command that writes does not start to read a long recording
+                for _ in range(2):
+                    said = io.StringIO()
+                    with patch.object(find, "build_ocr_index", side_effect=read) as build, \
+                            patch.object(sys, "argv", ["find.py", "publish", "--media", str(media), "--shows", "--settle", "0"]), \
+                            contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+                        find.main()
+                    self.assertIn("1 run(s) on screen", said.getvalue())
+                self.assertEqual(build.call_count, 0, "the second search reads nothing")
+
     def test_refresh_builds_and_reloads_a_tiny_real_media_index(self):
-        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")
-                and os.path.isfile(find.OCR_BIN) and os.access(find.OCR_BIN, os.X_OK)):
-            self.skipTest("ffmpeg, ffprobe, and the Vision OCR helper are required")
+        if sys.platform != "darwin" or not all(map(shutil.which, ("ffmpeg", "ffprobe", "swiftc"))):
+            self.skipTest("macOS, ffmpeg, ffprobe and swiftc are required")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             media = root / "tiny.mp4"
+            # The font is named by its file: to find one, ffmpeg reads every font of the Mac (30 s in a new home folder).
             result = subprocess.run([
                 "ffmpeg", "-v", "error", "-f", "lavfi",
                 "-i", "color=c=white:s=640x360:r=30:d=2.1",
-                "-vf", "drawtext=text=HELLO:fontcolor=black:fontsize=80:x=(w-text_w)/2:y=(h-text_h)/2",
+                "-vf", "drawtext=text=HELLO:fontfile=/System/Library/Fonts/Helvetica.ttc:fontcolor=black:fontsize=80:x=(w-text_w)/2:y=(h-text_h)/2",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", str(media),
             ], capture_output=True, text=True)
             if result.returncode != 0:
@@ -311,7 +343,7 @@ class FindIndexTests(unittest.TestCase):
             }))
             with patch.object(find, "CACHE", str(cache)), \
                     patch.object(find, "_probe_duration", return_value=2.0), \
-                    self.assertRaisesRegex(SystemExit, "untrusted legacy.*--refresh"):
+                    self.assertRaisesRegex(SystemExit, "untrusted legacy.*--shows$"):
                 load_ocr(legacy)
 
 

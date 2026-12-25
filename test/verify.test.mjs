@@ -15,9 +15,10 @@ test('matcher shot files resolve source media and missing strips fail closed', (
   try {
     const file = path.join(dir, 'shots.json');
     fs.writeFileSync(file, JSON.stringify({ shots: [{ id: 'selected', decision: 'place',
-      ops: [{ op: 'layout.screen', media: '/missing-screen.mp4' }] }] }));
+      ops: [{ op: 'layout.screen', media: '/missing-screen.mp4' }] },
+    { id: 'own', decision: 'place', media: '/own.mp4' }, { id: 'list', decision: 'place' }], screen: '/of-the-list.mp4' }));
     const shots = loadVerifyShots({ shotsFile: file });
-    assert.equal(shots[0].media, '/missing-screen.mp4');
+    assert.deepEqual(shots.map(shot => shot.media), ['/missing-screen.mp4', '/own.mp4', '/of-the-list.mp4']);
     assert.throws(() => verifyShots({ shots, outDir: path.join(dir, 'out') }), { code: 'VERIFY_MEDIA_MISSING' });
     const attached = attachSidecarEvidence(shots);
     assert.equal(attached[0].ocr, undefined);
@@ -41,7 +42,7 @@ test('gold+wave: canvas showing is SUPPORTED; chat describing is INSUFFICIENT', 
     after: [...ocr('GOLD', 'canvas'), ...ocr('WAVE', 'canvas')],
     changeScore: 0.8,
   });
-  assert.equal(baselineVerdict(shown), 'SUPPORTED');
+  assert.equal(baselineVerdict(shown)[0], 'SUPPORTED');
 
   const described = brief('Look at the gold wave', {
     before: ocr('gold wave', 'chat'),
@@ -49,7 +50,7 @@ test('gold+wave: canvas showing is SUPPORTED; chat describing is INSUFFICIENT', 
     after: ocr('gold wave', 'chat'),
     changeScore: 0.4,
   });
-  assert.equal(baselineVerdict(described), 'INSUFFICIENT');
+  assert.equal(baselineVerdict(described)[0], 'INSUFFICIENT');
   assert.equal(changeOccurred(described), true);
 });
 
@@ -61,7 +62,7 @@ test('same button, wrong instance: Publish Live vs Drafts is CONTRADICTED', () =
     changeScore: 0.7,
     clicks: [{ vt: 10, type: 'click' }],
   });
-  assert.equal(baselineVerdict(row), 'CONTRADICTED');
+  assert.equal(baselineVerdict(row)[0], 'CONTRADICTED');
 });
 
 test('right screen, wrong instance: Grok Build vs Grok Chat is CONTRADICTED', () => {
@@ -71,7 +72,7 @@ test('right screen, wrong instance: Grok Build vs Grok Chat is CONTRADICTED', ()
     after: ocr('Grok Chat', 'canvas'),
     changeScore: 0.6,
   });
-  assert.equal(baselineVerdict(row), 'CONTRADICTED');
+  assert.equal(baselineVerdict(row)[0], 'CONTRADICTED');
 });
 
 test('unmatched narration and foreign-language UI are insufficient, not contradicted', () => {
@@ -80,7 +81,7 @@ test('unmatched narration and foreign-language UI are insufficient, not contradi
     after: ocr('Dyson cart 1359 PLN', 'canvas'),
     changeScore: 0.8,
   });
-  assert.equal(baselineVerdict(row), 'INSUFFICIENT');
+  assert.equal(baselineVerdict(row)[0], 'INSUFFICIENT');
 });
 
 test('before-vs-after frames swapped is CONTRADICTED', () => {
@@ -90,7 +91,7 @@ test('before-vs-after frames swapped is CONTRADICTED', () => {
     after: ocr('thinking', 'canvas'),
     changeScore: 0.9,
   });
-  assert.equal(baselineVerdict(row), 'CONTRADICTED');
+  assert.equal(baselineVerdict(row)[0], 'CONTRADICTED');
 });
 
 test('an action spoken with no change is CONTRADICTED', () => {
@@ -100,7 +101,7 @@ test('an action spoken with no change is CONTRADICTED', () => {
     after: ocr('Publish', 'canvas'),
     changeScore: 0,
   });
-  assert.equal(baselineVerdict(row), 'CONTRADICTED');
+  assert.equal(baselineVerdict(row)[0], 'CONTRADICTED');
 });
 
 test('brief.json contains no matcher internals', () => {
@@ -134,7 +135,7 @@ test('brief.json contains no matcher internals', () => {
   assert.equal(built.sentence, 'I hit Publish');
 });
 
-test('verifyShots writes brief/prompt, CONTRADICTED blocks, INSUFFICIENT only flags', () => {
+test('verifyShots writes brief/prompt, and says for each shot why it got its verdict', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-verify-'));
   try {
     const summary = verifyShots({
@@ -184,6 +185,8 @@ test('verifyShots writes brief/prompt, CONTRADICTED blocks, INSUFFICIENT only fl
     assert.equal(summary.insufficient, 1);
     assert.equal(summary.blocked[0].id, 'wrong');
     assert.equal(summary.flags[0].id, 'thin');
+    assert.deepEqual(summary.reports.map(row => row.why), ['the screen shows "gold", "wave", and it changes',
+      'the screen shows "grok", but not "build"', 'the screen shows no word of the sentence']);
     const briefFile = JSON.parse(fs.readFileSync(path.join(dir, 'wrong', 'brief.json'), 'utf8'));
     assert.equal(assertBlindBrief(briefFile), true);
     assert.equal(Object.hasOwn(briefFile, 'score'), false);

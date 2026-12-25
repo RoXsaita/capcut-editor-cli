@@ -5,11 +5,12 @@ import path from 'node:path';
 
 import crypto from 'node:crypto';
 
-import { applySpec, readJson } from '../src/core.mjs';
+import { BUNDLED_ASSET_DIR, LOCAL_MEDIA_DIR, applySpec, loadPreset, readJson } from '../src/core.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { normalizePlan, runBuild } from '../src/build.mjs';
 import { clipBox, placementFor, safeZoneAdvice, safeZoneText, safeZoneViolations } from '../src/mograph-geometry.mjs';
 import { anchoredStart, liveMographStart, opMographPlace } from '../src/mograph-place.mjs';
+import { HOUSE_POSITION } from '../src/captions.mjs';
 import { opRipple } from '../src/ripple.mjs';
 import { loadProfile } from '../src/profile.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
@@ -50,6 +51,37 @@ test('placementFor maps a canvas box to CapCut clip scale and half-canvas transf
   assert.ok(Math.abs(band.y - -((1212 + 94) - 960) / 960) < 1e-9, 'y is positive UP');
   // A 2x render displays at the same size.
   assert.ok(Math.abs(placementFor({ x: 205, y: 1212, w: 582, h: 188 }, undefined, 2).scale - band.scale) < 1e-9);
+});
+
+test('a graphic whose sound CapCut never downloaded here gets our own, as a copy in the project', () => {
+  const { dir, mov } = project();
+  // The draft came from another Mac: it has the name of the sound, and the file is not here.
+  const presets = loadPreset('sfx'), gone = { ...presets.audioTemplates[presets.accents.pop], id: 'GONE' };
+  for (const folder of [dir, path.join(dir, 'Timelines', 'TIMELINE-ONE')]) {
+    for (const name of ['draft_info.json', 'draft_info.json.bak', 'template-2.tmp']) {
+      const file = path.join(folder, name), draft = readJson(file);
+      draft.materials.audios.push(gone);
+      fs.writeFileSync(file, JSON.stringify(draft));
+    }
+  }
+  const spec = { version: 1, operations: [place({ file: mov }), place({ file: mov, id: 'kw-2', at: 5, sfx: 'typing' })] };
+  const media = path.join(dir, LOCAL_MEDIA_DIR), copies = () => (fs.existsSync(media) ? fs.readdirSync(media).filter(name => name.endsWith('.wav')) : []);
+  const planned = applySpec(dir, spec, { dryRun: true });
+  assert.deepEqual(copies(), [], 'a dry run copies nothing');
+  const report = apply(dir, spec);
+  for (const { result } of [planned, report]) {
+    const [pop, typing] = result[0].operations;
+    assert.deepEqual([pop.sfx.name, pop.standIn], ['pop.wav', ['pop.wav']]);
+    assert.ok(typing.sfx.unavailable && typing.unavailableSfx.length === 1 && !typing.standIn, 'nothing stands in for a typing bed');
+  }
+  assert.equal(copies().length, 1);
+  assert.deepEqual(fs.readFileSync(path.join(media, copies()[0])), fs.readFileSync(path.join(BUNDLED_ASSET_DIR, 'sfx', 'pop.wav')));
+  const d = doc(dir), sound = d.materials.audios.find(m => m.name === 'pop.wav');
+  assert.equal(sound.path, path.join(media, copies()[0]));
+  assert.ok(!sound.effect_id && !sound.music_id, 'no library id, or CapCut plays another sound');
+  const cues = d.tracks.find(t => t.name === 'mograph-sfx').segments;
+  assert.deepEqual(cues.map(s => [s.material_id, s.target_timerange.start]), [[sound.id, 2_000_000]]);
+  assert.ok(cues[0].source_timerange.duration <= sound.duration);
 });
 
 test('clipBox reads the place back, also after the graphic was moved by hand', () => {
@@ -139,8 +171,10 @@ test('safeZoneAdvice gives the overlap in px and the smallest move that clears e
   assert.deepEqual(advice.shift, { x: 0, y: 190 }, 'down by exactly the overlap');
   assert.deepEqual(safeZoneViolations({ ...box, y: box.y + advice.shift.y }), []);
   assert.deepEqual(advice.suggestCenter, [410, 371], 'from where the graphic stands, never a part of a pixel short');
-  assert.match(safeZoneText(box, advice), /try params\.center \[410, 371\]$/);
-  assert.match(safeZoneText(box, safeZoneAdvice(box)), /move it by \[0, 190\]$/, 'a graphic that has no centre');
+  const lines = [67, HOUSE_POSITION].map(position => Math.round(1920 * (1 - position / 100)));
+  const captions = ` (the captions stand at y ${lines[0]} in a split and at y ${lines[1]} on a full face)`;
+  assert.ok(safeZoneText(box, advice).endsWith(`try params.center [410, 371]${captions}`));
+  assert.ok(safeZoneText(box, safeZoneAdvice(box)).endsWith(`move it by [0, 190]${captions}`), 'a graphic that has no centre');
   // Nothing to move inside the safe band; nothing a single move can fix for the whole canvas.
   assert.deepEqual(safeZoneAdvice({ x: 100, y: 1180, w: 600, h: 200 }).hits, []);
   assert.match(safeZoneText(box, safeZoneAdvice({ x: 0, y: 0, w: 1080, h: 1920 })), /no single move clears it: make it smaller$/);

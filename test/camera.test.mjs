@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { opScaleKeyframe, cameraValue } from '../src/add.mjs';
+import { planScreenMotion } from '../src/screen-camera.mjs';
 
 const U = x => Math.round(x * 1e6);
 const clip = (id, extra = {}) => ({ id, material_id: 'video', extra_material_refs: [],
@@ -130,10 +131,90 @@ test('a focus rect a rounding past the split row clamps to it; a real overshoot 
       assert.ok(Math.abs(seam(value(a.s, 'KFTypeScaleX', t), value(a.s, 'KFTypePositionY', t)) - initial) < 1e-6, 'seam moved');
     }
   }
+  // A viewport that ends on the seam, typed as a round number, is one that ends on the seam.
+  for (const rotation of [0, 180]) {
+    const at = by => ({ selector: { id: 'screen' }, at: 1, focus: rotation ? [600, 400, 300, 200] : [600, 60, 300, 200], hold: 1, viewport: rotation
+      ? [0, Math.round(seam(1.4, -.2) - by), 1080, 400] : [0, 0, 1080, Math.round(seam(1.4, -.2) + by)] });
+    assert.equal(Math.round(seam(1.4, -.2)) === seam(1.4, -.2), false, 'the seam is no whole number here');
+    for (const by of [-0.5, 0, 0.5]) assert.doesNotThrow(() => opScaleKeyframe(masked(rotation).d, at(by)), `${rotation} ${by}`);
+    assert.throws(() => opScaleKeyframe(masked(rotation).d, at(3)), error => error.code === 'FOCUS_MASKED'
+      && error.message.endsWith(`Keep the viewport ${rotation ? 'below' : 'above'} the seam.`));
+  }
   const { s, d } = masked(0);
   const before = structuredClone(s);
   assert.throws(() => opScaleKeyframe(d, { selector: { id: 'screen' }, at: 1, focus: [600, 100, 300, 274], hold: 1 }),
     err => err.code === 'FOCUS_MASKED' && /split row \d/.test(err.message)
       && JSON.stringify(err.details.visibleSource) === JSON.stringify([0, 324]));
   assert.deepEqual(s, before);
+});
+
+test('a focus at the edge of the picture opens no empty strip beside it, with and without a split', () => {
+  // A 1728x1024 recording in the top third of a split: 1080x640, whole above the seam.
+  const recording = masked => {
+    const s = clip('screen', { clip: { scale: { x: 1, y: 1 }, transform: { x: 0, y: 2 / 3 }, alpha: 1 },
+      ...(masked ? { extra_material_refs: ['mask'], enable_video_mask: true } : {}) });
+    const d = doc(s);
+    Object.assign(d.materials.videos[0], { width: 1728, height: 1024 });
+    if (masked) d.materials.common_mask.push({ id: 'mask', resource_type: 'line', config: { rotation: 0, centerY: -1 } });
+    return { s, d };
+  };
+  const edges = (scale, tx, ty) => [540 + tx * 540 - 540 * scale, 540 + tx * 540 + 540 * scale, 960 - ty * 960 - 320 * scale, 960 - ty * 960 + 320 * scale];
+  for (const masked of [true, false]) {
+    for (const focus of [[0, 384, 1080, 640], [0, 0, 700, 400], [1028, 624, 700, 400], [0, 0, 1728, 1024]]) {
+      const { s, d } = recording(masked);
+      const result = opScaleKeyframe(d, { selector: { id: s.id }, at: 1, focus, viewport: [0, 0, 1080, 640], hold: 1 });
+      const [left, right, top, bottom] = edges(result.to, result.transform.x, result.transform.y);
+      assert.ok(left <= 1e-6 && right >= 1080 - 1e-6 && top <= 1e-6 && bottom >= 640 - 1e-6, `${masked} ${focus}: ${[left, right, top, bottom]}`);
+      if (focus[0] === 0 && focus[2] < 1728) assert.match(result.note, /the picture stands \d+x\d+ px off the asked place/);
+      const camera = recording(masked), region = { start: 1, end: 3, focus, viewport: [0, 0, 1080, 640] };
+      const [path] = planScreenMotion(camera.d, { segment: 'screen', regions: [region] }).clips;
+      const [x, , tx, ty] = path.points[1].v;
+      assert.deepEqual([x, tx, ty].map(v => v.toFixed(9)), [result.to, result.transform.x, result.transform.y].map(v => v.toFixed(9)), 'screen-motion stands at the same place');
+    }
+  }
+  const middle = recording(true);
+  assert.equal(opScaleKeyframe(middle.d, { selector: { id: 'screen' }, at: 1, focus: [600, 300, 500, 300], hold: 1 }).note, undefined, 'a focus with room around it stands where it was asked');
+});
+
+test('a focus that would not be seen is refused, with the part of the recording that stands there', () => {
+  // A phone recording of 1080x2340 at its full width in the top third: 640 rows stand there, from row `first` on.
+  const fit = 1920 / 2340, scale = 1 / fit;
+  const phone = ({ seam = true, split = false, first = 1080 } = {}) => {
+    const s = clip('screen', { clip: { scale: { x: scale, y: scale }, transform: { x: 0, y: (960 - (1170 - first)) / 960 }, alpha: 1 },
+      ...(seam ? { extra_material_refs: ['mask'], enable_video_mask: true } : {}) });
+    const d = doc(s);
+    Object.assign(d.materials.videos[0], { width: 1080, height: 2340 });
+    d.materials.common_mask.push({ id: 'mask', resource_type: 'line', config: { rotation: 0, centerY: 1 - 2 * (first + 640) / 2340 } });
+    if (split) {
+      // The face of a split, over the recording: its lower part, from canvas row 640 on.
+      d.materials.videos.push({ ...d.materials.videos[0], id: 'face', width: 1080, height: 1920 });
+      d.materials.common_mask.push({ id: 'below', resource_type: 'line', config: { rotation: 180, centerY: 1 - 2 * 640 / 1920 } });
+      d.tracks.push({ type: 'video', flag: 2, name: 'content', segments: [clip('talk', { material_id: 'face', enable_video_mask: true, extra_material_refs: ['below'],
+        clip: { scale: { x: 1, y: 1 }, transform: { x: 0, y: 0 }, alpha: 1 } })] });
+    }
+    return d;
+  };
+  const rows = ({ to, transform }, [, y, , h]) => [y, y + h].map(row => Math.round(960 - transform.y * 960 + (row - 1170) * fit * to));
+  const zoom = (d, focus, more) => opScaleKeyframe(d, { selector: { id: 'screen' }, at: 1, hold: 1, focus, ...more });
+  const top = { viewport: [0, 0, 1080, 640] };
+  for (const [options, focus, more] of [[{}, [0, 0, 400, 200], {}], [{}, [0, 0, 400, 200], top], [{ seam: false }, [200, 2000, 600, 200], top]]) {
+    const [, y, , h] = focus;
+    assert.throws(() => zoom(phone(options), focus, more), { code: 'FOCUS_MASKED', message: `The middle of the focus (source rows ${y}-${y + h}) would not be seen: `
+      + `only source rows 1080-1720 stand in that place. Select a region inside them, or bring this part there first: layout broll --row ${y + h / 2}.` });
+  }
+  assert.throws(() => zoom(phone(), [0, 1600, 400, 400]), { code: 'FOCUS_MASKED', message: /only source rows 1080-1720 are visible above the seam/ });
+  // The seam ends what the picture has to cover: the whole of what stands there needs no zoom, also when the
+  // recording goes on far below the seam.
+  for (const first of [1080, 0]) {
+    const whole = zoom(phone({ first }), [0, first, 1080, 640]);
+    assert.deepEqual([whole.to.toFixed(6), rows(whole, [0, first, 1080, 640])], [scale.toFixed(6), [0, 640]], `from row ${first}`);
+  }
+  // Without a seam of its own the recording goes on under the face, where nobody sees whether it ends.
+  for (const more of [{}, top]) {
+    const low = zoom(phone({ seam: false, split: true }), [200, 2000, 600, 200], more);
+    assert.deepEqual([rows(low, [0, 2000, 0, 200]), low.note], [[158, 482], undefined], JSON.stringify(more));
+  }
+  const away = phone();
+  away.tracks[0].segments[0].clip.transform.x = -3;
+  assert.throws(() => zoom(away, [0, 1100, 400, 200]), { code: 'MOTION_HIDDEN' });
 });

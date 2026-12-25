@@ -14,6 +14,11 @@ native structures instead of inventing them. They are not CapCut binaries, not
 a redistribution of CapCut's effect packages, and they will not resolve until
 you download the corresponding effects inside CapCut on your own Mac.
 
+The three short sounds in `assets/sfx` (`click.wav`, `pop.wav`, `impact.wav`) are
+this project's own work, computed with ffmpeg (`aevalsrc`: a sine with a decay, and
+noise). They are under the project's licence. They play when CapCut has not
+downloaded a sound of the shipped preset on your Mac.
+
 Third-party brand names and logo *paths* in `presets/brands.json` are examples
 for the signature pass. Do not commit logo raster files you do not own.
 

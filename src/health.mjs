@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { STAGE_OF, STAGE_RENAMED, activeStage, readJson, shq } from './core.mjs';
+import { STAGE_OF, STAGE_RENAMED, activeStage, projectName, readJson, shq } from './core.mjs';
 import { processStart } from './export-guard.mjs';
 import { DAY, append, quietly, readLog, stateFile } from './run-log.mjs';
 import { stageDirFor, stageRoot } from './stage.mjs';
@@ -60,8 +60,8 @@ function oldStages(now) {
     if (!(days >= STAGE_DAYS) || name !== path.basename(stageDirFor(live, ''))) return [];
     // The edits can exist only in the copy, so no advice here deletes it. And a new project that has the old
     // name of the staged one does not count: `stage commit` finds no stage there, or a copy of its own.
-    const project = path.basename(live), idle = `Nobody has touched the staged copy of "${project}" for ${days} days`;
-    return [quietly(() => activeStage(live))?.startedAt === startedAt ? { what: `${idle}.`, fix: `capcutctl stage commit --project ${shq(project)}` }
+    const idle = `Nobody has touched the staged copy of "${path.basename(live)}" for ${days} days`;
+    return [quietly(() => activeStage(live))?.startedAt === startedAt ? { what: `${idle}.`, fix: `capcutctl stage commit --project ${shq(projectName(live))}` }
       : { what: `${idle}, and no project belongs to it. Only ${stage} has its edits.`, fix: STAGE_RENAMED }];
   }, []));
 }

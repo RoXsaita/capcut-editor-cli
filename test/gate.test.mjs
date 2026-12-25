@@ -128,7 +128,7 @@ test('a title on the first frame is the cover: it needs no sound, and the same s
     return [check(doc, 'template-repeat'), check(doc, 'graphic-sfx')].map(c => c.ok ? 'ok' : c.message);
   };
   assert.deepEqual(rows(titles(0.1)), ['ok', 'ok']);
-  assert.deepEqual(rows(titles(0, 2.7)), ['ok', 'graphics without a sound: hook-title@2.7s. Put one there: capcutctl sfx --project NAME --file SOUND.wav --cues 2.7']);
+  assert.deepEqual(rows(titles(0, 2.7)), ['ok', 'graphics without a sound: hook-title@2.7s. Put one there: capcutctl sfx --project NAME --sound pop --cues 2.7']);
   assert.match(rows(titles(3, 5))[0], /same template within 10s: hook-title at 3s and 5s/);
 });
 
@@ -139,7 +139,7 @@ test('graphic-sfx: his face in a circle over a film is no graphic, and his voice
   assert.equal(check(doc, 'graphic-sfx').ok, true);
   doc.tracks[2].segments.push(over('L', 'L5 code', 5, 7));
   doc.tracks.push({ type: 'audio', name: 'Voice', segments: [{ id: 'V', material_id: 'V', target_timerange: range(5, 7), source_timerange: range(0, 2), volume: 1 }] });
-  assert.match(check(doc, 'graphic-sfx').message, /^graphics without a sound: overlay@5s\. Put one there: capcutctl sfx --project NAME --file SOUND\.wav --cues 5$/);
+  assert.match(check(doc, 'graphic-sfx').message, /^graphics without a sound: overlay@5s\. Put one there: capcutctl sfx --project NAME --sound pop --cues 5$/);
   const heard = (name, desc, a, b, more = {}) => { doc.tracks[4] = { type: 'audio', name, segments: [{ id: 'P', material_id: 'P', desc, target_timerange: range(a, b), source_timerange: range(0, b - a), volume: 1, ...more }] };
     return check(doc, 'graphic-sfx'); };
   assert.equal(heard('Music & SFX', 'pop', 5, 5.4).ok, true, 'a pop on a track that music shares');

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CapcutError, expandHome, resolveMediaPath } from './core.mjs';
-import { maskVisibleRow, opScaleKeyframe, resolveClip } from './add.mjs';
+import { opScaleKeyframe, resolveClip, splitView } from './add.mjs';
 import { peakUpscale, UPSCALE_REFUSE } from './crispness.mjs';
 import { momentsFromSidecar } from './broll-lint.mjs';
 import { pythonForTool } from './python.mjs';
@@ -121,8 +121,9 @@ export function pickBox(hits, click = null, sourceDims = null) {
  * Source-pixel rectangle that, fed to `keyframe --focus`, yields ~`zoom` centred on the box.
  * Clamped so the framed region stays inside the source — the model never emits a coordinate —
  * and, on a split-screen clip, inside `band` ([top, bottom] source rows the split mask shows).
+ * `placeH` is the height on the canvas that shows the clip: a half of a split is lower than the canvas.
  */
-export function focusRectForZoom({ box, sourceW, sourceH, canvasW, canvasH, zoom, band = null }) {
+export function focusRectForZoom({ box, sourceW, sourceH, canvasW, canvasH, zoom, band = null, placeH = canvasH }) {
   if (!(sourceW > 0 && sourceH > 0 && canvasW > 0 && canvasH > 0 && zoom > 0)) {
     throw new CapcutError('punch needs known source and canvas dimensions.', {
       code: 'BAD_FOCUS', exitCode: 2,
@@ -132,7 +133,7 @@ export function focusRectForZoom({ box, sourceW, sourceH, canvasW, canvasH, zoom
   const visW = Math.min(sourceW, (canvasW * 0.9) / (zoom * fit));
   const [top, bottom] = Array.isArray(band) && band[1] > band[0]
     ? [Math.max(0, band[0]), Math.min(sourceH, band[1])] : [0, sourceH];
-  const visH = Math.min(bottom - top, (canvasH * 0.9) / (zoom * fit));
+  const visH = Math.min(bottom - top, (placeH * 0.9) / (zoom * fit));
   const cx = (Number(box.x) + Number(box.w) / 2) * sourceW;
   const cy = (Number(box.y) + Number(box.h) / 2) * sourceH;
   const x = Math.min(Math.max(0, cx - visW / 2), sourceW - visW);
@@ -433,7 +434,7 @@ export function loadOcrBoxes(media, t, { cacheDir } = {}) {
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'ocr_boxes failed').trim();
     throw new CapcutError(
-      `punch could not read OCR boxes for this media. ${detail} Run \`capcutctl find --media FILE --shows --refresh\`.`,
+      `Could not read the text on the screen: ${detail}`,
       { code: 'PUNCH_NO_OCR', exitCode: 2 },
     );
   }
@@ -539,14 +540,22 @@ export function opPunch(doc, op = {}, context = {}) {
   // crosses the seam and keyframe --focus refuses it (FOCUS_MASKED).
   const mask = segment.enable_video_mask !== false
     && (doc.materials?.common_mask || []).find(m => (segment.extra_material_refs || []).includes(m.id));
+  const canvasW = Number(canvas.width) || 1080, canvasH = Number(canvas.height) || 1920;
+  const split = mask ? splitView(material, segment, mask, [canvasW, canvasH]) : null;
+  const textRow = Math.round((Number(box.y) + Number(box.h) / 2) * sourceH);
+  if (split && (textRow < split.shown[0] || textRow > split.shown[1])) {
+    throw new CapcutError(`punch: "${on}" is on source row ${textRow}, and only source rows ${split.shown.join('-')} stand in the split.`
+      + (split.lower ? '' : ` Bring it there first: layout broll --row ${textRow}.`),
+    { code: 'FOCUS_MASKED', exitCode: 2, details: { row: textRow, visibleSource: split.shown } });
+  }
   const focus = focusRectForZoom({
     box,
     sourceW,
     sourceH,
-    canvasW: Number(canvas.width) || 1080,
-    canvasH: Number(canvas.height) || 1920,
+    canvasW,
+    canvasH,
     zoom,
-    band: mask ? maskVisibleRow(material, mask)?.band ?? null : null,
+    ...(split ? { band: split.band, placeH: split.lower ? canvasH - split.seam : split.seam } : {}),
   });
 
   const at = timelineOfSource(segment, timing.arrive);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { findIndexFile, findIndexForMaterial, indexStems, INDEX_MISMATCH } from '../src/video-index.mjs';
-import { findWords, resolveAnchors } from '../src/anchors.mjs';
+import { findWords, resolveAnchors, voiceLanguage } from '../src/anchors.mjs';
 import { loadEnergy10, loadTranscript } from '../src/stress.mjs';
 import { speechSpans } from '../src/duck.mjs';
 
@@ -141,4 +141,21 @@ test('a screen recording transcript is never chosen for the face', () => withHom
     source_timerange: { start: 0, duration: 2_000_000 }, target_timerange: { start: 1_000_000, duration: 2_000_000 } }] });
   assert.equal(findWords(doc).file, null);
   assert.throws(() => resolveAnchors([{ id: 'x', say: 'click' }], { doc }), err => err.code === 'ANCHOR_NO_WORDS');
+}));
+
+test('the language of the captions is the one that cut heard from the talking head, else the first of the profile', () => withHome(({ home, cache }) => {
+  const heard = (name, language) => {
+    const file = whisper(cache, name, [{ word: 'x', start: 0, end: 1 }], tokenFor(path.join(home, `${name}.mp4`)));
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), language }));
+  };
+  const doc = faceDoc({ id: 'M', type: 'video', path: media(path.join(home, 'take.mp4'), 'take') });
+  assert.equal(voiceLanguage(doc, home), 'en', 'nothing heard yet: the neutral profile');
+  // A recording with a voice in another language, first in the list of the media.
+  doc.materials.videos.unshift({ id: 'SC', type: 'video', path: media(path.join(home, 'screen.mp4'), 'screen'), duration: 4_000_000 });
+  doc.tracks.push({ id: 'T2', type: 'video', flag: 2, name: 'screen', segments: [{ id: 'S2', material_id: 'SC',
+    source_timerange: { start: 0, duration: 2_000_000 }, target_timerange: { start: 1_000_000, duration: 2_000_000 } }] });
+  heard('screen', 'fr');
+  assert.equal(voiceLanguage(doc, home), 'en');
+  heard('take', 'pl');
+  assert.equal(voiceLanguage(doc, home), 'pl');
 }));

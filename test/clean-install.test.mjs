@@ -157,8 +157,9 @@ test('the packed tarball ships no private catalogue, media, or local paths', t =
   for (const name of ['.env', '.env.local']) {
     assert.ok(!relative.includes(name), `${name} must never ship`);
   }
-  assert.ok(!relative.some(file => /\.(mp4|mov|wav|m4a|srt|vtt)$/i.test(file)),
-    'no media or transcripts in the package');
+  const sounds = ['click', 'impact', 'pop'].map(name => path.join('assets', 'sfx', `${name}.wav`));     // made with ffmpeg, see NOTICE
+  assert.deepEqual(relative.filter(file => /\.(mp4|mov|wav|m4a|srt|vtt)$/i.test(file)).sort(), sounds,
+    'our own three sounds, and no other media or transcripts in the package');
   assert.ok(!relative.some(file => file.startsWith('test' + path.sep) || file.includes('__pycache__')),
     'tests and caches are not part of the distributed tool');
 

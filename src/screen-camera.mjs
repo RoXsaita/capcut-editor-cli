@@ -59,7 +59,8 @@ export function planScreenMotion(doc, op = {}) {
     const r = regions[i], previous = regions[i - 1];
     if (!r || ![r.start, r.end].every(Number.isFinite) || r.start < start || r.end + zoomOut > end + 1e-9
         || r.end - r.start < zoomIn - 1e-9 || (previous && r.start < previous.end)) {
-      fail('Focus regions must be ordered, non-overlapping timeline ranges inside the selected clip, with room for entrance and final exit.');
+      fail('Focus regions must be ordered, non-overlapping timeline ranges inside the selected clip, with room for entrance and final exit. '
+        + 'A zoom that stays to the end of the clip: capcutctl keyframe --focus X,Y,W,H --hold 0.');
     }
     if (!r.focus) fail('Every screen-motion region requires a source-pixel focus rectangle.');
   }
@@ -79,25 +80,6 @@ export function planScreenMotion(doc, op = {}) {
       const values = PROPERTIES.map((p, j) => cameraValue(s, p, Math.round(sourceTime(s, r.start + zoomIn) * 1e6), baseValues(s)[j]));
       if (!(s.common_keyframes || []).some(k => k.property_type === 'KFTypeScaleY')
           && (s.uniform_scale?.on ?? (baseValues(s)[0] === baseValues(s)[1]))) values[1] = values[0];
-      const masked = s.enable_video_mask !== false && (doc.materials?.common_mask || []).some(m => (s.extra_material_refs || []).includes(m.id));
-      if (!masked && !frames.length) {
-        // An edge focus cannot be centered without uncovering the background.
-        // Keep the original visible recording footprint covered. These bounds
-        // are linear in scale/position, so bounded synchronized native curves stay
-        // inside them too. Mask seams and linked frames retain their own guards.
-        const m = doc.materials.videos.find(m => m.id === s.material_id);
-        const fit = Math.min(W / m.width, H / m.height), hw = m.width * fit / 2, hh = m.height * fit / 2;
-        const [sx, sy, tx, ty] = baseValues(s), cx = W / 2 + tx * W / 2, cy = H / 2 - ty * H / 2;
-        const left = Math.max(0, cx - hw * sx), right = Math.min(W, cx + hw * sx);
-        const top = Math.max(0, cy - hh * sy), bottom = Math.min(H, cy + hh * sy);
-        if (right <= left || bottom <= top) fail('The recording has no visible footprint on the canvas.', 'MOTION_HIDDEN');
-        const grow = Math.max(1, (right - left) / (2 * hw * values[0]), (bottom - top) / (2 * hh * values[1]));
-        values[0] *= grow; values[1] *= grow;
-        const targetX = Math.max(right - hw * values[0], Math.min(left + hw * values[0], W / 2 + values[2] * W / 2));
-        const targetY = Math.max(bottom - hh * values[1], Math.min(top + hh * values[1], H / 2 - values[3] * H / 2));
-        values[2] = (targetX - W / 2) / (W / 2);
-        values[3] = (H / 2 - targetY) / (H / 2);
-      }
       return values;
     });
   });

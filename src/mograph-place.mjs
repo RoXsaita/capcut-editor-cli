@@ -25,7 +25,7 @@ import path from 'node:path';
 import { CapcutError, seededId } from './core.mjs';
 import { opClipAdd } from './add.mjs';
 import { insertOverlayTrack, layoutAudit, renumberTracks } from './layouts.mjs';
-import { audioSegment, ensureAudio, ensureAudioTrack, sfxPresets, unavailableSfx } from './polish.mjs';
+import { audioSegment, ensureAudio, ensureAudioTrack, ownAudio, sfxPresets } from './polish.mjs';
 import { placeStill } from './signature.mjs';
 import { placementFor } from './mograph-geometry.mjs';
 import { carryLevels, snapshotLevels } from './levels.mjs';
@@ -193,21 +193,22 @@ export function opMographPlace(doc, op, context = {}) {
 
   // The paired cue. Graphics lead their word; the sound lands on the graphic's first frame
   // unless the op carries its own lead. Missing SFX on this machine is reported, not faked.
-  let sfx = null;
+  let sfx = null, standIn = null;
   if (op.sfx && op.noSfx !== true) {
     const presets = sfxPresets();
     const name = presets.accents?.[op.sfx] || op.sfx;
-    const audioId = presets.audioTemplates?.[name] ? ensureAudio(doc, name, key => mint(`sfx:${key}`)) : null;
-    if (audioId) {
-      const tpl = presets.audioTemplates[name];
+    const mintFn = key => mint(`sfx:${key}`);
+    const audio = presets.audioTemplates?.[name] ? ensureAudio(doc, name, mintFn, context.projectDir) || ownAudio(doc, name, context, mintFn) : null;
+    if (audio) {
       const lead = op.sfxLead ?? 0;
-      const len = Math.min(S(tpl.duration || US(0.5)), 1.2, duration + lead);
+      const len = Math.min(S(audio.duration || US(0.5)), 1.2, duration + lead);
       const lane = ensureAudioTrack(doc, MOGRAPH_SFX_LANE, key => mint(key));
       const volume = op.sfxVolume ?? presets.rules?.volume ?? 1;
-      lane.segments.push(audioSegment(doc, audioId, Math.max(0, at - lead), len, `mograph:${op.id}:sfx`, volume,
+      lane.segments.push(audioSegment(doc, audio.id, Math.max(0, at - lead), len, `mograph:${op.id}:sfx`, volume,
         mographSfxDesc(op.id), key => mint(key)));
       lane.segments.sort((a, b) => a.target_timerange.start - b.target_timerange.start);
-      sfx = { name, at: r3(Math.max(0, at - lead)) };
+      sfx = { name: audio.name, at: r3(Math.max(0, at - lead)) };
+      if (audio.name !== name) standIn = audio.name;
     } else {
       sfx = { name, unavailable: true };
     }
@@ -231,7 +232,8 @@ export function opMographPlace(doc, op, context = {}) {
     replaced,
     ...(carried.length ? { carried } : {}),
     sfx,
-    ...(sfx?.unavailable ? { unavailableSfx: unavailableSfx() } : {}),
+    ...(sfx?.unavailable ? { unavailableSfx: [sfx.name] } : {}),
+    ...(standIn ? { standIn: [standIn] } : {}),
     importVerified: op.importVerified === true,
     fps: profile.canvas.fps,
   };

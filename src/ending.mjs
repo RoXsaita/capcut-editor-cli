@@ -191,7 +191,7 @@ export async function runEnding(projectDir, options = {}) {
   let doc = null, captured = null;
   if (projectDir) {
     // Before the project is read: this can wait minutes for an export, and an edit made meanwhile moves the end.
-    if (!options.dryRun) assertCapcutClosed({ forceRunning: options.forceRunning, probe: options.processProbe });
+    if (!options.dryRun) assertCapcutClosed({ forceRunning: options.forceRunning, probe: options.processProbe, project: projectDir });
     const loaded = loadProject(projectDir);
     doc = (loaded.groups.find(g => g.name.startsWith('timeline:')) || loaded.groups[0]).doc;
     if (!options.frame) captured = captureLastFrame(doc, projectDir, { fps: doc.fps || 30 });

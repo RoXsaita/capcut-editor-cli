@@ -70,6 +70,62 @@ class FrameAccuracyTests(unittest.TestCase):
         for point in [(39, 30), (81, 30), (60, 19), (60, 41)]:
             self.assertEqual(canvas.getpixel(point), (0, 0, 0, 255))
 
+    def test_captions_are_drawn_in_their_place_and_size_with_joined_letters(self):
+        text = {"id": "T", "font_path": str(ROOT / "tools/caption_engine/fonts/Changa-ExtraBold.ttf"), "font_size": 28,
+                "content": json.dumps({"text": "التطبيق"})}
+        word = {"material_id": "T", "target_timerange": {"start": 1_000_000, "duration": 500_000}, "clip": {"transform": {"x": 0, "y": 0.34}}}
+        doc = {"canvas_config": {"width": 540, "height": 960}, "materials": {"texts": [text]}, "tracks": [{"type": "text", "segments": [word]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            file = os.path.join(tmp, "frame.png")
+            Image.new("RGB", (540, 960), (0, 90, 0)).save(file)
+            before = Path(file).read_bytes()
+            self.assertEqual(frame_qa.draw_captions(tmp, doc, 0.999, file), [])
+            plain = SimpleNamespace(returncode=8, stderr="No such filter: 'ass'")
+            with patch.object(frame_qa, "_run_command", return_value=plain), self.assertRaisesRegex(SystemExit, "libass"):
+                frame_qa.draw_captions(tmp, doc, 1.0, file)
+            self.assertEqual(Path(file).read_bytes(), before)
+            self.assertEqual(frame_qa.draw_captions(tmp, doc, 1.0, file), ["التطبيق"])
+            with Image.open(file) as drawn:
+                self.assertEqual(drawn.size, (540, 960))
+                rows, columns = np.nonzero(np.asarray(drawn.convert("RGB")).min(axis=2) > 200)
+        # Half a canvas: the word is 94 px high with its edge on the full one, and the seam's line stands at y 634.
+        self.assertTrue(30 <= np.ptp(rows) <= 50, np.ptp(rows))
+        self.assertAlmostEqual((rows.min() + rows.max()) / 2, 317, delta=15)
+        self.assertAlmostEqual((columns.min() + columns.max()) / 2, 270, delta=4)
+        self.assertLess(np.ptp(columns), 180, "258 when the Arabic letters stand alone")
+
+    def test_captions_with_two_scripts_hidden_text_and_text_that_cannot_be_read(self):
+        def draw(text, clip=None, font="tools/caption_engine/fonts/Changa-ExtraBold.ttf", content=None, **segment):
+            word = {"material_id": "T", "target_timerange": {"start": 0, "duration": 1_000_000}, "clip": clip or {}, **segment}
+            doc = {"canvas_config": {"width": 540, "height": 960}, "tracks": [{"type": "text", "segments": [word]}],
+                   "materials": {"texts": [{"id": "T", "font_path": str(ROOT / font), "content": content or json.dumps({"text": text})}]}}
+            with tempfile.TemporaryDirectory() as tmp:
+                file = os.path.join(tmp, "frame.png")
+                Image.new("RGB", (540, 960)).save(file)
+                words = frame_qa.draw_captions(tmp, doc, 0.5, file)
+                with Image.open(file) as drawn:
+                    return words, np.asarray(drawn.convert("L")) > 128
+
+        # Capitals are higher than these Arabic letters. The sentence begins at the right, so the Latin word stands left.
+        for text, why in (("مع MMM", "begins at the right"), ("MMM مع", "begins at the left")):
+            words, ink = draw(text)
+            self.assertEqual(words, [text])
+            columns = np.nonzero(ink.any(axis=0))[0]
+            left, right = (ink[:, part].any(axis=1).argmax() for part in np.array_split(columns, 3)[::2])
+            self.assertLess(left + 5, right, why)
+
+        plain = draw("Hello you")[1]
+        self.assertTrue(np.array_equal(draw("Hello {you}")[1], plain), "braces and a backslash are orders for ffmpeg, not letters")
+        self.assertTrue(np.array_equal(draw("Hello\\ you")[1], plain))
+        self.assertGreater(np.ptp(np.nonzero(draw("Hello\nyou")[1])[0]), 1.5 * np.ptp(np.nonzero(plain)[0]), "two lines")
+        for hidden in ({"visible": False}, {"clip": {"alpha": 0}}):
+            words, ink = draw("Hello", **hidden)
+            self.assertEqual((words, ink.any()), ([], False), hidden)
+        self.assertTrue(np.array_equal(draw("Hello", font="package.json")[1], draw("Hello", font="no-such-font.ttf")[1]), "a file that is no font")
+        for odd in ("<font>Hello</font>", "[]"):
+            with self.assertRaisesRegex(SystemExit, "the text from 0 s on is saved in a form that this tool does not read"):
+                draw("", content=odd)
+
     def setUp(self):
         frame_qa._cache_reset()
 
@@ -106,6 +162,18 @@ class FrameAccuracyTests(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), b"preview")
             self.assertEqual(victim.read_bytes(), b"keep this")
             self.assertTrue(planted.is_symlink())
+
+    def test_a_preview_prints_a_line_for_each_tenth_of_the_way_and_not_for_each_frame(self):
+        out = io.StringIO()
+        started = frame_qa.time.monotonic()
+        with contextlib.redirect_stdout(out):
+            for frame in range(711):
+                frame_qa._emit_preview_progress(None, frame, 710, started)
+        lines = out.getvalue().splitlines()
+        self.assertEqual([line.split("(")[1].split(")")[0] for line in lines], [f"{n}%" for n in range(0, 101, 10)])
+        with contextlib.redirect_stdout(out), patch.object(frame_qa.time, "monotonic", return_value=started + 60):
+            frame_qa._emit_preview_progress(None, 710, 710, started)
+        self.assertEqual(len(out.getvalue().splitlines()), 12, "a slow render still says that it lives")
 
     def test_ffmpeg_legacy_progress_field_uses_microseconds(self):
         process = SimpleNamespace(stderr=io.StringIO("out_time_ms=500000\n"), poll=lambda: 0, wait=lambda: 0)
@@ -409,14 +477,25 @@ class PreviewAndSamplingTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(sys, "argv", [
                 "frame_qa.py", "--project", str(self.project), "--preview", "preview.mp4",
-                "--at-cuts", "--sheet",
+                "--at-cuts", "--sheet", "--captions",
         ]), contextlib.redirect_stderr(output):
             with self.assertRaises(SystemExit) as caught:
                 frame_qa.main()
         self.assertEqual(caught.exception.code, 2)
-        self.assertIn("--at-cuts", output.getvalue())
-        self.assertIn("--sheet", output.getvalue())
+        self.assertIn("--preview cannot be combined with --at-cuts, --sheet, --captions;", output.getvalue())
         self.assertIn("separate targeted QA and preview commands", output.getvalue())
+
+    def test_a_shortened_option_and_captions_without_a_frame_are_refused(self):
+        for arguments, message in (
+                (["--proj", str(self.project), "--times", "1"], "unrecognized arguments: --proj"),
+                (["--project", str(self.project), "--times", "1", "--rects-only", "--captions"], "--captions draws on the written frame"),
+        ):
+            output = io.StringIO()
+            with patch.object(sys, "argv", ["frame_qa.py", *arguments]), contextlib.redirect_stderr(output), \
+                    self.assertRaises(SystemExit) as caught:
+                frame_qa.main()
+            self.assertEqual(caught.exception.code, 2)
+            self.assertIn(message, output.getvalue())
 
     def test_preview_cache_reuses_the_full_fingerprint(self):
         calls = []

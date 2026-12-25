@@ -24,6 +24,7 @@ function raises(fn) {
 test('a frame exactly half the canvas is a crop, not a capture', () => {
   assert.ok(isPreframed({ width: 1080, height: 960, canvas: [1080, 1920] }));
   assert.equal(isPreframed({ width: 1080, height: 960, canvas: [1080, 1920] }).region, 'upper/lower half');
+  assert.equal(isPreframed({ width: 1080, height: 640, canvas: [1080, 1920] }).region, 'top third', 'the split line stands at y 640 since 24 Dec 2026');
   assert.ok(isPreframed({ width: 540, height: 1920, canvas: [1080, 1920] }));
 });
 

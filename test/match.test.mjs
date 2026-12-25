@@ -7,11 +7,15 @@ import { fileURLToPath } from 'node:url';
 import { pythonForTool } from '../src/python.mjs';
 import assert from 'node:assert/strict';
 import {
-  loadBoxesAtTimes, tokenize, sentencesFromWords, timelineSentence, textScore, scorePair,
-  alignMonotone, matchShots, shotsToSpec, writersAccept, MATCH_WRITER_OPS,
+  loadBoxesAtTimes, loadMatchInputs, tokenize, sentencesFromWords, timelineSentence, textScore, scorePair,
+  alignMonotone, matchShots, readShotsFile, shotsToSpec, writersAccept, MATCH_WRITER_OPS,
   SKIP_SCORE, DEFAULT_MIN_MARGIN, sentenceKind,
 } from '../src/match.mjs';
 import { UPSCALE_REFUSE } from '../src/crispness.mjs';
+import { applySpec, readJson } from '../src/core.mjs';
+import { lintProjectBroll } from '../src/broll-lint.mjs';
+import { loadVerifyShots } from '../src/verify.mjs';
+import { buildProject } from './helpers/polish-project.mjs';
 
 const box = (text, region, extra = {}) => ({
   text, region, conf: 0.9, x: extra.x ?? 0.3, y: extra.y ?? 0.4, w: extra.w ?? 0.2, h: extra.h ?? 0.06,
@@ -81,7 +85,7 @@ test('correct alignment picks the moment whose canvas shows the words', () => {
   assert.equal(result.placed, 1);
   assert.equal(result.shots[0].decision, 'place');
   assert.equal(result.shots[0].moment.start, 20);
-  assert.ok(result.shots[0].ops.some(op => op.op === 'layout.screen'));
+  assert.deepEqual(result.shots[0].ops.slice(0, 2).map(op => op.op), ['clip.add', 'layout.broll'], 'a landscape recording');
 });
 
 test('describes-vs-shows: chat text about gold wave loses to the canvas that shows it', () => {
@@ -250,7 +254,7 @@ test('shotsToSpec never places a flagged shot even if leftover ops remain', () =
     shots: [
       { decision: 'flag', ops: [{ op: 'layout.screen', media: '/screen.mp4', at: 1, duration: 2, src: 0 }] },
       { decision: 'none', ops: [{ op: 'clip.add', media: '/screen.mp4', at: 2, duration: 1 }] },
-      { decision: 'place', ops: [{ op: 'layout.screen', media: '/screen.mp4', at: 4, duration: 2, src: 10 }] },
+      { decision: 'place', ops: [{ op: 'layout.screen', media: '/screen.mp4', at: 4, duration: 2, src: 10, width: 900, height: 1200 }] },
     ],
   });
   assert.equal(spec.operations.length, 1);
@@ -273,6 +277,20 @@ test('scorePair weights canvas above chat for the same tokens', () => {
   assert.ok(canvas.total > chat.total);
   assert.ok(chat.total < SKIP_SCORE);
   assert.ok(canvas.total > SKIP_SCORE);
+});
+
+test('a recording without a list of its changes is refused with the way on, never answered with "no B-roll"', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-match-plain-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const screen = path.join(dir, 'my "$(id)" take.mp4');
+  fs.writeFileSync(screen, 'a recording');
+  assert.throws(() => loadMatchInputs({ screen, projectDir: dir }), error => {
+    assert.deepEqual([error.code, error.exitCode], ['MATCH_NO_CHANGES', 2]);
+    assert.ok(error.message.includes(`capcutctl find "WORDS" --media '${screen}' --shows`), error.message);
+    return true;
+  });
+  fs.writeFileSync(path.join(dir, 'change.ndjson'), '');
+  assert.throws(() => loadMatchInputs({ screen, projectDir: dir }), { code: 'MATCH_NO_TRANSCRIPT' }, 'an rl2 take goes on');
 });
 
 // Exercise the real Python bridge: ordinary recordings exceed spawnSync's 1 MiB default.
@@ -328,7 +346,7 @@ function twoShortSentences(secondStart, firstWords = [
     ],
     clicks: [{ type: 'click', vt: 30 }, { type: 'click', vt: 60 }],
     mapper: t => t,
-    screen: '/screen.mp4',
+    screen: '/screen.mp4', width: 720, height: 1050, mediaDuration: 120e6,
   });
 }
 
@@ -359,12 +377,153 @@ test('a shot with under 0.4s before the next one becomes a flag', () => {
 });
 
 test('shotsToSpec refuses overlapping screen shots on one track', () => {
-  const op = (id, at) => ({ op: 'layout.screen', media: '/s.mp4', at, duration: 1, src: 0, track: 'screen', desc: `match:${id}` });
-  assert.throws(() => shotsToSpec({
-    shots: [
-      { decision: 'place', ops: [op('s0', 1)] },
-      { decision: 'place', ops: [op('s1', 1.5)] },
-    ],
-  }), error => error.code === 'CLIP_OVERLAP' && error.exitCode === 2
-    && /match:s0/.test(error.message) && /match:s1/.test(error.message));
+  const op = (id, at) => ({ op: 'layout.screen', media: '/s.mp4', at, duration: 1, src: 0, track: 'screen', desc: `match:${id}`, width: 900 });
+  const shots = [op('s0', 1), op('s1', 1.5)].map(one => ({ decision: 'place', ops: [one] }));
+  // The same when one of the two stands in the project already.
+  for (const placed of [[], shots.slice(0, 1), shots.slice(1)]) {
+    assert.throws(() => shotsToSpec({ shots }, { standing: new Set(shotsToSpec({ shots: placed }).clips) }), error => error.code === 'CLIP_OVERLAP'
+      && error.exitCode === 2 && /match:s0/.test(error.message) && /match:s1/.test(error.message));
+  }
+  const two = [op('s0', 1), { ...op('s1', 1.5), track: 'other' }];
+  assert.equal(shotsToSpec({ shots: [{ decision: 'place', ops: two }] }).operations.length, 2, 'two lanes of his own can show at one time');
+});
+
+/** A small project, and one shot list after the other put into it: [recording, start, more]. */
+const SIZES = { 'laptop.mp4': [1920, 1080], 'ultrawide.mp4': [2560, 1080], 'phone.mp4': [720, 1050] };
+function placeLists(...lists) {
+  const dir = buildProject(), base = path.dirname(dir), file = path.join(base, 'shots.json');
+  for (const name of Object.keys(SIZES)) fs.writeFileSync(path.join(base, name), name);
+  const probe = media => { const [width, height] = SIZES[path.basename(media)]; return { width, height, duration: 60e6 }; };
+  const clips = copy => {
+    const doc = readJson(path.join(dir, copy, 'draft_info.json')), found = [];
+    for (const track of doc.tracks) for (const segment of track.segments || []) {
+      const media = path.basename(doc.materials.videos.find(m => m.id === segment.material_id)?.path || '').split('__').at(-1);
+      if (SIZES[media]) found.push({ media, lane: track.name, at: segment.target_timerange.start / 1e6, id: segment.id, clip: segment.clip });
+    }
+    return found.sort((a, b) => a.at - b.at);
+  };
+  const after = lists.map(list => {
+    fs.writeFileSync(file, JSON.stringify(list.map(([media, start, more]) => (
+      { decision: 'place', media, timeline: { start, end: start + 1 }, source: { in: 1, out: 2 }, ...more }))));
+    applySpec(dir, shotsToSpec(readShotsFile(file), { probe }), { forceRunning: true });
+    return clips('.');
+  });
+  assert.deepEqual(clips('Timelines/TIMELINE-ONE'), after.at(-1), 'both copies of the project say the same');
+  return { dir, after };
+}
+
+test('a landscape shot is framed by its own clip, whatever the shots are called', () => {
+  const scales = clips => clips.map(row => `${row.media} ${row.clip.scale.x.toFixed(3)}`);
+  assert.deepEqual(scales(placeLists([['laptop.mp4', 0.5], ['ultrawide.mp4', 2.5]]).after[0]), ['laptop.mp4 1.053', 'ultrawide.mp4 1.405']);
+  assert.deepEqual(scales(placeLists([['ultrawide.mp4', 0.5], ['laptop.mp4', 2.5]]).after[0]), ['ultrawide.mp4 1.405', 'laptop.mp4 1.053']);
+  // `match` counts from s0 in each run: the second list must not touch the clip of the first.
+  const [first, both] = placeLists([['laptop.mp4', 0.5, { id: 's0', row: 400 }]], [['ultrawide.mp4', 5, { id: 's0' }]]).after;
+  assert.deepEqual(both[0], first[0], 'the older clip stays as it was');
+  assert.deepEqual(scales(both), ['laptop.mp4 1.053', 'ultrawide.mp4 1.405']);
+});
+
+test('a laptop shot and a phone shot stand in one project, in every order', () => {
+  const laptop = at => ['laptop.mp4', at], phone = at => ['phone.mp4', at];
+  for (const lists of [[[laptop(0.5), phone(2.5)]], [[phone(0.5), laptop(2.5)]], [[laptop(0.5)], [phone(2.5)]], [[phone(0.5)], [laptop(2.5)]]]) {
+    const placed = placeLists(...lists).after.at(-1);
+    assert.deepEqual(Object.fromEntries(placed.map(row => [row.media, row.lane])), { 'laptop.mp4': 'screen-wide', 'phone.mp4': 'screen' },
+      JSON.stringify(lists));
+  }
+  assert.throws(() => placeLists([laptop(0.5), phone(1)]), { code: 'CLIP_OVERLAP' }, 'the card would hide the split');
+});
+
+test('the list that match makes can be placed as it is, also when a sentence names something on the screen', () => {
+  for (const media of ['laptop.mp4', 'phone.mp4']) {
+    const [width, height] = SIZES[media], spoken = [{ word: 'press', start: 1, end: 1.3 }, { word: 'publish', start: 1.4, end: 1.8 }];
+    const { shots: [shot] } = matchShots({ words: spoken, moments: [moment(5, [box('Publish', 'toolbar')])], mapper: t => t,
+      screen: media, width, height, mediaDuration: 60e6, minMargin: 0 });
+    assert.deepEqual([shot.decision, shot.punchOn], ['place', 'Publish']);
+    assert.deepEqual(placeLists([[media, 1, shot]]).after[0].map(row => [row.media, row.at]), [[media, 1]]);
+  }
+});
+
+test('match --apply a second time leaves the shots alone that stand in the project', async t => {
+  const { main, setOutput } = await import('../src/cli.mjs');
+  const dir = buildProject(), screen = path.join(path.dirname(dir), 'laptop.mp4'), file = path.join(path.dirname(dir), 'shots.json');
+  fs.writeFileSync(screen, 'laptop');
+  const shot = start => ({ decision: 'place', timeline: { start, end: start + 1 }, source: { in: 1, out: 2 } });
+  let printed = '';
+  t.after(setOutput(chunk => { printed += chunk; return true; }));
+  const apply = async (...shots) => {
+    printed = '';
+    fs.writeFileSync(file, JSON.stringify({ screen, width: 1920, height: 1080, mediaDuration: 60e6, shots }));
+    await main(['match', '--project', dir, '--shots', file, '--apply', '--force-running', '--json']);
+    return JSON.parse(printed);
+  };
+  const starts = () => readJson(path.join(dir, 'draft_info.json')).tracks.find(track => track.name === 'screen-wide').segments
+    .map(segment => segment.target_timerange.start / 1e6);
+  assert.ok((await apply(shot(1))).applied.snapshot);
+  const again = await apply(shot(1));
+  assert.deepEqual([again.applied, again.reason], [false, 'every placed shot stands in the project already']);
+  await apply(shot(1), shot(5));
+  assert.deepEqual(starts(), [1, 5], 'a list that grows places the new shot');
+});
+
+test('the checks know every placed shot as a recording, in the split and in the card', () => {
+  for (const media of ['laptop.mp4', 'phone.mp4']) {
+    const { dir } = placeLists([[media, 1, { timeline: { start: 1, end: 1.5 }, source: { in: 1, out: 1.5 } }]]);
+    const doc = readJson(path.join(dir, 'draft_info.json')), lint = lintProjectBroll(doc, { projectDir: dir });
+    assert.deepEqual((lint.issues || lint.findings).map(row => row.code), ['BROLL_TOO_SHORT'], media);
+    assert.equal(loadVerifyShots({ doc, projectDir: dir }).length, 1, media);
+    // A long wait and then a result: the wait runs fast, and the result plays at normal speed.
+    const [clips] = placeLists([[media, 1, { timeline: { start: 1, end: 3 }, source: { in: 1, out: 6 }, resultAt: 5 }]]).after;
+    assert.deepEqual(clips.map(row => row.at.toFixed(2)), ['1.00', '1.17'], media);
+  }
+});
+
+test('a shot written by hand needs its recording, its place and its source window, nothing more', () => {
+  const probe = file => { assert.equal(file, '/takes/screen.mp4'); return { width: 900, height: 1200, duration: 60e6 }; };
+  const mine = { id: 'mine', decision: 'place', media: '/takes/screen.mp4', timeline: { start: 4, end: 7.2 }, source: { in: 31.5, out: 34.7 } };
+  const [op, ...more] = shotsToSpec({ shots: [mine] }, { probe }).operations;
+  assert.deepEqual(more, []);
+  assert.deepEqual([op.op, op.media, op.at, op.duration, op.src, op.srcDur.toFixed(3), op.width, op.height, op.mediaDuration],
+    ['layout.screen', '/takes/screen.mp4', 4, 3.2, 31.5, '3.200', 900, 1200, 60e6], 'the size is measured, never the preset\'s');
+  assert.equal(writersAccept([op]).ok, true);
+  assert.equal(shotsToSpec({ shots: [{ ...mine, source: { in: 31.5 } }] }, { probe }).operations[0].srcDur.toFixed(3), '3.200', 'at normal speed when no end is given');
+
+  // The list of `match` knows its recording: a flag that somebody decided on needs one word changed.
+  const listed = twoShortSentences(10.3, [{ word: 'Figma.', start: 10.0, end: 10.2 }]);
+  assert.equal(listed.screen, '/screen.mp4');
+  const flag = listed.shots.find(shot => shot.decision === 'flag');
+  Object.assign(flag, { decision: 'place', timeline: { start: 2, end: 3 }, onScreen: 1 });
+  const placed = shotsToSpec(listed, { probe: () => assert.fail('the list has the size already') }).operations.filter(row => row.op === 'layout.screen');
+  assert.deepEqual(placed.map(row => [row.at, row.width]).sort(([a], [b]) => a - b), [[2, 720], [10.3, 720]]);
+
+  // A landscape recording has no place in the framed card: it goes into the split, and two of them never stand on each other.
+  const wide = { probe: () => ({ width: 1920, height: 1080, duration: 60e6 }) };
+  const [add, frame, ...rest] = shotsToSpec({ shots: [mine] }, wide).operations;
+  assert.deepEqual([rest.length, add.op, add.media, add.at, add.width, frame.op, frame.selector, frame.row, frame.scale.toFixed(4)],
+    [0, 'clip.add', '/takes/screen.mp4', 4, 1920, 'layout.broll', { id: add.id }, 540, '1.0535']);
+  assert.equal(shotsToSpec({ shots: [{ ...mine, row: 200 }] }, wide).operations[1].row, 200);
+  assert.equal(writersAccept([add, frame]).ok, true);
+  assert.throws(() => shotsToSpec({ shots: [mine, { ...mine, id: 'next', timeline: { start: 6, end: 8 } }] }, wide), { code: 'CLIP_OVERLAP' });
+
+  // The same for a shot with its own operations: without a size the clip took the size of the face.
+  const own = { op: 'clip.add', media: '/takes/screen.mp4', at: 1, duration: 2 };
+  const [sized] = shotsToSpec({ shots: [{ decision: 'place', ops: [own] }] }, wide).operations;
+  assert.deepEqual(sized, { ...own, width: 1920, height: 1080, mediaDuration: 60e6, id: sized.id });
+  assert.equal(shotsToSpec({ shots: [{ decision: 'place', ops: [{ ...own, width: 5 }] }] }, wide).operations[0].width, 5);
+  // A list from `match --out` has the operations in it. A time that somebody changes there makes another clip of it.
+  const [moved, framed] = shotsToSpec({ shots: [{ decision: 'place', ops: [{ ...add, at: 5 }, frame] }] }, wide).operations;
+  assert.notEqual(moved.id, add.id);
+  assert.deepEqual([moved.at, framed.selector], [5, { id: moved.id }]);
+
+  // The list names its recordings from its own folder, wherever the command runs.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-shots-'));
+  fs.writeFileSync(path.join(dir, 'shots.json'), JSON.stringify([{ ...mine, media: 'screen.mp4' }, { decision: 'place', ops: [{ op: 'clip.add', media: '../b.mp4' }] },
+    { ...mine, media: '~/c.mp4' }]));
+  const read = readShotsFile(path.join(dir, 'shots.json')).shots;
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual([read[0].media, read[1].ops[0].media, read[2].media],
+    [path.join(dir, 'screen.mp4'), path.join(path.dirname(dir), 'b.mp4'), path.join(os.homedir(), 'c.mp4')]);
+
+  for (const bad of [{ media: undefined }, { timeline: undefined }, { timeline: { start: 4 } }, { source: undefined }]) {
+    assert.throws(() => shotsToSpec({ shots: [{ ...mine, ...bad }] }, { probe }),
+      error => error.code === 'BAD_SHOTS' && /^Shot mine .*"media".*"timeline".*"source"/.test(error.message), JSON.stringify(bad));
+  }
 });

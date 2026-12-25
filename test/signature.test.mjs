@@ -1,4 +1,5 @@
 import './helpers/sfx-fixture.mjs';   // use synthetic audio, independent of CapCut's local cache
+import { BUNDLED_ASSET_DIR } from '../src/core.mjs';
 import { gateReport } from '../src/gate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -278,7 +279,7 @@ test('a missing logo asset is an error, not a silent skip', () => {
     /NO_LOGO_ASSET|no logo file/);
 });
 
-test('missing per-machine signature sound is skipped and reported', () => {
+test('a signature sound that CapCut never downloaded here plays as our own, and the result says so', () => {
   const dir = tmpDir('capcut-signature-sfx-test-');
   const previous = process.env.CAPCUTCTL_PRESET_DIR;
   try {
@@ -289,9 +290,18 @@ test('missing per-machine signature sound is skipped and reported', () => {
     const d = doc();
     const result = opSignature(d, { endcard: { text: 'Follow' } });
     assert.equal(result.endcard.text, 'Follow');
-    assert.equal(result.sfx, 0);
-    assert.deepEqual(result.unavailableSfx, [preset.audioTemplates[preset.rules.endcardSfx].name]);
-    assert.deepEqual(d.materials.audios, []);
+    assert.equal(result.sfx, 1);
+    assert.deepEqual([result.standIn, result.unavailableSfx], [['pop.wav'], undefined]);
+    assert.deepEqual(d.materials.audios.map(m => m.path), [path.join(BUNDLED_ASSET_DIR, 'sfx', 'pop.wav')]);
+    const cue = d.tracks.flatMap(t => t.segments || []).find(s => s.desc === 'sig:sfx:endcard');
+    assert.equal(cue.source_timerange.duration, d.materials.audios[0].duration, 'no longer than the file');
+    // Nothing of ours fits a typing bed: that one is left out and named.
+    preset.audioTemplates[preset.rules.endcardSfx].name = 'Typing sound';
+    process.env.CAPCUTCTL_PRESET_DIR = path.join(dir, 'typing');
+    fs.mkdirSync(process.env.CAPCUTCTL_PRESET_DIR);
+    fs.writeFileSync(path.join(process.env.CAPCUTCTL_PRESET_DIR, 'signature.json'), JSON.stringify(preset));
+    const silent = doc(), without = opSignature(silent, { endcard: { text: 'Follow' } });
+    assert.deepEqual([without.sfx, without.unavailableSfx, silent.materials.audios], [0, ['Typing sound'], []]);
   } finally {
     if (previous == null) delete process.env.CAPCUTCTL_PRESET_DIR;
     else process.env.CAPCUTCTL_PRESET_DIR = previous;

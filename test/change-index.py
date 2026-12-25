@@ -388,7 +388,7 @@ class FindWiringTests(unittest.TestCase):
             output = io.StringIO()
             with patch.object(sys, "argv", ["find.py", "--media", str(media), "--moments"]), \
                     patch.object(find, "_probe_duration", return_value=10.0), \
-                    patch.object(find, "_ocr_frame", side_effect=AssertionError("OCR was called")), \
+                    patch.object(find, "read_text", side_effect=AssertionError("OCR was called")), \
                     contextlib.redirect_stdout(output):
                 find.main()
         self.assertIn("1 moment(s)", output.getvalue())
@@ -409,14 +409,14 @@ class MomentCacheTests(unittest.TestCase):
             media, index = self.take(tmp)
             cache = str(Path(tmp) / "cache")
             with patch.object(find, "_extract_frame_at"), \
-                    patch.object(find, "_ocr_frame", return_value="signal bay"), \
-                    patch.object(find, "OCR_BIN", sys.executable), \
+                    patch.object(find, "helper_path"), \
+                    patch.object(find, "_ocr_frames", return_value=["signal bay"]), \
                     contextlib.redirect_stderr(io.StringIO()):
                 first = find.load_moment_record(media, index, cache_dir=cache)
             self.assertEqual(first[5.0]["text"], "signal bay")
             self.assertEqual(first[5.0]["boxes"], [])
 
-            with patch.object(find, "_ocr_frame", side_effect=AssertionError("rebuilt")), \
+            with patch.object(find, "_ocr_frames", side_effect=AssertionError("rebuilt")), \
                     contextlib.redirect_stderr(io.StringIO()):
                 again = find.load_moment_record(media, index, cache_dir=cache)
             self.assertEqual(again, first)
@@ -428,9 +428,8 @@ class MomentCacheTests(unittest.TestCase):
             media, index = self.take(tmp)
             cache = str(Path(tmp) / "cache")
             with patch.object(find, "_extract_frame_at"), \
-                    patch.object(find, "_ocr_frame",
-                                 return_value={"text": "signal bay", "boxes": [box]}), \
-                    patch.object(find, "OCR_BIN", sys.executable), \
+                    patch.object(find, "helper_path"), \
+                    patch.object(find, "_ocr_frames", return_value=[{"text": "signal bay", "boxes": [box]}]), \
                     contextlib.redirect_stderr(io.StringIO()):
                 samples = find.load_moment_record(media, index, cache_dir=cache)
             self.assertEqual(samples[5.0]["text"], "signal bay")
@@ -444,8 +443,8 @@ class MomentCacheTests(unittest.TestCase):
             media, index = self.take(tmp)
             cache = str(Path(tmp) / "cache")
             with patch.object(find, "_extract_frame_at"), \
-                    patch.object(find, "_ocr_frame", return_value="signal bay"), \
-                    patch.object(find, "OCR_BIN", sys.executable), \
+                    patch.object(find, "helper_path"), \
+                    patch.object(find, "_ocr_frames", return_value=["signal bay"]), \
                     contextlib.redirect_stderr(io.StringIO()):
                 find.load_moment_record(media, index, cache_dir=cache)
 

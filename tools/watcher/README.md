@@ -8,7 +8,7 @@ writes a journal per 15-min window. Prototype; nothing is scheduled.
 - `pick.py`: picks keyframes from change.ndjson and trace.ndjson (settle, focus, prompt, typing, scroll,
   drift), caps them at 30 per 15 min, extracts 1280-px JPEGs by seeking, runs OCR, and applies the
   privacy gates.
-- `ocr.swift`: Apple Vision OCR. It is compiled on first use to ~/.cache/capcutctl/watcher/ocr.
+- `ocr.swift`: Apple Vision OCR. It is built on first use (tools/swift_helper.py).
 - `privacy.py`: the app / OCR-phrase / click-title denylist. It runs before anything reaches the
   model, and logs only rule and time. Your own overrides go in
   ~/.config/capcutctl/watcher-denylist.json.

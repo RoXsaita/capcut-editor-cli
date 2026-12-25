@@ -786,6 +786,33 @@ export function maskVisibleRow(material, mask) {
   return { row, lower, band: lower ? [row, sh] : [0, row] };
 }
 
+/** The source rows of a split that stand on the canvas: its seam is on canvas row `seam`, and one source row takes `pixels` there. */
+const rowsInView = ({ row, lower }, seam, pixels, sourceH, canvasH) => (lower ? [row, row + (canvasH - seam) / pixels] : [row - seam / pixels, row])
+  .map(value => Math.round(Math.max(0, Math.min(sourceH, value))));
+
+/** A split clip as it stands: `maskVisibleRow`, the canvas row of its seam, and the source rows that are seen (`shown`). */
+export function splitView(material, segment, mask, [W, H]) {
+  const split = maskVisibleRow(material, mask);
+  if (!split) return null;
+  const { transform, scale } = segment.clip || {}, pixels = Math.min(W / material.width, H / material.height) * (scale?.y ?? 1);
+  const seam = H / 2 - (transform?.y ?? 0) * H / 2 + (split.row - material.height / 2) * pixels;
+  return { ...split, seam, shown: rowsInView(split, seam, pixels, material.height, H) };
+}
+
+/** The canvas row where a split face above this clip begins: below it the clip is not seen. Null when no such face covers all of its time. */
+function faceEdge(doc, { segment, trackIndex }, [W, H]) {
+  const principal = principalIndex(doc), { start, duration } = segment.target_timerange;
+  if (principal == null || principal <= trackIndex) return null;
+  const edges = (doc.tracks[principal].segments || []).filter(({ target_timerange: t }) => overlaps(start, start + duration, t.start, t.start + t.duration)).map(face => {
+    const material = (doc.materials?.videos || []).find(m => m.id === face.material_id);
+    const mask = face.enable_video_mask !== false && (doc.materials?.common_mask || [])
+      .find(m => m.resource_type === 'line' && !m.config?.invert && (face.extra_material_refs || []).includes(m.id));
+    const split = splitView(material, face, mask, [W, H]);
+    return split?.lower ? split.seam : NaN;
+  });
+  return edges.length && edges.every(Number.isFinite) ? Math.max(...edges) : null;
+}
+
 function cameraRect(value, name, width, height) {
   const r = typeof value === 'string' ? value.split(',').map(Number) : value;
   if (!Array.isArray(r) || r.length !== 4 || !r.every(Number.isFinite)
@@ -904,29 +931,59 @@ export function opScaleKeyframe(doc, op) {
         }
       }
       focusRect = [x, y, w, h];
-      const defaults = mask ? [0, lower ? seam : 0, W, lower ? H - seam : seam] : [0, 0, W, H];
+      const edge = mask ? null : faceEdge(doc, entry, [W, H]);        // a recording without a seam of its own, under a split face
+      const defaults = mask ? [0, lower ? seam : 0, W, lower ? H - seam : seam] : [0, 0, W, edge ?? H];
       const [vx, vy, vw, vh] = cameraRect(op.viewport || defaults, '--viewport', W, H);
       let pixels = Math.min(vw / w, vh / h) * 0.9;
       if (mask) {
-        const band = split.band.map(r3);
+        const band = rowsInView(split, seam, fit * from, sh, H);
         const details = { row: r3(row), lower, visibleSource: band, focus: [x, y, w, h].map(r3) };
         if (lower ? y < row : y + h > row) {
           throw new CapcutError(
             `Focus rectangle crosses the split mask at split row ${Math.round(row)} of ${sh}: only source rows `
-            + `${band[0]}-${band[1]} are visible on this ${lower ? 'lower' : 'upper'} half. Select a region inside that band.`,
+            + `${band[0]}-${band[1]} are visible ${lower ? 'below' : 'above'} the seam. Select a region inside that band.`,
             { code: 'FOCUS_MASKED', exitCode: 2, details });
         }
-        if ((!lower && vy + vh > seam + 1e-6) || (lower && vy < seam - 1e-6)) {
+        // The seam that a clip's numbers give is a hair off the round row (639.9998 for 640).
+        if ((!lower && vy + vh > seam + 1) || (lower && vy < seam - 1)) {
           throw new CapcutError(
             `Viewport crosses the split seam (canvas y ${r3(seam)}, split row ${Math.round(row)} of the source). `
-            + 'Keep the viewport on this half of the split.',
+            + `Keep the viewport ${lower ? 'below' : 'above'} the seam.`,
             { code: 'FOCUS_MASKED', exitCode: 2, details: { ...details, seam: r3(seam) } });
         }
         pixels = Math.min(pixels, lower ? (vy + vh - seam) / (y + h - row) : (seam - vy) / (row - y));
       }
+      const middle = () => [vx + vw / 2 - (x + w / 2 - sw / 2) * pixels, vy + vh / 2 - (y + h / 2 - sh / 2) * pixels];
+      let [cx, cy] = middle();
+      if (!frames.length) {
+        // A focus at the edge of the picture cannot stand in the middle: a strip of what lies behind would
+        // open beside it. The picture keeps covering what it covers now (a linked frame has its own check).
+        const covered = (centre, size, limit) => [Math.max(0, centre - size * fit * from / 2), Math.min(limit, centre + size * fit * from / 2)];
+        const across = covered(W / 2 + base.tx * W / 2, sw, W), down = covered(H / 2 - base.ty * H / 2, sh, H);
+        if (mask) down[lower ? 0 : 1] = seam;
+        else if (edge != null) down[1] = Math.min(down[1], edge);
+        if (across[1] <= across[0] || down[1] <= down[0]) throw new CapcutError('The recording has no visible footprint on the canvas.', { code: 'MOTION_HIDDEN', exitCode: 2 });
+        pixels = Math.max(pixels, (across[1] - across[0]) / sw, (down[1] - down[0]) / (mask ? split.band[1] - split.band[0] : sh));
+        const asked = middle(), keep = (centre, size, [a, b]) => Math.max(b - size * pixels / 2, Math.min(a + size * pixels / 2, centre));
+        [cx, cy] = [keep(asked[0], sw, across), mask ? asked[1] : keep(asked[1], sh, down)];
+        const off = [cx - asked[0], cy - asked[1]].map(Math.round);
+        // The seam holds the picture of a split, and a picture that keeps covering cannot bring every part of itself into view.
+        const lands = [[cx + (x + w / 2 - sw / 2) * pixels, vx, vw, W / 2 + base.tx * W / 2, sw, 'columns', x, w],
+          [mask ? seam + (y + h / 2 - row) * pixels : cy + (y + h / 2 - sh / 2) * pixels, vy, vh, H / 2 - base.ty * H / 2, sh, 'rows', y, h]];
+        for (const [middleAt, low, size, centre, total, name, first, count] of lands) {
+          if (middleAt >= low && middleAt <= low + size) continue;
+          const shown = [low, low + size].map(edgeAt => Math.round(Math.max(0, Math.min(total, (edgeAt - centre) / (fit * from) + total / 2))));
+          throw new CapcutError(`The middle of the focus (source ${name} ${Math.round(first)}-${Math.round(first + count)}) would not be seen: `
+            + `only source ${name} ${shown.join('-')} stand in that place. Select a region inside them`
+            + (name === 'rows' && !lower ? `, or bring this part there first: layout broll --row ${Math.round(first + count / 2)}.` : '.'),
+          { code: 'FOCUS_MASKED', exitCode: 2, details: { [name]: shown, focus: focusRect.map(r3) } });
+        }
+        if (Math.abs(pixels / (fit * from) - 1) < 0.005) focusNote = [focusNote, 'no zoom in: the focus needs all that stands there now'].filter(Boolean).join('; ');
+        if (off.some(Boolean)) focusNote = [focusNote, `the picture stands ${off.map(Math.abs).join('x')} px off the asked place, so that no empty strip opens at its edge`].filter(Boolean).join('; ');
+      }
       to = pixels / fit;
-      tx = (vx + vw / 2 - (x + w / 2 - sw / 2) * pixels - W / 2) / (W / 2);
-      ty = (H / 2 - (vy + vh / 2 - (y + h / 2 - sh / 2) * pixels)) / (H / 2);
+      tx = (cx - W / 2) / (W / 2);
+      ty = (H / 2 - cy) / (H / 2);
     }
     if (mask) ty = (H / 2 - (seam - (row - sh / 2) * fit * to)) / (H / 2);
   }

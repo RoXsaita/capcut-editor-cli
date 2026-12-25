@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from aroll import (
     AUDIO_RAMP_FRAMES,
     FRAME,
+    _made,
+    _print_child,
     add_audio_ramps,
     apply_audio_ramps,
     apply_boundary_adjustments,
@@ -669,6 +672,24 @@ class CapcutctlCallbackTests(unittest.TestCase):
         self.assertEqual(cmd[2:4], ["apply", "--project"])
         self.assertEqual(cmd[cmd.index("--root") + 1], "/drafts")
         self.assertIn("--force-running", cmd)
+
+    def test_a_child_that_worked_says_one_line_and_one_that_failed_says_all(self):
+        scenes = [{"start": 0, "end": 1.5, "source": 4}, {"start": 1.5, "end": 2, "source": 9}]
+        record = json.dumps({"scenes": scenes, "duration": 50.0, "carriedOver": "none", "note": "Open CapCut once."}, indent=2)
+        dry = json.dumps({"scenes": scenes, "dryRun": True}, indent=2)       # with a "Preset 3": no carriedOver, never a duration
+        for code, printed, expected in (
+            (0, f"warning: a note first\n{record}\n",
+             "warning: a note first\nmade the project: 2 clips, 2.00 s\n  carried over: none\n  Open CapCut once.\n"),
+            (0, f"{dry}\n", "would make the project: 2 clips, 2.00 s\n"),
+            (1, f"{record}\n", f"{record}\n"),
+            (2, "NO_TEMPLATE: not here\n", "NO_TEMPLATE: not here\n"),
+            (0, '{\n  "another": "record"\n}\n', '{\n  "another": "record"\n}\n'),
+            (0, "", ""),
+        ):
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                _print_child(subprocess.CompletedProcess([], code, stdout=printed), _made)
+            self.assertEqual(said.getvalue(), expected)
 
     def test_callback_falls_back_to_path_and_names_a_missing_capcutctl(self):
         with patch.dict("os.environ", {"CAPCUTCTL_NODE": "", "CAPCUTCTL_BIN": ""}):

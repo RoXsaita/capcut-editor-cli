@@ -489,6 +489,7 @@ function finishCreate(projectDir, { name, root, templateDir, options, probe, sce
   let contentTrack = null;
   let shifted = 0;
   let durationUs = 0;
+  let has = {};
   const ids = idPool();
   const staged = [];
   const transactionId = uuid();
@@ -540,6 +541,7 @@ function finishCreate(projectDir, { name, root, templateDir, options, probe, sce
     }
     if (fps != null) doc.fps = fps;
     durationUs = doc.duration || 0;
+    has = { canvas: clone(doc.canvas_config || null), fps: doc.fps || null };
     const text = stableJson(doc);
     for (const file of group.files) {
       const temp = `${file}.capcutctl-${transactionId}.tmp`;
@@ -613,10 +615,10 @@ function finishCreate(projectDir, { name, root, templateDir, options, probe, sce
     scenes: scenes.map(s => ({ start: s.start / 1e6, end: (s.start + s.duration) / 1e6, source: s.source / 1e6 })),
     carriedOver: options.blank ? emptied(options) : `preset content shifted by ${(shifted / 1e6).toFixed(3)}s`,
     duration: durationUs / 1e6,
-    canvas: canvas || null,
-    fps: fps || null,
+    ...has,
     created: true,
-    ...registration
+    ...registration,
+    ...(registration.registered ? {} : { note: 'CapCut has no list of projects in this folder yet: open CapCut once, and look for the project there.' })
   };
 }
 

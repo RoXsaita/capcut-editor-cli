@@ -399,6 +399,27 @@ test('dry-run add does not rewrite created.json', () => {
   assert.equal(created.preserved.end, 10_000_000);
 });
 
+test('a dry run takes a file from outside the project for each live copy, and copies nothing', () => {
+  const f = fixture();
+  const file = { width: 1080, height: 1920, mediaDuration: 60_000_000, localize: true };
+  for (const op of [
+    addOp(f, { localize: true }),
+    { op: 'layout.screen', media: f.broll, at: 1, duration: 2, ...file, width: 720, height: 1050 },
+    { op: 'replace.media', selector: { id: 'SUBJECT' }, path: f.broll, ...file },
+    { op: 'material.relink', selector: { id: 'VIDEO' }, path: f.broll, localize: true },
+  ]) {
+    const { result, changedGroups } = applySpec(f.project, { version: 1, operations: [op] }, { forceRunning: true, dryRun: true });
+    assert.equal(changedGroups.length, 2, `${op.op} plans both copies`);
+    assert.equal(result.length, 2);
+  }
+  assert.equal(fs.existsSync(path.join(f.project, 'Resources')), false);
+  // The real run still refuses a file that is not there, also one that would lie inside the project.
+  for (const media of [path.join(f.temp, 'none.mp4'), path.join(f.project, 'none.mp4')]) {
+    assert.throws(() => localizeMedia(f.project, media), { code: 'MISSING_SOURCE' });
+  }
+  assert.throws(() => localizeMedia(f.project, path.join(f.temp, 'none.mp4'), undefined, { dryRun: true }), { code: 'MISSING_SOURCE' });
+});
+
 test('shift past the end extends and slides the preserved window', () => {
   const f = fixture({ duration: 10_000_000, endcard: true });
   applySpec(f.project, { version: 1, operations: [addOp(f, { at: 1, duration: 2 })] }, { forceRunning: true });

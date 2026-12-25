@@ -24,6 +24,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -33,10 +34,9 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import change_index
 from audio_index import _write_json_atomic, same_source, source_key, source_token
-from path_batch import run_on_paths
+from swift_helper import OCR, helper_path, read_text
 
 CACHE = os.path.expanduser("~/Downloads/.video-index")
-OCR_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vision", "ocr")
 # v4 tags each box with region chat|canvas|toolbar. v3 kept geometry but no region and
 # is refused so a --refresh rebuilds rather than searching an untagged index.
 OCR_INDEX_VERSION = 4
@@ -371,56 +371,13 @@ def _mask_at(index, when):
     return 0, app
 
 
-def _ocr_entry(path, rows):
-    if not isinstance(rows, list):
-        raise SystemExit(f"OCR returned an unexpected result for {path}")
-    boxes = []
-    for row in rows:
-        obs = _ocr_observation(row)
-        if obs is not None:
-            boxes.append(obs)
+def _ocr_entry(rows):
+    boxes = [obs for obs in map(_ocr_observation, rows) if obs is not None]
     return {"text": _normalise_text(" ".join(box["text"] for box in boxes)), "boxes": boxes}
 
 
-def _ocr_frame(path):
-    try:
-        result = subprocess.run(
-            [OCR_BIN, path, "--languages", "en-US,ar"],
-            capture_output=True, text=True,
-        )
-    except OSError as error:
-        raise SystemExit(f"could not run the Vision OCR helper: {error}") from None
-    if result.returncode != 0:
-        detail = (result.stderr or "").strip() or "OCR helper returned an error"
-        raise SystemExit(f"OCR failed for {path}: {detail}")
-    try:
-        rows = json.loads(result.stdout or "[]")
-    except json.JSONDecodeError as error:
-        raise SystemExit(f"OCR returned invalid JSON for {path}: {error}") from None
-    return _ocr_entry(path, rows)
-
-
 def _ocr_frames(paths):
-    """OCR many frames in one helper process; a helper built before --batch falls back to one per frame."""
-    if not paths:
-        return []
-    try:
-        result = run_on_paths([OCR_BIN, "--batch", "--languages", "en-US,ar"], paths)
-    except OSError as error:
-        raise SystemExit(f"could not run the Vision OCR helper: {error}") from None
-    lines = (result.stdout or "").split("\n")[:-1]
-    if result.returncode != 0 or len(lines) != len(paths):
-        return [_ocr_frame(path) for path in paths]
-    entries = []
-    for path, line in zip(paths, lines, strict=True):
-        try:
-            rows = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise SystemExit(f"OCR returned invalid JSON for {path}: {error}") from None
-        if isinstance(rows, dict) and "error" in rows:
-            raise SystemExit(f"OCR failed for {path}: {rows['error']}")
-        entries.append(_ocr_entry(path, rows))
-    return entries
+    return [_ocr_entry(rows) for rows in read_text(paths)]
 
 
 def _ocr_record(media, token, duration, frames):
@@ -522,10 +479,7 @@ def build_ocr_index(media, cache_dir=None):
     token = source_token(media)
     duration = _probe_duration(media)
     expected = _expected_samples(duration)
-    if not os.path.isfile(OCR_BIN) or not os.access(OCR_BIN, os.X_OK):
-        raise SystemExit(
-            "the OCR helper is not built. Run:\n"
-            "  swiftc -O -o tools/vision/ocr tools/vision/ocr.swift")
+    helper_path(OCR)       # what is missing shows now, not after the frames are cut out
 
     with tempfile.TemporaryDirectory(prefix="capcutctl-ocr-") as tmp:
         pattern = os.path.join(tmp, "frame-%06d.jpg")
@@ -572,7 +526,8 @@ def build_ocr_index(media, cache_dir=None):
     return record
 
 
-def load_ocr_record(media, refresh=False, cache_dir=None):
+def load_ocr_record(media, refresh=False, cache_dir=None, build=False):
+    """The text of each second. Without a good index: SystemExit with the command that makes one, or `build` it."""
     media = canonical_media(media)
     if refresh:
         record = build_ocr_index(media, cache_dir)
@@ -610,11 +565,12 @@ def load_ocr_record(media, refresh=False, cache_dir=None):
             continue
         return frames, data
 
-    detail = f" {problems[0]}." if problems else ""
-    raise SystemExit(
-        f"no verified OCR index for {media}.{detail} "
-        "Run `capcutctl find ... --media FILE --shows --refresh`."
-    )
+    if build:
+        print(f"  OCR index: {problems[0] if problems else 'none yet'}; reading the whole recording", file=sys.stderr)
+        return load_ocr_record(media, refresh=True, cache_dir=cache_dir)
+    why = f" ({problems[0]})" if problems else ""
+    raise SystemExit(f'no index of the text in this recording{why}. Run: '
+                     f'capcutctl find "WORDS" --media {shlex.quote(media)} --shows')
 
 
 def ocr_boxes(media, t, refresh=False, cache_dir=None, region=None):
@@ -674,10 +630,7 @@ def build_moment_index(media, index, cache_dir=None):
     """
     media = canonical_media(media)
     token = source_token(media)
-    if not os.path.isfile(OCR_BIN) or not os.access(OCR_BIN, os.X_OK):
-        raise SystemExit(
-            "the OCR helper is not built. Run:\n"
-            "  swiftc -O -o tools/vision/ocr tools/vision/ocr.swift")
+    helper_path(OCR)       # what is missing shows now, not after the frames are cut out
 
     samples = {}
     with tempfile.TemporaryDirectory(prefix="capcutctl-moments-") as tmp:
@@ -807,7 +760,7 @@ def load_transcript(media):
     detail = f" {problems[0]}." if problems else ""
     raise SystemExit(
         f"no verified transcript for {media}.{detail} "
-        f"Run `capcutctl cut {media}` first."
+        f"Run `capcutctl cut {shlex.quote(media)}` first."
     )
 
 
@@ -933,7 +886,7 @@ def main():
                     help="mean absolute luma delta a frame must reach to be a moment "
                          f"(default {change_index.MIN_SCORE})")
     ap.add_argument("--refresh", action="store_true",
-                    help="build or replace a verified OCR index before a --shows search")
+                    help="read the recording again; without it, --shows reads a recording once and keeps the result")
     ap.add_argument("--boxes", action="store_true",
                     help="print per-word OCR geometry (top-left, normalised 0..1) for each hit")
     ap.add_argument("--region", choices=["chat", "canvas", "toolbar", "any"], default="any",
@@ -1035,7 +988,7 @@ def main():
         _contact_sheet(a, picks)
         return
 
-    idx, _record = load_ocr_record(a.media, refresh=a.refresh)
+    idx, _record = load_ocr_record(a.media, refresh=a.refresh, build=True)
     index, reason = optional_change_index(a.media, a.min_score)
     if a.focus and index is None:
         raise SystemExit(f"--focus needs the rl2 trace for {os.path.basename(a.media)}: {reason}")
@@ -1048,12 +1001,11 @@ def main():
         stable = next((t for t in range(lo, hi + 1)
                        if all(_region_ok(idx.get(t + k), terms, region=a.region, action=action)
                               for k in range(math.ceil(a.settle)))), None)
-        if stable is None:
-            continue
+        short, stable = stable is None, lo if stable is None else stable
         if index is not None and not _in_focus(index, stable, a.focus):
             continue
         held = hi - lo + 1
-        mark = "" if stable == lo else f"  (flickers from {lo}s)"
+        mark = f"  (shorter than --settle {a.settle:g}s)" if short else "" if stable == lo else f"  (flickers from {lo}s)"
         # The grid can only ever name the second it sampled. When the sidecar has a moment
         # inside that second, that frame is when the text actually arrived, and cutting to
         # the rounded second lands early on a screen that has not painted yet.

@@ -15,13 +15,13 @@ Z-order: track order (see --z). `render_index` is preserved by CapCut but can
 disagree with the visible result; normalise it if you rely on it.
 
 Usage:
-    python3 frame_qa.py --project NAME --times 1.5,6,41.5 --out qa/
-    python3 frame_qa.py --project NAME --at-cuts --at-scenes --at-broll --out qa/
-    python3 frame_qa.py --project NAME --preview preview.mp4 [--from 4 --to 20]
-        (a streamed proxy job; do not combine it with targeted selectors or --sheet)
-    python3 frame_qa.py --project NAME --times 6 --rects-only
+    capcutctl qa --project NAME --times 1.5,6,41.5 --out qa/
+    capcutctl qa --project NAME --at-cuts --at-scenes --at-broll --out qa/
+    capcutctl qa --project NAME --times 6 --rects-only
+    capcutctl preview --project NAME --out preview.mp4 [--from 4 --to 20]
 """
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
@@ -42,9 +42,8 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
-
-DRAFTS = os.path.expanduser("~/Movies/CapCut/User Data/Projects/com.lveditor.draft")
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from swift_helper import read_text
 
 # ffmpeg exits 0 and writes NO file when a seek lands past the last frame, so a
 # clamp 1ms off the end of a fully-consumed source yields a missing picture, not
@@ -297,8 +296,10 @@ def _cache_reset():
     _CACHE_BYTES = 0
 
 
-def load_project(name):
-    proj = name if os.path.isdir(name) else os.path.join(DRAFTS, name)
+def load_project(proj):
+    """(folder, timeline, its file). `proj` is a folder: `capcutctl` finds it from the name, and knows a staged copy."""
+    if not os.path.isdir(proj):
+        raise SystemExit(f"no project folder {proj}: run this through `capcutctl qa` or `capcutctl xray`")
     meta = os.path.join(proj, "Timelines", "project.json")
     tl_id = None
     if os.path.exists(meta):
@@ -1191,7 +1192,56 @@ def write_simple_targeted(proj, tl, times, out_dir, sheet=None, labels=None,
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-OCR_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vision", "ocr")
+def draw_captions(proj, tl, t, path):
+    """Draw the words that the text tracks have at `t` on the written frame, in their font, size and place.
+    CapCut draws them itself, so its own look can differ. libass inside ffmpeg joins Arabic letters; Pillow
+    and `drawtext` do not. Returns the words."""
+    canvas = tl.get("canvas_config") or {}
+    width, height = int(canvas.get("width") or 1080), int(canvas.get("height") or 1920)
+    texts = {m["id"]: m for m in tl["materials"].get("texts") or []}
+    words, lines = [], []
+    with tempfile.TemporaryDirectory(prefix="fqa-captions-") as tmp:
+        for s in (s for track in tl["tracks"] if track.get("type") == "text" for s in track.get("segments") or []):
+            span, m, clip = s["target_timerange"], texts.get(s["material_id"]) or {}, s.get("clip") or {}
+            if not span["start"] <= round(t * 1e6) < span["start"] + span["duration"] or s.get("visible") is False or clip.get("alpha") == 0:
+                continue
+            try:
+                word = json.loads(m.get("content") or "{}").get("text")
+            except (ValueError, AttributeError):
+                raise FrameExtractionError(f"the captions are not drawn: the text from {span['start'] / 1e6:g} s on is saved in a form "
+                                           "that this tool does not read. Look at it in CapCut") from None
+            if not word:
+                continue
+            font, name, tall, face = resolve(proj, m.get("font_path") or ""), "Arial", 1.15, None
+            if os.path.isfile(font):
+                with contextlib.suppress(OSError):                # a file that is no font: Arial, as for a font that is not here
+                    face = ImageFont.truetype(font, 100)
+            if face:
+                name, tall = " ".join(face.getname()).removesuffix(" Regular"), sum(face.getmetrics()) / 100
+                shutil.copyfile(font, os.path.join(tmp, f"{len(words)}{Path(font).suffix}"))
+            # CapCut's size 28 is 94 px on a 1920 px canvas; libass counts a size with the space above and below.
+            size = float(m.get("font_size") or 28) / 28 * 94 * height / 1920 * float((clip.get("scale") or {}).get("x", 1))
+            move = clip.get("transform") or {}
+            x, y = width / 2 * (1 + move.get("x", 0)), height / 2 * (1 - move.get("y", 0))
+            plain = re.sub(r"[{}\\]", "", word).replace("\n", "\\N")
+            lines.append(f"Dialogue: 0:00:00.00,9:00:00.00,w,{{\\fn{name}\\fs{size * tall:.1f}\\pos({x:.0f},{y:.0f})}}{plain}")
+            words.append(word)
+        if not words:
+            return words
+        Path(tmp, "words.ass").write_text("\n".join([
+            "[Script Info]", f"PlayResX: {width}", f"PlayResY: {height}", "[V4+ Styles]",
+            # Encoding -1: the first letter gives the direction, so that a Latin word stands left of the Arabic before it.
+            "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Alignment, Encoding",
+            "Style: w,Arial,94,&H00FFFFFF,&H00000000,1,4,5,-1", "[Events]", "Format: Start, End, Style, Text", *lines]), encoding="utf-8")
+        result = _run_command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", os.path.abspath(path),
+                               "-vf", "ass=words.ass:fontsdir=.", "-frames:v", "1", "-update", "1", "drawn.png"],
+                              cwd=tmp, check=False, capture_output=True, text=True)
+        if result.returncode:
+            raise FrameExtractionError("the captions are not drawn: this ffmpeg has no `ass` filter (libass). "
+                                       "On a Mac: brew reinstall ffmpeg" if "No such filter" in result.stderr
+                                       else f"the captions are not drawn: {result.stderr.strip()}")
+        shutil.copyfile(os.path.join(tmp, "drawn.png"), path)
+    return words
 
 
 def ocr(path, languages="en-US,ar"):
@@ -1203,15 +1253,7 @@ def ocr(path, languages="en-US,ar"):
     would have caught the sidebar-vs-file-list mistake, where the JSON was valid, the
     geometry was right, and the frame simply showed the wrong thing.
     """
-    if not os.path.exists(OCR_BIN):
-        raise SystemExit(
-            "the OCR helper is not built. Run:\n"
-            "  swiftc -O -o tools/vision/ocr tools/vision/ocr.swift")
-    out = subprocess.run([OCR_BIN, path, "--languages", languages],
-                         capture_output=True, text=True)
-    if out.returncode != 0:
-        raise SystemExit(f"ocr failed on {path}: {out.stderr.strip()}")
-    return json.loads(out.stdout or "[]")
+    return read_text([path], languages)[0]
 
 
 def normalise_text(s):
@@ -1257,7 +1299,7 @@ def report_extractions(timeline_time, frame_reports):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)             # `capcutctl qa` knows only the whole names
     ap.add_argument("--project")
     ap.add_argument("--times", help="comma-separated seconds")
     ap.add_argument("--at-cuts", action="store_true",
@@ -1282,6 +1324,8 @@ def main():
     ap.add_argument("--expect", action="append", default=[],
                     help="SECONDS=phrase[|phrase] — assert the rendered frame contains it "
                          "(repeatable). Exit 1 if any expectation fails.")
+    ap.add_argument("--captions", action="store_true",
+                    help="draw the caption words where they will stand (CapCut's own look can differ)")
     ap.add_argument("--ocr", action="store_true", help="print the text found in each frame")
     ap.add_argument("--languages", default="en-US,ar")
     ap.add_argument("--width", type=int, default=None, help="tile width in the contact sheet")
@@ -1329,6 +1373,8 @@ def main():
             conflicts.append("--label")
         if a.ocr:
             conflicts.append("--ocr")
+        if a.captions:
+            conflicts.append("--captions")
         if a.rects_only:
             conflicts.append("--rects-only")
         if a.guide:
@@ -1369,6 +1415,8 @@ def main():
             ap.error(str(exc))
         print(f"  -> {out}")
         return
+    if a.rects_only and a.captions:
+        ap.error("--captions draws on the written frame, and --rects-only writes none")
     selectors = a.at_cuts or a.at_scenes or a.at_broll
     if not a.project or (not a.times and not selectors):
         ap.error("--project and --times or one of --at-cuts/--at-scenes/--at-broll are required")
@@ -1386,7 +1434,7 @@ def main():
         ap.error(str(exc))
     if not rendered:
         ap.error("no QA sample times found")
-    if not (a.rects_only or a.ocr or expectations or a.allow_missing):
+    if not (a.rects_only or a.ocr or a.captions or expectations or a.allow_missing):
         sheet_path = None
         if a.sheet:
             sheet_path = a.sheet if os.path.isabs(a.sheet) else os.path.join(qa_out, a.sheet)
@@ -1470,6 +1518,9 @@ def main():
             print(f"  -> {f}")
             if a.ocr or wanted:
                 report_frame(f, t, wanted, a.ocr, a.languages, failures)
+            if a.captions:                                       # after the reading: --expect asks what the picture shows
+                words = draw_captions(proj, tl, t, f)
+                print(f"  caption: {' '.join(words)}" if words else "  caption: none at this time")
             tiles.append((f, a.label[len(tiles)] if len(tiles) < len(a.label) else f"t={frame_name(t)}"))
 
     if a.sheet and tiles:
@@ -1477,6 +1528,8 @@ def main():
         print(f"\n  -> {contact_sheet(tiles, out, a.width or 240, cols=qa_sheet_columns(len(tiles)))}")
     if tiles:
         print_frames_summary(tiles, qa_out)
+        if a.captions:
+            print("captions: drawn by ffmpeg at their place and size; CapCut draws them itself, so its look can differ")
 
     if failures or unchecked:
         print(f"\n{len(failures) + len(unchecked)} expectation(s) failed:")
@@ -2034,6 +2087,9 @@ def format_preview_estimate(estimate):
             f"  temp: {estimate['temporary']}\n")
 
 
+_PROGRESS_SAID = {}      # run -> (tenth of the way, seconds) of its last line
+
+
 def _emit_preview_progress(callback, completed, total, started):
     _check_preview_budget(completed, total, started)
     elapsed = max(0.0, time.monotonic() - started)
@@ -2041,6 +2097,12 @@ def _emit_preview_progress(callback, completed, total, started):
     if callback is not None:
         callback(completed, total, elapsed, eta)
         return
+    # A line for each tenth of the way, or after 10 s without one: a line for each frame is 33,000 letters.
+    tenth = 10 if total <= 0 else completed * 10 // total
+    last_tenth, last_time = _PROGRESS_SAID.get(started, (-1, 0.0))
+    if tenth == last_tenth and elapsed - last_time < 10:
+        return
+    _PROGRESS_SAID[started] = (tenth, elapsed)
     percent = 100 if total <= 0 else round(completed * 100 / total)
     eta_text = "--" if eta is None else f"{eta:.1f}s"
     print(f"preview {completed}/{total} ({percent}%) elapsed {elapsed:.1f}s ETA {eta_text}", flush=True)
