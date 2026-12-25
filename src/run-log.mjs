@@ -18,7 +18,7 @@ import { getSystemErrorMap } from 'node:util';
 import { HELP, rawValueArg } from './cli.mjs';
 import { COMMAND_DOCS } from './command-docs.mjs';
 import { pidAlive, readJson, sha256, withProjectLock } from './core.mjs';
-import { STATE_DIR } from './export-guard.mjs';
+import { STATE_DIR, notNow } from './native.mjs';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url));
 const HALF = 512 * 1024;                 // the log is two files of about this size at most
@@ -38,13 +38,13 @@ export const quietly = (work, otherwise = null) => { try { return work(); } catc
  *            tool, so it is the one kind that makes `preflight --brief` speak
  *   killed   stopped from outside: Ctrl-C, a time limit, a power cut
  */
-const BUSY = /^(CAPCUT_RUNNING|LOCKED|STAGE_UNSTABLE|EXPORT_(BUSY|SESSION_LOCKED|SCREEN_RECORDED|CAPCUT_IN_USE|WRONG_PROJECT))$/;
+const BUSY = /^(CAPCUT_RUNNING|LOCKED|STAGE_UNSTABLE)$/;       // and each stop of an export with exit 3
 const USAGE = /^(UNKNOWN|BAD|UNSUPPORTED)_|_(ARGS|SUBCOMMAND)$|(TRACK|SELECTOR|BRIEF)_REQUIRED$|^(MISSING_PROJECT|FLAG_TAKES_NO_VALUE|DUPLICATE_FLAG|MULTIPLE_SEGMENTS)$/;
 const NO_CODE = 'CAPCUTCTL_ERROR';       // a refusal without a code of its own: about the call when it names an option
 function kindOf(error, exit) {
   if (!error) return exit === 0 ? 'ok' : exit > 128 ? 'killed' : 'verdict';
   if (error.name !== 'CapcutError') return 'crash';
-  if (BUSY.test(error.code)) return 'busy';
+  if (BUSY.test(error.code) || notNow(error.code)) return 'busy';
   return USAGE.test(error.code) || (error.code === NO_CODE && /--[a-z]|positional/.test(error.message)) ? 'usage' : 'refused';
 }
 

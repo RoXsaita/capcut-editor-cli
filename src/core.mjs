@@ -856,9 +856,11 @@ export function closeCapcut({
     } else if (executeQuit) {
       executeQuit(before);
     } else {
+      // A refusal is in the error thrown here; AppleScript's own line for it only looks like a fault.
       execFileSync('osascript', ['-e', 'tell application "CapCut" to quit'], {
         encoding: 'utf8',
         timeout: timeoutMs,
+        stdio: ['ignore', 'ignore', 'pipe'],
       });
     }
   } catch (error) {
@@ -900,7 +902,7 @@ export function closeCapcut({
   throw failure;
 }
 
-const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess, exporting = runningExport, waitSeconds = 900, now = Date.now,
   sleep = sleepSync } = {}) {

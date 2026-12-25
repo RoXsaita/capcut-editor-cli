@@ -184,7 +184,8 @@
   },
 
   "final": {
-    "_note": "The final-export gates (gate, and export through it). Speech numbers are measured on the export's own transcript (xray scan --speech), not the draft.",
+    "_note": "The final-export gates (gate, and export through it). Speech numbers are measured on the export's own transcript (xray scan --speech), not the draft. gemini: true sends a small copy of each film that passes to the Gemini web app, through `claude` and your own Chrome, for a second opinion (review-video).",
+    "gemini": false,
     "captionsRequired": true,
     "firstWordBy": 0.5,
     "maxSpeechGap": 0.7,

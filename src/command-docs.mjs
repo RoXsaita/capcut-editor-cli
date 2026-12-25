@@ -132,6 +132,20 @@ export function renderReference(contract) {
     'Transactional commands (marked **T**) snapshot, validate both documents and all mirrors, roll back on failure,',
     'refuse while CapCut is open, and take `--dry-run` (resolve, validate, report, write nothing).',
     '',
+    '## Exit codes',
+    '',
+    'An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the message names what to do.',
+    '',
+    '| Exit | Meaning |',
+    '|---|---|',
+    '| 0 | Done. |',
+    '| 1 | Done, but a check says no (`gate`, `build`, `export`, `doctor`, `preflight`, `review-video`): read its rows. Also any unexpected error. |',
+    '| 2 | Refused. The message says what to change. |',
+    '| 3 | Not now: CapCut is open, or a preview would take too long. `export`: another export, a build of this project, a locked Mac, a screen recording, a CapCut somebody works in, or something over CapCut. The same call works later. |',
+    '| 4 | Another command writes to this project (`LOCKED`): wait for it. |',
+    '| 5 | `stage commit`: the live project changed after the stage started. |',
+    '| 6 | `export`: a second export gives the same answer. A check refused the film itself (`EXPORT_BLOCKED`): fix the edit. CapCut shows a window that only a person can answer (`EXPORT_NOT_OFFERED`, `EXPORT_WINDOW_IN_WAY`): open the project in CapCut. |',
+    '',
   ];
   for (const [group, title] of GROUPS) {
     const rows = Object.entries(contract.commands).filter(([, c]) => c.group === group);

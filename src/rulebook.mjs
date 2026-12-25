@@ -10,7 +10,8 @@
  *   - `checks`: commands the creator already trusts (a spelling gate, an every-frame OCR scan).
  *     Each runs at `draft` (every `gate`) or `export` (only when an exported video is known) and
  *     FAILs (or WARNs) on a non-zero exit. A command that cannot run FAILs too: a check that did
- *     not run is never a pass.
+ *     not run is never a pass. One with `blocks: true` stops the export itself: exit 1 refuses the
+ *     film, exit 2 or 3 says that the check could not judge it.
  *   - `checklist`: the notes code cannot judge ("the twin's outfit matches the real clips").
  *     The gate prints them as `eye` lines for the hand-off; they never block.
  *
@@ -27,6 +28,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { userDir } from './profile.mjs';
 import { isCaptionTrack } from './captions.mjs';
+import { runAside } from './native.mjs';
 
 const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
 
@@ -146,32 +148,60 @@ export function draftTexts(doc) {
 }
 
 const fill = (arg, vars) => String(arg).replace(/\{(video|project|captions)\}/g, (_, k) => vars[k] ?? '');
-const tail = (s, n = 400) => { const t = String(s || '').trim(); return t.length > n ? `…${t.slice(-n)}` : t; };
+/** A long output from both sides: a finding comes first, the reason of a crash last. */
+const brief = (s, n = 400) => { const t = String(s || '').trim(); return t.length > n ? `${t.slice(0, n / 2)} … ${t.slice(-n / 2)}` : t; };
+
+/** The command line of a check, or null when it needs the exported video and none is known. */
+function checkCommand(check, vars) {
+  if (check.run.some(a => String(a).includes('{video}')) && !vars.video) return null;
+  return check.run.map(a => fill(a, vars));
+}
+const NO_VIDEO = { ok: false, message: 'needs the exported video, none is known here (run after export, or gate --xray)' };
+
+/**
+ * What a finished check says: { error, status, signal, stdout, stderr } becomes { ok, message }. `notRun`
+ * = no answer about the film: the program is missing (Python gives 2 for its script, a shell 126 or
+ * 127), was stopped or crashed, or says itself that it could not check (2 or 3).
+ */
+function checkVerdict(cmd, r) {
+  if (r.error) return { ok: false, notRun: true, message: `could not run ${cmd}: ${r.error.code || r.error.message} (a check that did not run is not a pass)` };
+  const said = brief(r.stderr || r.stdout);
+  if (r.status === 0) return { ok: true, message: said ? brief(said, 160) : 'passed' };
+  return { ok: false, notRun: Boolean(r.signal) || [2, 3, 126, 127].includes(r.status) || /^(Traceback |Node\.js v\d)/m.test(r.stderr),
+    message: `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said || 'no output'}` };
+}
+const limitOf = check => (check.timeoutSeconds || 900) * 1000;
 
 /** Run one check. Pure in its inputs; `spawn` is injectable for tests. */
 export function runCheck(check, vars, { stdin = '', spawn = spawnSync, env = undefined } = {}) {
-  const needsVideo = check.run.some(a => String(a).includes('{video}'));
-  if (needsVideo && !vars.video) return { ok: false, message: 'needs the exported video, none is known here (run after export, or gate --xray)' };
-  const [cmd, ...args] = check.run.map(a => fill(a, vars));
-  const r = spawn(cmd, args, { input: stdin, encoding: 'utf8', timeout: (check.timeoutSeconds || 900) * 1000, maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
-  if (r.error) return { ok: false, message: `could not run ${cmd}: ${r.error.code || r.error.message} (a check that did not run is not a pass)` };
-  const said = tail(r.stderr || r.stdout);
-  return r.status === 0
-    ? { ok: true, message: said ? tail(said, 160) : 'passed' }
-    : { ok: false, message: `exit ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said || 'no output'}` };
+  const command = checkCommand(check, vars);
+  if (!command) return NO_VIDEO;
+  const [cmd, ...args] = command;
+  return checkVerdict(cmd, spawn(cmd, args, { input: stdin, encoding: 'utf8', timeout: limitOf(check), maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) }));
+}
+
+/** The same check beside others. It gets no input, and a check that ran out of time has not passed, whatever its exit code. */
+async function runCheckAside(check, vars, env) {
+  const command = checkCommand(check, vars);
+  if (!command) return NO_VIDEO;
+  const [cmd, ...args] = command;
+  return checkVerdict(cmd, await runAside(cmd, args, { timeoutMs: limitOf(check), env }));
 }
 
 /**
  * The checks marked `blocks: true`, run on a finished export before it gets its final name. Unlike the
  * gate they also run with --no-gate: what they find must never be posted. Returns the failures.
+ * They only read the file, so they run side by side.
  * The file still has a temporary name here; `name` is the one it will get, given to the check as
  * CAPCUTCTL_EXPORT_NAME for its own list of approved exceptions.
  */
-export function blockingFailures(video, { projectDir = null, file = null, name = null, rulebook = undefined, spawn = spawnSync } = {}) {
+export async function blockingFailures(video, { projectDir = null, file = null, name = null, rulebook = undefined } = {}) {
   const env = { ...process.env, CAPCUTCTL_EXPORT_NAME: name || path.basename(video) };
   const book = rulebook === undefined ? loadRulebook({ file }) : rulebook;
   const vars = { video: path.resolve(video), project: projectDir ? path.resolve(projectDir) : '', captions: '' };
-  return (book?.checks || []).filter(c => c.blocks).map(c => ({ id: c.id, ...runCheck(c, vars, { spawn, env }) })).filter(r => !r.ok);
+  const checks = (book?.checks || []).filter(c => c.blocks);
+  const verdicts = await Promise.all(checks.map(c => runCheckAside(c, vars, env)));
+  return checks.map((c, i) => ({ id: c.id, ...verdicts[i] })).filter(r => !r.ok);
 }
 
 /**

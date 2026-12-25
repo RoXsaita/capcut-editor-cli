@@ -213,6 +213,32 @@ class CaptionTextModelTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {'CAPCUTCTL_CAPTION_TEXT_CHAIN': 'gpt-free'}):
             self.assertRaises(ValueError, caption_text_llm.chain)
 
+    def test_claude_is_asked_first_and_codex_only_when_claude_gives_no_answer(self):
+        import os
+        import subprocess
+        from unittest import mock
+
+        import caption_text_llm
+        asked = []
+
+        def answer(name, reply):
+            def run(prompt, work):
+                asked.append(name)
+                if reply is None:
+                    raise subprocess.CalledProcessError(1, name)
+                return reply
+            return run
+        for claude, expected in (('{"fixes": []}', ['claude-haiku']), (None, ['claude-haiku', 'codex-luna'])):
+            asked.clear()
+            backends = {'claude-haiku': ('claude', answer('claude-haiku', claude)),
+                        'codex-luna': ('codex', answer('codex-luna', '{"fixes": []}'))}
+            environment = {k: v for k, v in os.environ.items() if k != 'CAPCUTCTL_CAPTION_TEXT_CHAIN'}
+            with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(caption_text_llm, 'BACKENDS', backends), \
+                    mock.patch.object(caption_text_llm.shutil, 'which', lambda name: name):
+                reply, backend = caption_text_llm.default_text_callback()('prompt')
+            self.assertEqual(asked, expected)
+            self.assertEqual(backend, expected[-1])
+
     def test_headless_claude_drops_api_keys_and_user_settings(self):
         import os
         from unittest import mock

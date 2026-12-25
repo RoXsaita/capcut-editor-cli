@@ -1,4 +1,4 @@
-"""Default model for the caption typo pass: the cheapest CLI on this machine, with fallbacks.
+"""Default model for the caption typo pass: a small model of a signed-in CLI, with fallbacks.
 
 The engine sends one prompt and wants {"fixes":[...]} back; it validates every fix itself.
 Each backend runs a locally signed-in CLI from an empty temporary directory, so no project
@@ -14,7 +14,7 @@ small edit, so each fix is kept only if it changes at most 1 character, or 2 cha
 no more than 30% of the word, and adds no words. Anything else is dropped on its own instead of
 failing the whole batch.
 
-CAPCUTCTL_CAPTION_TEXT_CHAIN   comma list of backends, default "codex-luna,claude-haiku";
+CAPCUTCTL_CAPTION_TEXT_CHAIN   comma list of backends, default "claude-haiku,codex-luna";
                                "off" disables the pass.
 CAPCUTCTL_OPENCODE_MODEL       model for the opencode backend (default: opencode's own default).
 """
@@ -27,7 +27,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-DEFAULT_CHAIN = 'codex-luna,claude-haiku'
+DEFAULT_CHAIN = 'claude-haiku,codex-luna'
 TIMEOUT = 90
 # Kept out of the headless claude call; the same tuple as tools/watcher/watch.py.
 STRIP_ENV = ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT',

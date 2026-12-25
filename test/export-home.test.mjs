@@ -6,14 +6,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const source = fs.readFileSync(fileURLToPath(new URL('../src/native/export.swift', import.meta.url)), 'utf8');
-const block = source.match(/\/\/ BEGIN homeGeometry[\s\S]*?\/\/ END homeGeometry/)?.[0];
+const flow = fileURLToPath(new URL('../src/native/flow.swift', import.meta.url));
+const source = fs.readFileSync(flow, 'utf8');
 const swiftc = spawnSync('swiftc', ['--version'], { encoding: 'utf8' }).status === 0;
 
 test('export finds the Home card through the pure page geometry', () => {
-  assert.ok(block, 'homeGeometry block is marked in export.swift');
-  assert.match(source, /pickCard\(cards: layout, title: tr, page: page\)/);
-  assert.match(source, /let p = wheelPoint\(page: page\)/);
+  assert.match(source, /pickCard\(cards: look\.cards\.map/);
+  assert.match(source, /screen\.wheel\(direction, at: wheelPoint\(page: page\)/);
 });
 
 // Geometry dumped from CapCut Home on 2026-10-22: a maximised 1728x999 window, the left
@@ -26,7 +25,6 @@ import CoreGraphics
 #else
 import Foundation
 #endif
-${block}
 let window = CGRect(x: 0, y: 33, width: 1728, height: 999)
 let bars = [CGRect(x: 186, y: 183, width: 10, height: 681), CGRect(x: 1684, y: 77, width: 10, height: 947)]
 let row1 = (0..<10).map { CGRect(x: 240 + 146 * Double($0), y: 731, width: 134, height: 174) }
@@ -52,7 +50,7 @@ check(!(p.x > bars[1].maxX), "the wheel never lands beside the page bar")
 print(failed == 0 ? "OK" : "FAILED")
 `);
   const bin = path.join(dir, 'home');
-  const built = spawnSync('swiftc', ['-o', bin, main], { encoding: 'utf8' });
+  const built = spawnSync('swiftc', ['-o', bin, flow, main], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   const ran = spawnSync(bin, [], { encoding: 'utf8' });
   assert.equal(ran.stdout.trim(), 'OK', ran.stdout + ran.stderr);

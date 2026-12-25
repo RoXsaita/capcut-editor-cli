@@ -265,7 +265,9 @@ test('a first build that fails only on captions names the next command and still
   await assert.rejects(main(['build', '--project', dir, '--edit', edit, '--force-running'],
     { build: { ...stub, runBuild: async () => { throw new Error('Cue 7 is bad'); } } }), /Cue 7/);
   assert.equal(readJson(failed).message, 'Cue 7 is bad');
-  await main(['build', '--project', dir, '--edit', edit, '--force-running'], { build: stub });
+  let during = null;
+  await main(['build', '--project', dir, '--edit', edit, '--force-running'], { build: { ...stub, runBuild: async () => { during = readJson(failed); return stub.runBuild(); } } });
+  assert.equal(during.pid, process.pid, 'while it writes, the project says so');
   assert.equal(fs.existsSync(failed), false);
 
   // Double captions is a different failure with its own fix.

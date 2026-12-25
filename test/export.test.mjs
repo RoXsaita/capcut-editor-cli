@@ -9,6 +9,7 @@ import { noteBuild } from '../src/export-guard.mjs';
 import { assertNoTailPastContent, checkExport, finalGates, tailPastContent, waitForStagedExport } from '../src/export.mjs';
 import { applySpec, contentEndUs, loadWorkingDoc, readJson, stableJson } from '../src/core.mjs';
 import { reviewContentRange } from '../src/review.mjs';
+import { resetProfileCache } from '../src/profile.mjs';
 import { planEnding } from '../src/ending.mjs';
 import { gateReport } from '../src/gate.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
@@ -28,11 +29,15 @@ test('export refuses the version from before a failed build, and --as-is takes i
   fs.writeFileSync(file, '');
   applySpec(project, { version: 1, operations: [{ op: 'timeline.set', duration: 8 }] }, { forceRunning: true });
   noteBuild(project, new Error('Cue 7 is bad'));
-  // The output folder cannot be made (a file has its name), so this never comes near CapCut; Linux stops one step earlier.
+  // This project is not in CapCut's drafts folder, so this never comes near CapCut; Linux stops one step earlier.
   const go = (...more) => spawnSync(process.execPath, [path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'capcutctl.mjs'), 'export', '--project', project,
     '--out', path.join(file, 'x', 'o.mp4'), ...more], { encoding: 'utf8' }).stderr;
   assert.match(go(), /^EXPORT_BUILD_FAILED: .*Cue 7 is bad/);
-  assert.match(go('--as-is'), process.platform === 'darwin' ? /^E(NOTDIR|EXIST): / : /^EXPORT_MACOS_ONLY/);
+  assert.match(go('--as-is'), process.platform === 'darwin' ? /^EXPORT_NOT_IN_CAPCUT: / : /^EXPORT_MACOS_ONLY/);
+  // While a build runs, its half-written project shows other problems too, and an agent would "repair" those.
+  noteBuild(project, null, { running: true });
+  fs.writeFileSync(path.join(project, 'draft_info.json'), stableJson({ ...readJson(path.join(project, 'draft_info.json')), tracks: [] }));
+  assert.match(go('--as-is'), /^EXPORT_BUILD_RUNNING: /);
 });
 
 test('every export is X-rayed with its transcript and gated; Gemini only reviews an export that passes', async () => {
@@ -49,7 +54,7 @@ test('every export is X-rayed with its transcript and gated; Gemini only reviews
   };
   let reviewed = false;
   const doc = { materials: { videos: [] }, tracks: [] };
-  const result = await finalGates({ video: path.join(dir, 'final.mp4') }, { projectDir: project, doc, args: {}, xray,
+  const result = await finalGates({ video: path.join(dir, 'final.mp4') }, { projectDir: project, doc, args: { gemini: true }, xray,
     review: async () => { reviewed = true; } });
   assert.deepEqual(calls, [{ speech: true }]);
   assert.equal(result.gate.verdict, 'FAIL');
@@ -58,7 +63,7 @@ test('every export is X-rayed with its transcript and gated; Gemini only reviews
   assert.ok(fs.existsSync(path.join(project, '.capcutctl', 'gate.json')));
 });
 
-test('a passing export goes to Gemini, the review folds into gate.json, and an accepted blocker fails the export', async () => {
+test('a passing export goes to a Gemini that is switched on, the review folds into gate.json, and an accepted blocker fails the export', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-final-'));
   const project = path.join(dir, 'project');
   fs.mkdirSync(project);
@@ -67,7 +72,7 @@ test('a passing export goes to Gemini, the review folds into gate.json, and an a
     { id: 'G1', kind: 'caption', blocker: true, decision: 'accepted', reason: 'covers the mouth', issue: 'caption over face' }] }));
   const passing = () => ({ verdict: 'PASS', failed: [], warned: [], checks: [{ id: 'hook', level: 'FAIL', ok: true, message: 'ok' }] });
   let asked = null;
-  const result = await finalGates({ video: path.join(dir, 'final.mp4') }, { projectDir: project, doc: {}, args: { script: 'script.txt' },
+  const result = await finalGates({ video: path.join(dir, 'final.mp4') }, { projectDir: project, doc: {}, args: { gemini: true, script: 'script.txt' },
     xray: () => ({}), gate: passing,
     review: async options => { asked = options; return { file: reviewFile, round: 1, model: 'Auto + High', status: 'decided', issues: [] }; } });
   assert.equal(asked.speech, path.join(dir, 'final.xray', 'speech.json'));
@@ -76,7 +81,7 @@ test('a passing export goes to Gemini, the review folds into gate.json, and an a
   assert.deepEqual(result.gate.failed, ['review']);
   const recorded = JSON.parse(fs.readFileSync(path.join(project, '.capcutctl', 'gate.json'), 'utf8'));
   assert.equal(recorded.review.file, reviewFile);
-  const broken = await finalGates({ video: path.join(dir, 'final.mp4') }, { projectDir: project, doc: {}, args: {}, xray: () => ({}), gate: passing,
+  const broken = await finalGates({ video: path.join(dir, 'final.mp4') }, { projectDir: project, doc: {}, args: { gemini: true }, xray: () => ({}), gate: passing,
     review: async () => { throw Object.assign(new Error('Gemini shows a sign-in wall'), { code: 'REVIEW_LOGIN' }); } });
   assert.equal(broken.gate.verdict, 'FAIL');
   assert.match(broken.review.error, /REVIEW_LOGIN/);
@@ -88,6 +93,7 @@ function harness({ sizes = () => 1000, probes }) {
   return {
     opts: {
       now: () => t, sleep: async ms => { t += ms; }, timeoutMs: 20_000,
+      look: async () => ({ shows: 'CapCut shows: CapCut, Link media', screen: '/looks/1.txt' }),
       size: () => sizes(polls++),
       probe: () => { const p = probes(probed++); if (p instanceof Error) throw p; return p; },
     },
@@ -106,7 +112,7 @@ test('a stable export of the wrong length refuses at once, naming both lengths, 
     assert.deepEqual([error.details.expected, error.details.actual], [46, 76]);
     return true;
   });
-  assert.equal(h.polls(), 4, 'three equal sizes after the first, then one probe');
+  assert.equal(h.polls(), 3, 'the same size on three looks, then one probe');
   assert.equal(h.probed(), 1);
 });
 
@@ -115,10 +121,42 @@ test('a probe that cannot read the file yet keeps waiting; one that never reads 
   assert.equal((await waitForStagedExport('/stage/x.mp4', 46, flaky.opts)).format.duration, '46.05');
   assert.equal(flaky.probed(), 3);
   const never = harness({ probes: () => new Error('Invalid data') });
-  await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, never.opts), error => error.code === 'EXPORT_TIMEOUT');
+  await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, never.opts), error => {
+    assert.match(error.message, /^EXPORT_TIMEOUT: .*CapCut shows: CapCut, Link media\..*Export again\.$/);
+    assert.equal(error.details.screen, '/looks/1.txt');
+    return true;
+  });
   const growing = harness({ sizes: i => i * 100, probes: () => video(46) });
   await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, growing.opts), error => error.code === 'EXPORT_TIMEOUT');
   assert.equal(growing.probed(), 0, 'a file still growing is never probed');
+});
+
+// The file is there in the first second of a render. An export that never began held its turn for ten minutes.
+test('a film without a byte after 90 s will not come', async () => {
+  const none = harness({ sizes: () => 0 });
+  await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, { ...none.opts, timeoutMs: 600_000 }), error => {
+    assert.match(error.message, /^EXPORT_NO_FILE: .*within 90 s\. CapCut shows: CapCut, Link media\. Export again\. If it says this twice, /);
+    assert.deepEqual([error.code, error.exitCode, error.details.screen], ['EXPORT_NO_FILE', 2, '/looks/1.txt']);
+    return true;
+  });
+  assert.equal(none.polls(), 360, 'a look each 0.25 s');
+  // Its first byte after 89 s; and one that was there is waited for, also when CapCut changes the file at the end.
+  for (const sizes of [look => (look < 356 ? 0 : 500), look => (look < 400 ? look + 1 : look < 404 ? 0 : 500)]) {
+    const late = harness({ sizes, probes: () => video(46) });
+    assert.equal((await waitForStagedExport('/stage/x.mp4', 46, { ...late.opts, timeoutMs: 600_000 })).format.duration, '46');
+  }
+});
+
+test('a CapCut that is gone without a file ends the wait at once', async () => {
+  const h = harness({ sizes: () => 0, probes: () => video(46) });
+  await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, { ...h.opts, alive: () => h.polls() < 5 }), error => error.code === 'EXPORT_APP_CLOSED');
+  assert.equal(h.polls(), 6, 'the first look after CapCut was gone');
+  // The file grows under its name (25 Dec 2026: for 6 to 9 s), so a CapCut that crashed can leave half of one.
+  const half = harness({ sizes: i => Math.min(i + 1, 5) * 100, probes: () => new Error('moov atom not found') });
+  await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, { ...half.opts, alive: () => half.polls() < 4 }), error => error.code === 'EXPORT_APP_CLOSED');
+  assert.equal(half.polls(), 7, 'as soon as the file stands still');
+  const done = harness({ probes: () => video(46) });
+  assert.equal((await waitForStagedExport('/stage/x.mp4', 46, { ...done.opts, alive: () => false })).format.duration, '46', 'a finished file counts even then');
 });
 
 const working = dir => readJson(path.join(dir, 'draft_info.json'));
@@ -189,13 +227,43 @@ function finalProject() {
 }
 const skip = (code, lastFile) => async () => { throw Object.assign(new Error(`${code} message`), { code, lastFile }); };
 
+test('a copy of the film goes to Gemini only when the user switched that on: by the flag, or in the profile', async () => {
+  const { dir, project, video } = finalProject();
+  const profile = path.join(dir, 'mine.json');
+  fs.writeFileSync(profile, JSON.stringify({ version: 1, final: { gemini: true } }));
+  const reviewFile = path.join(dir, 'review.json');
+  fs.writeFileSync(reviewFile, JSON.stringify({ round: 1, status: 'decided', issues: [] }));
+  const run = async args => {
+    let sent = 0;
+    const result = await finalGates({ video }, { projectDir: project, doc: {}, args, xray: () => ({}), gate: passing,
+      review: async () => { sent += 1; return { file: reviewFile, round: 1, status: 'decided', issues: [] }; } });
+    return { sent, review: result.review };
+  };
+  const plain = await run({});
+  assert.equal(plain.sent, 0);
+  assert.match(plain.review.skipped, /^off\. --gemini .*"final": \{"gemini": true\}/, 'and it says how to switch it on');
+  assert.equal((await run({ gemini: true })).sent, 1);
+  assert.equal((await run({ profile })).sent, 1);
+  const once = await run({ profile, noReview: true });
+  assert.equal(once.sent, 0);
+  assert.equal(once.review.skipped, '--no-review');
+  fs.mkdirSync(path.join(project, '.capcutctl'), { recursive: true });
+  fs.writeFileSync(path.join(project, '.capcutctl', 'build.json'), JSON.stringify({ version: 1, profile }));
+  assert.equal((await run({})).sent, 0, 'a project from somebody else can name a profile of its own');
+  fs.renameSync(profile, path.join(dir, 'profile.json'));
+  process.env.CAPCUTCTL_PRESET_DIR = dir;
+  resetProfileCache();
+  try { assert.equal((await run({})).sent, 1, 'the profile of the user'); }
+  finally { delete process.env.CAPCUTCTL_PRESET_DIR; resetProfileCache(); }
+});
+
 test('out of review rounds, or a second discarded review, warns and names the last review; a sign-in wall still fails', async () => {
   const { dir, project, video } = finalProject();
   const last = path.join(dir, 'review.json');
   fs.writeFileSync(last, JSON.stringify({ round: 2, status: 'decided', issues: [
     { id: 'G3', blocker: true, decision: 'accepted', issue: 'caption covers the logo' },
     { id: 'G4', blocker: true, decision: 'rejected', issue: 'music too loud' }] }));
-  const exhausted = await finalGates({ video }, { projectDir: project, doc: {}, args: {}, xray: () => ({}), gate: passing,
+  const exhausted = await finalGates({ video }, { projectDir: project, doc: {}, args: { gemini: true }, xray: () => ({}), gate: passing,
     review: skip('REVIEW_ROUNDS_EXHAUSTED', last) });
   assert.equal(exhausted.gate.verdict, 'WARN');
   assert.deepEqual(exhausted.gate.warned, ['review']);
@@ -205,12 +273,12 @@ test('out of review rounds, or a second discarded review, warns and names the la
   const recorded = JSON.parse(fs.readFileSync(path.join(project, '.capcutctl', 'gate.json'), 'utf8'));
   assert.equal(recorded.checks.find(c => c.id === 'review').level, 'WARN');
 
-  const discarded = await finalGates({ video }, { projectDir: project, doc: {}, args: {}, xray: () => ({}), gate: passing,
+  const discarded = await finalGates({ video }, { projectDir: project, doc: {}, args: { gemini: true }, xray: () => ({}), gate: passing,
     review: skip('REVIEW_DISCARDED_AGAIN', null) });
   assert.equal(discarded.gate.verdict, 'WARN', 'not a FAIL: the video is not at fault');
   assert.match(discarded.gate.checks[0], /REVIEW_DISCARDED_AGAIN.*last counted review none/);
 
-  const login = await finalGates({ video }, { projectDir: project, doc: {}, args: {}, xray: () => ({}), gate: passing,
+  const login = await finalGates({ video }, { projectDir: project, doc: {}, args: { gemini: true }, xray: () => ({}), gate: passing,
     review: skip('REVIEW_LOGIN', null) });
   assert.equal(login.gate.verdict, 'FAIL');
 });
