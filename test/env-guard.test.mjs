@@ -17,6 +17,7 @@ test('the suite runs under a temp HOME, not the developer\'s', () => {
   try { login = os.userInfo().homedir; } catch { /* no passwd entry: nothing to compare */ }
   if (login) assert.notEqual(os.homedir(), login, 'run the suite with `npm test`, which seals HOME (test/run.mjs)');
   assert.equal(process.env.XDG_CONFIG_HOME, '/nonexistent/capcutctl-test');
+  assert.ok(os.tmpdir().startsWith(os.homedir()), 'what a test leaves in the folder for temporary files goes away with that home');
 });
 
 test('no unexpected CAPCUTCTL_* variable reaches the suite', () => {
