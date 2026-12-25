@@ -384,7 +384,8 @@ proof (`diff --allow`), and a creative log that outlives a session (`notes`).
 The tool writes one line to `~/.capcutctl/log.jsonl` for each command that ends badly, and for each
 good export: the time, the command, the error code, the message, the exit code and the seconds. No
 project name, path, number or text of yours is in it. A short hash stands for the project, and a word
-of a message stays only when the tool's own source says it. The log stays at about 1 MB.
+of a message stays only when the tool's own source says it. The name of an option stays as you typed it.
+The log stays at about 1 MB.
 
 `capcutctl preflight` shows the last 7 days, with the repeated failures first, and what needs action
 now: the lock of a dead export, a staged copy that nobody has touched for 3 days, less than 10 GB of

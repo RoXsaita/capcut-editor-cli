@@ -13,6 +13,12 @@ import { stageRoot } from './stage.mjs';
 
 const STAGE_DAYS = 3, FREE_GB = 10;      // CapCut needs 5 GB for an export, and one edit can take the rest
 
+/** The home folder has the name of the user, and people paste these lines. A fix keeps it: it is a command to run. */
+export function tilde(text) {
+  const home = path.resolve(os.homedir()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(`${home}(?![\\w.-]*\\w)`, 'g'), '~');      // `ann2` is another folder than `ann`
+}
+
 /** The same failure again: a crash by its place, else by the code, else by what it said. */
 function grouped(lines) {
   const groups = new Map();
@@ -54,7 +60,7 @@ function oldStages(now) {
     // name of the staged one does not count: `stage commit` finds no stage there.
     const project = path.basename(live), idle = `Nobody has touched the staged copy of "${project}" for ${days} days`;
     return [quietly(() => activeStage(live)) ? { what: `${idle}.`, fix: `capcutctl stage commit --project ${shq(project)}` }
-      : { what: `${idle}, and no project belongs to it.`, fix: `${STAGE_RENAMED} The edits are only in ${stage}` }];
+      : { what: `${idle}, and no project belongs to it. Only ${stage} has its edits.`, fix: STAGE_RENAMED }];
   }, []));
 }
 
@@ -78,9 +84,9 @@ export function healthText({ exports, failures, saidNo, action }) {
     `  exports: ${exports.tries ? `${exports.good} of ${exports.tries} good${exports.good ? `, median ${Math.round(exports.medianSeconds)} s` : ''}` : 'none'}`,
     ...failures.slice(0, 6).flatMap(({ count, code, kind, commands, msg, fix }) => [
       `  ${count}x ${code ? `${code} (${kind})` : kind} in ${commands.join(', ')}${msg ? `: ${msg.slice(0, 120)}` : ''}`, ...(fix ? [`         fix: ${fix}`] : [])]),
-    failures.length > 6 ? `  and ${failures.length - 6} more in ${stateFile('log.jsonl')}` : failures.length ? null : '  failures: none',
+    failures.length > 6 ? `  and ${failures.length - 6} more in ${tilde(stateFile('log.jsonl'))}` : failures.length ? null : '  failures: none',
     no.length ? `  answered no or FAIL: ${no.join(', ')}` : null,
-    '', action.length ? 'Needs action' : 'Nothing needs action.', ...action.map(({ what, fix }) => `  ${what}\n         fix: ${fix}`),
+    '', action.length ? 'Needs action' : 'Nothing needs action.', ...action.map(({ what, fix }) => `  ${tilde(what)}\n         fix: ${fix}`),
   ].filter(line => line != null);
 }
 
@@ -90,7 +96,7 @@ export function healthText({ exports, failures, saidNo, action }) {
  */
 export function briefText({ checks, health: { action } }) {
   const machine = checks.filter(check => !check.ok && check.blocking !== false).map(({ name, detail, fix }) => ({ what: `${name}: ${detail}.`, fix }));
-  const lines = [...action, ...machine].map(({ what, fix }) => `${what} Fix: ${fix}`.replace(/\s*\n\s*/g, ' '));
+  const lines = [...action, ...machine].map(({ what, fix }) => `${tilde(what)} Fix: ${fix}`.replace(/\s*\n\s*/g, ' '));
   if (action.some(item => item.crash)) quietly(() => append({ at: new Date().toISOString(), kind: 'look' }));
   return lines.length > 5 ? [...lines.slice(0, 4), `and ${lines.length - 4} more: capcutctl preflight`] : lines;
 }

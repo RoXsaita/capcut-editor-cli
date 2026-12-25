@@ -322,8 +322,8 @@ test('what needs action: the lock of a dead export, an old staged copy, little d
   stage('old', b.project, ago(20), ago(4.5));
   stage('orphan', path.join(b.drafts, 'gone'), ago(9.5), ago(30));
   assert.deepEqual((await what()).sort(), [
-    'Nobody has touched the staged copy of "gone" for 9 days, and no project belongs to it. If you renamed the project, '
-      + `give it that name back and the stage works again. The edits are only in ${path.join(b.state, 'stage', 'orphan')}`,
+    `Nobody has touched the staged copy of "gone" for 9 days, and no project belongs to it. Only ${path.join(b.state, 'stage', 'orphan')} has its edits. `
+      + 'If you renamed the project, give it that name back and the stage works again.',
     'Nobody has touched the staged copy of "project" for 4 days. capcutctl stage commit --project project']);
   fs.rmSync(path.join(b.state, 'stage'), { recursive: true });
 

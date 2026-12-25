@@ -8,6 +8,7 @@ import test from 'node:test';
 import {
   BUNDLED_ASSET_DIR, assetSearchRoots, loadPreset, preflight, presetFile, hasBinary,
 } from '../src/core.mjs';
+import { tilde } from '../src/health.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 /**
@@ -228,22 +229,33 @@ test('a machine without Whisper is ready: the row is optional and says who needs
     'a module that is there and does not start keeps its message');
 });
 
-test('preflight checks the pictures of the preset in use, and its table does not show the home folder', () => {
-  const home = tmpDir('capcutctl-preflight-home-'), presets = path.join(home, 'presets');
+test('preflight checks the pictures of the preset in use, and its text does not show the home folder', () => {
+  const home = path.join(tmpDir('capcutctl-preflight-home-'), 'ann (b.c)'), presets = path.join(home, 'presets');
   const layouts = loadPreset('layouts');
   layouts.layouts.circle.overlay.asset = 'my-ring.png';
-  fs.mkdirSync(path.join(home, 'drafts'));
+  fs.mkdirSync(path.join(home, 'drafts'), { recursive: true });
   fs.mkdirSync(presets);
   fs.writeFileSync(path.join(presets, 'layouts.json'), JSON.stringify(layouts));
   fs.mkdirSync(path.join(home, '.capcutctl'));      // more failures than the table has place for: it names the log file
   fs.writeFileSync(path.join(home, '.capcutctl', 'log.jsonl'), Array.from({ length: 9 }, (_, i) =>
     `${JSON.stringify({ at: new Date().toISOString(), cmd: 'add', kind: 'refused', code: `X${i}` })}\n`).join(''));
-  const { stdout } = spawnSync(process.execPath, [new URL('../bin/capcutctl.mjs', import.meta.url).pathname, 'preflight', '--root', path.join(home, 'drafts')],
-    { encoding: 'utf8', env: { ...process.env, HOME: home, CAPCUTCTL_STATE_DIR: '', CAPCUTCTL_PRESET_DIR: presets } });
-  assert.match(stdout, /-- {3}picture for circle white ring: my-ring\.png is not there\n +fix: /);
-  assert.match(stdout, /CapCut drafts folder: ~\/drafts\n/);
-  assert.match(stdout, /and 3 more in ~\/\.capcutctl\/log\.jsonl\n/);
-  for (const line of stdout.split('\n')) if (!/^ +fix: /.test(line)) assert.ok(!line.includes(home), line);
+  const stage = path.join(home, '.capcutctl', 'stage', 'demo', '.capcutctl');      // its project is gone: the report names the folder
+  fs.mkdirSync(stage, { recursive: true });
+  fs.writeFileSync(path.join(stage, 'stage-of.json'), JSON.stringify({ live: path.join(home, 'drafts', 'demo'), startedAt: '2024-01-01' }));
+  fs.writeFileSync(path.join(stage, '..', 'draft_info.json'), '{}');
+  fs.utimesSync(path.join(stage, '..', 'draft_info.json'), 0, 0);
+  const text = (HOME, ...args) => spawnSync(process.execPath, [new URL('../bin/capcutctl.mjs', import.meta.url).pathname, 'preflight', ...args],
+    { encoding: 'utf8', env: { ...process.env, HOME, CAPCUTCTL_STATE_DIR: '', CAPCUTCTL_STAGE_DIR: '', CAPCUTCTL_PRESET_DIR: presets } }).stdout;
+  // Without --root there is no drafts folder here, and the disk row names the home folder itself.
+  const table = text(home, '--root', path.join(home, 'drafts')), bare = text(home), brief = text(`${home}/`, '--brief');
+  assert.match(table, /-- {3}picture for circle white ring: my-ring\.png is not there\n +fix: /);
+  assert.match(table, /CapCut drafts folder: ~\/drafts\n/);
+  assert.match(table, /and 3 more in ~\/\.capcutctl\/log\.jsonl\n/);
+  assert.match(bare, /free disk space: .* available at ~ \(/);
+  assert.match(brief, /^Nobody has touched .* Only ~\/\.capcutctl\/stage\/demo has its edits\. Fix: /);
+  const shown = [...`${table}${bare}`.split('\n').filter(line => !/^ +fix: /.test(line)), ...brief.split('\n').map(line => line.split(' Fix: ')[0])];
+  for (const line of shown) assert.ok(!line.includes(home), line);
+  assert.equal(tilde(`${os.homedir()}2/x, ${os.homedir()}.`), `${os.homedir()}2/x, ~.`, 'the folder of another user is not ours');
 });
 
 test('preflight reports malformed presets instead of aborting the diagnostic', () => {

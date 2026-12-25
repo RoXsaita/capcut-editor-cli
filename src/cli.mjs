@@ -1611,7 +1611,7 @@ export async function main(argv, dependencies = {}) {
     if (args._.length !== 1) {
       throw new CapcutError('preflight does not take positional arguments.', { exitCode: 2 });
     }
-    const { health, healthText, briefText } = await import('./health.mjs');
+    const { health, healthText, briefText, tilde } = await import('./health.mjs');
     const report = { ...preflight({ root }), health: health() };
     if (args.brief && !args.json) {
       const todo = briefText(report);
@@ -1622,13 +1622,12 @@ export async function main(argv, dependencies = {}) {
     if (!report.ok) process.exitCode = 1;
     if (args.json) return print(report, true);
     const lines = [`capcutctl preflight — ${report.ok ? 'ready' : 'NOT ready'}`, ''];
-    const tilde = text => text.replaceAll(`${os.homedir()}/`, '~/');      // the home folder has the name of the user
     for (const c of report.checks) {
       const optional = c.blocking === false ? ' (optional)' : '';
       lines.push(tilde(`${c.ok ? '  ok  ' : '  --  '} ${c.name}${optional}: ${c.detail}`));
       if (c.fix) lines.push(`         fix: ${c.fix}`);
     }
-    emit(`${[...lines, ...healthText(report.health).map(tilde)].join('\n')}\n`);
+    emit(`${[...lines, ...healthText(report.health)].join('\n')}\n`);
     return;
   }
   if (command === 'projects') return print(listProjects(root), args.json);
