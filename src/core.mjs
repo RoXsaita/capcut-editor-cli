@@ -1039,12 +1039,11 @@ export function resolveProject(input, root = DEFAULT_ROOT, { live = false } = {}
   if (!fs.existsSync(path.join(projectDir, 'draft_info.json'))) {
     throw new CapcutError(`CapCut project not found: ${input}`, { code: 'PROJECT_NOT_FOUND', exitCode: 2 });
   }
-  for (const own of ['.capcutctl', 'mograph', path.join('Resources', 'CapcutctlMedia')]) refuseLinks(projectDir, own);
-  if (!live) {
-    const stage = activeStage(projectDir);
-    if (stage) return stage.stage;
+  const working = (!live && activeStage(projectDir)?.stage) || projectDir;
+  for (const dir of new Set([projectDir, working])) {
+    for (const own of ['.capcutctl', 'mograph', path.join('Resources', 'CapcutctlMedia')]) refuseLinks(dir, own);
   }
-  return projectDir;
+  return working;
 }
 
 /** capcutctl puts no links into its own folders. One that came with a draft would carry a write or a delete out of it. */

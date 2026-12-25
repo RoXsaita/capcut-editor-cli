@@ -221,6 +221,10 @@ test('a draft with a link inside a folder of capcutctl is refused before anythin
     fs.unlinkSync(link);
   }
   assert.equal(resolveProject('Hook Edit', fx.root), fx.project);
+  // The staged copy is what gets written while a stage is active: it is held to the same rule.
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  fs.symlinkSync(outside, path.join(stage, '.capcutctl', 'rl2'));
+  assert.throws(() => resolveProject('Hook Edit', fx.root), { code: 'PROJECT_FILE_SCOPE' });
 });
 
 test('stage: a second start is refused while one is active', () => {
