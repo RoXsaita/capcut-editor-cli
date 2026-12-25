@@ -75,6 +75,16 @@ test('ending refuses unsupported input/config before writing', t => {
   assert.throws(() => endingInput({ profileFile: i.profileFile, frame: i.frame }), e => e.code === 'ENDING_CANVAS');
 });
 
+test('ending reads the project after the wait for an export, not before it', async t => {
+  const i = input(t), dir = buildProject(); t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+  // The look at CapCut stands for the wait: the project becomes another format meanwhile.
+  const processProbe = () => {
+    apply(dir, { version: 1, operations: [{ op: 'timeline.set', canvas: { ratio: '1:1', width: 1080, height: 1080 } }] });
+    return { running: false, verified: true, pids: [] };
+  };
+  await assert.rejects(runEnding(dir, { frame: i.frame, profileFile: i.profileFile, processProbe }), { code: 'ENDING_CANVAS' });
+});
+
 test('ending appends once, preserves the picture, survives build pruning and advances the shared ending gate/duration', t => {
   const dir = buildProject(); t.after(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'mograph')); const file = path.join(dir, 'mograph', 'ending.mov'); fs.writeFileSync(file, 'prores-bytes');

@@ -21,8 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, commitProjectFiles, copyTree, isStageDir,
-  managedFile, readJson, repairProject, sha256, stableJson,
+  CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, assertCapcutClosed, commitProjectFiles, copyTree, isStageDir,
+  managedFile, readJson, repairProject, sha256, stableJson, withProjectLock,
 } from './core.mjs';
 
 const BIG_FILE = 8 * 1024 * 1024;
@@ -202,7 +202,8 @@ export function stagePlan(liveDir) {
   const conflicts = [
     ...liveChanged.filter(rel => isDocument(rel) || touched.has(rel)),
     ...added.filter(rel => liveFiles.has(rel) && fingerprint(path.join(liveDir, rel)) !== fingerprint(path.join(stage, rel))),
-  ].sort();
+    // CapCut rewrites its .bak copies when it only opens a project. A save changes the draft itself too.
+  ].filter(rel => !rel.endsWith('.bak')).sort();
   return { live: liveDir, stage, startedAt: marker.startedAt, changed, added, removed, liveChanged, liveAdded, conflicts };
 }
 
@@ -233,6 +234,17 @@ function conflictError(plan) {
 /** The swap: the one step of a staged edit that needs CapCut closed. */
 export function commitStage(liveDir, { dryRun = false, forceRunning = false, processProbe = null, backup = true } = {}) {
   liveDir = path.resolve(liveDir);
+  if (dryRun) return swapStage(liveDir, { dryRun });
+  // What can only be refused is refused now, not after the wait.
+  const early = stagePlan(liveDir);
+  if (early.conflicts.length) throw conflictError(early);
+  // Wait for a running export before the copy is read: an edit made during the wait belongs to this swap.
+  assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
+  // From reading the copy to deleting it, nobody else writes to it: that edit would say "done" and be gone.
+  return withProjectLock(readMarker(liveDir).stage, () => swapStage(liveDir, { forceRunning, processProbe, backup }));
+}
+
+function swapStage(liveDir, { dryRun = false, forceRunning = false, processProbe = null, backup = true } = {}) {
   const plan = stagePlan(liveDir);
   const writes = [...plan.changed, ...plan.added].sort().map(rel => {
     const source = path.join(plan.stage, rel);
@@ -253,7 +265,13 @@ export function commitStage(liveDir, { dryRun = false, forceRunning = false, pro
     result = commitProjectFiles(liveDir, { writes, removes }, {
       forceRunning, processProbe, backup, label: 'before-stage-commit',
       // Re-read under the lock and with CapCut closed: a save in the last seconds still refuses.
-      check: () => { const again = stagePlan(liveDir); if (again.conflicts.length) throw conflictError(again); },
+      check: () => {
+        const again = stagePlan(liveDir);
+        if (again.startedAt !== plan.startedAt) {
+          throw new CapcutError('The staged copy was replaced by a new one while the commit waited. Nothing was written: commit again.', { code: 'STAGE_REPLACED', exitCode: 5 });
+        }
+        if (again.conflicts.length) throw conflictError(again);
+      },
     });
   }
   // The stage's snapshots are the undo history of the whole staged session; deleting the

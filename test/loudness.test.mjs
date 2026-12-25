@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   volumeForLufs, playbackLufs, classifyLoudnessRole, isMusicSegment,
-  opLoudness, DEFAULT_TARGET_LUFS, analyzeAudio,
+  opLoudness, DEFAULT_TARGET_LUFS, analyzeAudio, quietMix, raiseAdvice,
 } from '../src/loudness.mjs';
 import { opDuckMusic } from '../src/duck.mjs';
 
@@ -23,6 +23,12 @@ test('edited-range measurement, peak-limited gain, mixed clipping and mute prese
     tracks: [{ type: 'audio', segments: [{ id: 'a', material_id: 'A', volume: 1,
       source_timerange: { start: 0, duration: US(4) }, target_timerange: { start: 0, duration: US(4) }, extra_material_refs: [] }] }] };
   const quiet = analyzeAudio(d, root);
+  // A file this quiet stays quiet (no boost past volume 1): the build says so, with the ffmpeg line.
+  const short = quietMix(opLoudness(structuredClone(d), { target: -14, peak: -1 }, { projectDir: root }));
+  assert.equal(short.code, 'VOLUME_BOOST_UNVERIFIED');
+  assert.match(short.reason, new RegExp(`the whole mix is ${quiet.mix.lufs} LUFS, the target -14\\. Raise the file by \\d.*ffmpeg`));
+  assert.match(raiseAdvice(3), /replace-media --project NAME --file OUT --at SECONDS --track TRACK --all/, 'the command runs as it is written');
+  assert.equal(quietMix({ target: -14, afterMix: { lufs: -16 } }), null, 'inside the tolerance of the final gate');
   // a volume block with no keys is no automation: the static volume plays
   const automated = structuredClone(d);
   automated.tracks[0].segments[0].common_keyframes = [{ property_type: 'KFTypeVolume' }];
@@ -260,7 +266,9 @@ test('a needed boost is refused as VOLUME_BOOST_UNVERIFIED and the clip is uncha
     },
   });
   assert.equal(d.tracks[1].segments[0].volume, 1);
-  assert.ok(out.refused.some(row => row.id === 'face0' && row.code === 'VOLUME_BOOST_UNVERIFIED'));
+  const boost = out.refused.find(row => row.id === 'face0');
+  assert.equal(boost.code, 'VOLUME_BOOST_UNVERIFIED');
+  assert.match(boost.message, /by 6 dB: ffmpeg .*volume=6dB/);
   assert.ok(d.tracks[3].segments[0].volume < 1);
   assert.equal(out.changed, 1);
 });

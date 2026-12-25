@@ -428,6 +428,21 @@ test('an unknown command is a short pointed refusal, not the whole help', async 
   assert.match(typo.error.message, /Did you mean: timeline/);
 });
 
+test('help is one line per command, help NAME is NAME --help, and a wrong name gets a pointer', async () => {
+  const say = async argv => {
+    let out = '';
+    const restore = setOutput(chunk => { out += String(chunk); return true; });
+    try { await main(argv); } finally { restore(); }
+    return out;
+  };
+  const list = await say(['help']);
+  for (const name of Object.keys(buildContract().commands)) assert.match(list, new RegExp(`^  ${name} `, 'm'));
+  assert.ok(list.length < 12_000, `help is ${list.length} bytes`);
+  assert.equal(await say(['help', 'export']), await say(['export', '--help']));
+  assert.equal((await say(['help', '--all'])).trim(), HELP.trim());
+  await assert.rejects(say(['help', 'snapshots']), /Did you mean: snapshot, restore/);
+});
+
 test('`<command> --help` prints that command only', async () => {
   let out = '';
   const restore = setOutput(chunk => { out += String(chunk); return true; });

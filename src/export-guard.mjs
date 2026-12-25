@@ -2,7 +2,8 @@
  * What has to be true around a native export, so it neither fails on something a file check can
  * see nor leaves CapCut open for the next agent.
  *
- *  - exportProblems: media CapCut would stop on with its "Link media" window, and disk space.
+ *  - exportProblems: media CapCut would stop on with its "Link media" window, disk space, a
+ *    project without clips, and one whose last build failed.
  *  - withExportTurn: one export at a time on this Mac. A second one waits its turn.
  *  - openCapcut / closeOwnCapcut: start CapCut when it is closed, and afterwards end only the
  *    CapCut this tool started. One the user opened is never quit or killed here.
@@ -10,10 +11,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { CapcutError, allSegments, capcutStatus, closeCapcut, isCapCutCachePath, resolveMediaPath } from './core.mjs';
+import { CapcutError, allSegments, capcutProcess, capcutStatus, closeCapcut, isCapCutCachePath, managedFile, resolveMediaPath } from './core.mjs';
 
-const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
+export const STATE_DIR = () => process.env.CAPCUTCTL_STATE_DIR || path.join(os.homedir(), '.capcutctl');
 const lockFile = () => path.join(STATE_DIR(), 'export.lock');
 const ownerFile = () => path.join(STATE_DIR(), 'opened-capcut.json');
 const VIDEO_EXT = /\.(mp4|mov|m4v|mkv|webm|avi)$/i;
@@ -77,9 +79,32 @@ function timelineMedia(doc, projectDir) {
     .filter(({ file }) => path.isAbsolute(file) && !isCapCutCachePath(file)));
 }
 
+const failedBuildFile = projectDir => managedFile(projectDir, '.capcutctl/build-failed.json');
+const draftHash = projectDir => crypto.createHash('sha256').update(fs.readFileSync(path.join(projectDir, 'draft_info.json'), 'utf8').replaceAll(path.resolve(projectDir), '')).digest('hex');
+
+/**
+ * Keep that the last build failed (`error`), or forget it (null). A failed build leaves the version
+ * from before it, and scripts went on to export that. Any later change to the project ends the note.
+ */
+export function noteBuild(projectDir, error = null) {
+  const file = failedBuildFile(projectDir);
+  if (!error) { fs.rmSync(file, { force: true }); return; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), code: error.code || null,
+    message: String(error.message || error).split('\n')[0], draft: draftHash(projectDir) }));
+}
+
 /** Every reason this export would stop, each with its fix. Empty = go. */
-export function exportProblems(doc, projectDir, { out = null, freeBytes = null } = {}) {
+export function exportProblems(doc, projectDir, { out = null, freeBytes = null, asIs = false } = {}) {
   const problems = [];
+  if (!allSegments(doc).length) {
+    return [{ code: 'EXPORT_PROJECT_EMPTY', message: 'The project has no clips: nothing was built into it. Build it, then export.' }];
+  }
+  const failed = asIs ? null : readJsonFile(failedBuildFile(projectDir));
+  if (failed && failed.draft === draftHash(projectDir)) {
+    problems.push({ code: 'EXPORT_BUILD_FAILED', message: `The last build failed (${failed.at.slice(0, 16)}Z, ${failed.message}), so this is the version from before it. `
+      + 'Build again, or export this version with --as-is.' });
+  }
   const missing = new Set(), mistyped = new Set();
   for (const { material, kind, file } of timelineMedia(doc, projectDir)) {
     if (!fs.existsSync(file)) missing.add(file);
@@ -145,6 +170,12 @@ export async function withExportTurn(project, work, { waitSeconds = 900, sleep =
   }
   try { return await work(); }
   finally { if (readJsonFile(file)?.pid === process.pid) fs.rmSync(file, { force: true }); }
+}
+
+/** Another process's export that has its own CapCut open right now, or null. That CapCut closes by itself. */
+export function runningExport({ status = capcutProcess, started = processStart } = {}) {
+  const holder = readJsonFile(lockFile());
+  return holder && holder.pid !== process.pid && started(holder.pid) === holder.started && ownCapcut({ status, started }) ? holder : null;
 }
 
 /** Refuse to quit CapCut under another session's export. */

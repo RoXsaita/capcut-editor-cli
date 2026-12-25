@@ -86,6 +86,10 @@ test('stage: writes land on a copy outside the drafts folder while CapCut runs; 
   assert.ok(status.changed.includes('Timelines/TL/draft_info.json'));
   assert.deepEqual(status.conflicts, []);
 
+  // CapCut only opened the project: its .bak copies changed, the draft did not. That is no save.
+  fs.appendFileSync(path.join(fx.project, 'draft_info.json.bak'), ' ');
+  assert.deepEqual(stageStatus(fx.project).conflicts, []);
+
   // The swap keeps the existing guard.
   assert.throws(() => commitStage(fx.project, { processProbe: RUNNING }), error => error.code === 'CAPCUT_RUNNING');
   const dry = commitStage(fx.project, { dryRun: true });
@@ -206,6 +210,59 @@ test('stage: a draft from someone else cannot use a marker or a snapshot to writ
   const done = commitStage(fx.project, { processProbe: CLOSED });
   assert.equal(done.committed, true);
   assert.equal(fs.existsSync(path.join(fx.project, '.capcutctl', 'history', 'note.txt')), false);
+});
+
+test('stage: an edit made while the commit waits for an export is in the swap', () => {
+  const fx = fixture(), { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  const file = path.join(stage, 'draft_info.json'), name = text => { const doc = readJson(file); doc.name = text; fs.writeFileSync(file, stableJson(doc)); };
+  name('first');
+  // The look at CapCut stands for the wait: another command edits the staged copy at that moment.
+  let looks = 0;
+  commitStage(fx.project, { processProbe: () => { if (!looks++) name('second'); return CLOSED(); } });
+  assert.equal(readJson(path.join(fx.project, 'draft_info.json')).name, 'second');
+});
+
+test('stage: nobody edits the copy while the commit swaps it, and a lost cause is refused before the wait', () => {
+  const fx = fixture(), quieter = { version: 1, operations: [{ op: 'segment.patch', selector: { id: 'SHOT' }, set: { volume: 0.5 } }] };
+  let { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  applySpec(stage, { version: 1, operations: [{ op: 'segment.patch', selector: { id: 'B' }, set: { volume: 0.5 } }] });
+  // The second look at CapCut is the one inside the swap: the copy has been read by then.
+  let looks = 0, other = 'done';
+  commitStage(fx.project, { processProbe: () => {
+    if (looks++ === 1) try { applySpec(stage, quieter); } catch (error) { other = error.code; }
+    return CLOSED();
+  } });
+  assert.equal(other, 'LOCKED');
+  ({ stage } = startStage(fx.project, { root: fx.stages, repair: false }));
+  applySpec(stage, quieter);
+  const file = path.join(fx.project, 'draft_info.json'), doc = readJson(file);
+  doc.name = 'saved in CapCut'; fs.writeFileSync(file, stableJson(doc));
+  assert.throws(() => commitStage(fx.project, { processProbe: () => assert.fail('waited first') }), { code: 'STAGE_CONFLICT' });
+});
+
+test('stage: a write that waited while a copy was started leaves the project alone, so the copy can be committed', () => {
+  const fx = fixture(), set = (id, volume) => ({ version: 1, operations: [{ op: 'segment.patch', selector: { id }, set: { volume } }] });
+  let stage = null;
+  assert.throws(() => applySpec(fx.project, set('A', 0.3), { processProbe: () => {
+    ({ stage } = startStage(fx.project, { root: fx.stages, repair: false }));
+    return CLOSED();
+  } }), { code: 'STAGE_ACTIVE' });
+  applySpec(stage, set('B', 0.6));
+  assert.equal(commitStage(fx.project, { processProbe: CLOSED }).committed, true);
+});
+
+test('stage: a commit that waited writes nothing when its copy was discarded and a new one started', () => {
+  const fx = fixture(), set = volume => ({ version: 1, operations: [{ op: 'segment.patch', selector: { id: 'B' }, set: { volume } }] });
+  let { stage } = startStage(fx.project, { root: fx.stages, repair: false }), looks = 0;
+  applySpec(stage, set(0.2));
+  // The second look at CapCut is the one inside the swap: the old copy has been read by then.
+  assert.throws(() => commitStage(fx.project, { processProbe: () => {
+    if (++looks === 2) { discardStage(fx.project); ({ stage } = startStage(fx.project, { root: fx.stages, repair: false })); applySpec(stage, set(0.9)); }
+    return CLOSED();
+  } }), { code: 'STAGE_REPLACED' });
+  commitStage(fx.project, { processProbe: CLOSED });
+  const doc = readJson(path.join(fx.project, 'draft_info.json'));
+  assert.equal(doc.tracks.flatMap(t => t.segments).find(s => s.id === 'B').volume, 0.9);
 });
 
 test('stage: a snapshot carries its own files, and writes only into its own folder', () => {

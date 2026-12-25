@@ -19,6 +19,10 @@
  *
  * The file list is expanded here, not by `node --test` (Node 20 has no glob support), and
  * it names test files only, so test/helpers and test/fixtures are never run as tests.
+ *
+ * The report is always TAP: Node 24 prints its own format otherwise, and the rule "no test may be
+ * skipped" (ci.yml, scripts/check.sh) counts `# skipped N`. `--as-linux` sets process.platform to linux,
+ * as on GitHub: code and tests that ask Node for the platform take the Linux way. Mac programs are still there.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,6 +74,15 @@ export function testFiles(dir = HERE) {
     .map(name => path.join('test', name));
 }
 
+/** The environment on top of childEnv in which every Node process takes this Mac for a Linux machine. */
+export function linuxEnv(browsers = browsersPath()) {
+  const env = { NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent('Object.defineProperty(process,"platform",{value:"linux"})')}` };
+  // Playwright then looks for its Linux browser: name the one that is here.
+  const found = browsers && fs.readdirSync(browsers, { recursive: true }).find(file => /^chromium_headless_shell-\d+.*\/(chrome-)?headless[-_]shell$/.test(file));
+  if (found && !process.env.CAPCUTCTL_CHROMIUM) env.CAPCUTCTL_CHROMIUM = path.join(browsers, found);
+  return env;
+}
+
 /** `node --test` flags that take a value, which may come as the next argument. */
 const VALUE_FLAGS = new Set([
   '--test-name-pattern', '--test-skip-pattern', '--test-reporter', '--test-reporter-destination',
@@ -96,14 +109,16 @@ export function splitArgs(args) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // `npm test -- test/duck.test.mjs` runs just that file; flags pass through to `node --test`.
-  const { named, flags } = splitArgs(process.argv.slice(2));
+  const { named, flags: given } = splitArgs(process.argv.slice(2));
+  const flags = given.filter(flag => flag !== '--as-linux');
+  if (!flags.some(flag => flag.startsWith('--test-reporter'))) flags.unshift('--test-reporter=tap');
   const files = named.length ? named : testFiles();
   if (!files.length) {
     process.stderr.write('test/run.mjs: no test/*.test.mjs or test/*.test.cjs files found\n');
     process.exit(1);
   }
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-test-home-'));
-  const env = childEnv(home);
+  const env = { ...childEnv(home), ...(given.includes('--as-linux') ? linuxEnv() : {}) };
   const cleanup = () => { try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* best effort */ } };
   const child = spawn(process.execPath, ['--test', ...flags, ...files], { cwd: ROOT, env, stdio: 'inherit' });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));

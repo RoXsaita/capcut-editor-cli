@@ -7,7 +7,7 @@ import test from 'node:test';
 import { applySpec, readJson, stableJson, validateDocument } from '../src/core.mjs';
 import { opScaleKeyframe } from '../src/add.mjs';
 import { buildScreenLayoutSpec } from '../src/cli.mjs';
-import { gateReport } from '../src/gate.mjs';
+import { blankMoments, gateReport } from '../src/gate.mjs';
 import {
   brollFocus,
   buildLayoutSpec,
@@ -778,6 +778,16 @@ test('layout screen validates new media bounds and fills a missing stored durati
   doc.materials.videos.push({ id: 'NEW', type: 'video', path: media });
   opLayoutScreen(doc, { ...op, src: 0 }, { projectDir: f.project });
   assert.equal(doc.materials.videos.find(m => m.id === 'NEW').duration, 2_000_000);
+  // Lengths are typed in milliseconds: a window that ends 0.4 ms past the file ends with the file.
+  const short = activeDoc(f);
+  opLayoutScreen(short, { ...op, src: 0, mediaDuration: 1_999_600 }, { projectDir: f.project });
+  const added = short.materials.videos.find(m => m.path === media).id;
+  const [clip] = short.tracks.flatMap(t => t.segments).filter(s => s.material_id === added);
+  assert.deepEqual([clip.source_timerange.duration, clip.target_timerange.duration], [1_999_600, 2_000_000]);
+  // The command line reads the length before the operation does, with the same millisecond of room.
+  const typed = mediaDuration => buildScreenLayoutSpec({ media, at: 0, duration: 2, width: 720, height: 1050, mediaDuration });
+  assert.equal(typed(1_999_600).operations.length, 1);
+  assert.throws(() => typed(1_990_000), { code: 'BAD_SOURCE_WINDOW' });
 });
 
 test('layout screen is idempotent and buildLayoutSpec exposes the wiring operation', () => withPlate(() => {
@@ -1231,6 +1241,16 @@ test('with no room plate, layout screen and layout background warn; with one the
       assert.match(background.warnings[0], /no room plate .*: 1 span\(s\) over black/);
     }
   }, { plate });
+});
+
+test('the gate names the moments no clip covers', () => {
+  const clip = (start, duration, extra) => ({ target_timerange: { start: start * 1e6, duration: duration * 1e6 }, ...extra });
+  const doc = { tracks: [{ type: 'video', segments: [clip(0, 4.313), clip(4.38, 5.62)] },
+    { type: 'video', segments: [clip(4, 1, { clip: { alpha: 0 } })] }, { type: 'text', segments: [clip(4, 1)] }] };
+  assert.deepEqual(blankMoments(doc, 10), [{ t: 4.31, end: 4.38 }]);
+  doc.tracks[1].segments[0].clip.alpha = 1;
+  assert.deepEqual(blankMoments(doc, 10), []);
+  assert.deepEqual(blankMoments({ tracks: [] }, 10), [{ t: 0, end: 10 }]);
 });
 
 test('the gate fails a screen card with nothing under it and passes it over the room plate', () => {

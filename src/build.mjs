@@ -35,6 +35,7 @@ import { safeZoneAdvice, safeZoneText } from './mograph-geometry.mjs';
 import { loadProfile, applyStyle } from './profile.mjs';
 import { principalTrack, pictureChanges } from './polish.mjs';
 import { firstPictureProof } from './finish.mjs';
+import { quietMix } from './loudness.mjs';
 import { gateReport, writeGateRecord, foldBuildStages, noteRestoredMeta } from './gate.mjs';
 
 export const EDIT_PLAN_VERSION = 1;
@@ -190,21 +191,31 @@ function reusableRender(mograph, dir, id, fingerprint, format) {
   return usable(fs.existsSync(sidecarFile) ? readJson(sidecarFile) : null) || usable(mograph.readRenderCache(dir, id));
 }
 
+const UNSAFE = new Set(['MOGRAPH_SAFE_ZONE', 'SCENE_SAFE_ZONE']);
+
 /** The MOGRAPH_SAFE_ZONE refusal, with the box, the overlaps and a centre to try. */
 function refuseUnsafeBox(g, box, profile) {
   if (g.allowUnsafe) return;
   const advice = safeZoneAdvice(box, profile);
   if (!advice.hits.length) return;
   fail('MOGRAPH_SAFE_ZONE', `${g.id} (${g.template}) sits in the platform UI: ${safeZoneText(box, advice)}. `
-    + 'Move it with params.center/layout, or set "allowUnsafe": true if intended.', { box, ...advice });
+    + 'Move it with params.center/layout, or set "allowUnsafe": true if intended.', { id: g.id, box, ...advice });
+}
+
+/** Every graphic and scene in the platform UI in one refusal: one at a time cost a build each. */
+function refuseUnsafe(errors) {
+  if (errors.length < 2) { if (errors.length) throw errors[0]; return; }
+  fail(errors[0].code, `${errors.length} graphics sit in the platform UI:\n  ${errors.map(e => e.message).join('\n  ')}`,
+    { unsafe: errors.map(e => ({ code: e.code, ...e.details })) });
 }
 
 /**
  * Render (or reuse) each graphic. Renders go to `mograph/<id>-<fingerprint>`, so the file a
  * placed graphic uses is never overwritten; the safe zones refuse before a frame is encoded;
- * each finished render is cached at once, so a later refusal does not throw it away.
+ * each finished render is cached at once, so a later refusal does not throw it away. After the
+ * first refusal (`unsafe`) the rest is only measured, so the full list comes quickly.
  */
-async function renderGraphics(projectDir, graphics, { dryRun, profile, mograph }) {
+async function renderGraphics(projectDir, graphics, { dryRun, profile, mograph, unsafe }) {
   const dir = path.join(projectDir, 'mograph');
   const out = [];
   for (const g of graphics) {
@@ -213,24 +224,30 @@ async function renderGraphics(projectDir, graphics, { dryRun, profile, mograph }
     const file = mograph.renderOut(dir, g.id, fingerprint);
     const cached = reusableRender(mograph, dir, g.id, fingerprint, g.format);
     let rendered;
-    if (cached) {
-      rendered = { ...cached, cached: true };
-    } else if (dryRun) {
-      const probe = await mograph.probeMograph({ template: g.template, params: g.params, profile });
-      rendered = { template: g.template, params: g.params, format: g.format, box: probe.box, meta: probe.meta, fingerprint,
-        file: `${file}.${g.format === 'png-still' ? 'png' : 'mov'}`, importVerified: g.format === 'png-still' };
-    } else {
-      rendered = await mograph.renderMograph({ template: g.template, params: g.params, out: file, format: g.format, profile,
-        checkBox: box => refuseUnsafeBox(g, box, profile) });
-      mograph.writeRenderCache(dir, g.id, rendered);
+    try {
+      if (cached) {
+        rendered = { ...cached, cached: true };
+      } else if (dryRun || unsafe.length) {
+        const probe = await mograph.probeMograph({ template: g.template, params: g.params, profile });
+        rendered = { template: g.template, params: g.params, format: g.format, box: probe.box, meta: probe.meta, fingerprint,
+          file: `${file}.${g.format === 'png-still' ? 'png' : 'mov'}`, importVerified: g.format === 'png-still' };
+      } else {
+        rendered = await mograph.renderMograph({ template: g.template, params: g.params, out: file, format: g.format, profile,
+          checkBox: box => refuseUnsafeBox(g, box, profile) });
+        mograph.writeRenderCache(dir, g.id, rendered);
+      }
+      refuseUnsafeBox(g, rendered.box, profile);          // a cached or probed box is checked here
+    } catch (error) {
+      if (!UNSAFE.has(error.code)) throw error;
+      unsafe.push(error);
+      continue;
     }
-    refuseUnsafeBox(g, rendered.box, profile);          // a cached or probed box is checked here
     out.push({ ...g, rendered, sidecarFile, fingerprint });
   }
   return out;
 }
 
-async function renderScenes(projectDir, scenes, { dryRun, profile, mograph, sceneModule }) {
+async function renderScenes(projectDir, scenes, { dryRun, profile, mograph, sceneModule, unsafe }) {
   if (!scenes.length) return [];
   const mod = sceneModule || await import('./mograph-scene.mjs');
   const dir = path.join(projectDir, 'mograph');
@@ -242,21 +259,28 @@ async function renderScenes(projectDir, scenes, { dryRun, profile, mograph, scen
     const file = mograph.renderOut(dir, g.id, fingerprint);
     const cached = reusableRender(mograph, dir, g.id, fingerprint, 'prores');
     let rendered;
-    if (cached) {
-      rendered = { ...cached, unsafe: [], cached: true };
-    } else if (dryRun) {
-      const probe = await mod.probeScene({ scene: g.scene, params: g.params, profile });
-      rendered = { scene: g.scene, params: g.params, format: 'prores', meta: probe.meta, unsafe: probe.unsafe, fingerprint,
-        file: `${file}.mov` };
-    } else {
-      // renderScene refuses unsafe readable text before it draws a frame.
-      rendered = await mod.renderScene({ scene: g.scene, params: g.params, out: file, format: 'prores', profile,
-        allowUnsafe: Boolean(g.allowUnsafe) });
-      mograph.writeRenderCache(dir, g.id, { ...rendered, box });
-    }
-    if (rendered.unsafe?.length && !g.allowUnsafe) {
-      fail('SCENE_SAFE_ZONE', `${g.id} (${g.scene}): ${mod.sceneHitText(rendered.unsafe[0])}. `
-        + 'Shorten the text, or set "allowUnsafe": true if intended.', { unsafe: rendered.unsafe });
+    try {
+      if (cached) {
+        rendered = { ...cached, unsafe: [], cached: true };
+      } else if (dryRun || unsafe.length) {
+        const probe = await mod.probeScene({ scene: g.scene, params: g.params, profile });
+        rendered = { scene: g.scene, params: g.params, format: 'prores', meta: probe.meta, unsafe: probe.unsafe, fingerprint,
+          file: `${file}.mov` };
+      } else {
+        // renderScene refuses unsafe readable text before it draws a frame.
+        rendered = await mod.renderScene({ scene: g.scene, params: g.params, out: file, format: 'prores', profile,
+          allowUnsafe: Boolean(g.allowUnsafe) });
+        mograph.writeRenderCache(dir, g.id, { ...rendered, box });
+      }
+      if (rendered.unsafe?.length && !g.allowUnsafe) {
+        fail('SCENE_SAFE_ZONE', `${g.id} (${g.scene}): ${mod.sceneHitText(rendered.unsafe[0])}. `
+          + 'Shorten the text, or set "allowUnsafe": true if intended.', { id: g.id, unsafe: rendered.unsafe });
+      }
+    } catch (error) {
+      if (!UNSAFE.has(error.code)) throw error;
+      if (!error.details?.id) { error.message = `${g.id} ${error.message}`; error.details = { id: g.id }; }   // renderScene's own refusal
+      unsafe.push(error);
+      continue;
     }
     out.push({ ...g, template: null, format: 'prores', rendered, sidecarFile, fingerprint, box });
   }
@@ -358,8 +382,10 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
   // edit, name what is gone, and leave re-placing it to --force.
   const missingOutputs = previousOutputs.filter(id => !startIds.has(id));
   const outputsGone = previousOutputs.length > 0 && missingOutputs.length === previousOutputs.length;
+  // A sound that could not be measured (a busy Mac ran into the time limit) is not a finished build.
+  const unmeasured = (state.skipped || []).some(s => s.code === 'AUDIO_MEASURE_FAILED');
   if (!force && !dryRun && state.hash === hash) {
-    if (!outputsGone) {
+    if (!outputsGone && !unmeasured) {
       // Pauses are outside the hash; a pause added since the last build still reaches build.json,
       // which is where export reads what the final gate allows.
       const pauses = plan.pauses || [];
@@ -373,7 +399,7 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
           note: `${missingOutputs.length} of ${previousOutputs.length} build-placed segments are gone from the draft (removed in CapCut?) and stay removed; \`build --force\` re-places them and re-runs sound and loudness.` } : {}),
         ...(stages.repaired ? { repaired: stages.repaired } : {}) };
     }
-    stages.reason = 'build outputs missing (restore?)';
+    stages.reason = outputsGone ? 'build outputs missing (restore?)' : 'the last build could not measure the sound';
   }
 
   const found = await preflight(projectDir, plan, doc, profile, wordsOps, dryRun);
@@ -458,10 +484,12 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
     });
     const sceneItems = resolveAnchors(plan.scenes, { doc, wordsFile, wordsOffset })
       .map(g => ({ ...g, at: g.say ? anchoredStart(g, { scene: true, profile }) : r3(Math.max(0, Number(g.at) + Number(g.offset || 0))) }));
+    const unsafe = [];
     rendered = [
-      ...(await renderGraphics(projectDir, graphics, { dryRun, profile, mograph })),
-      ...(await renderScenes(projectDir, sceneItems, { dryRun, profile, mograph, sceneModule: renderers.scenes })),
+      ...(await renderGraphics(projectDir, graphics, { dryRun, profile, mograph, unsafe })),
+      ...(await renderScenes(projectDir, sceneItems, { dryRun, profile, mograph, sceneModule: renderers.scenes, unsafe })),
     ].sort((a, b) => a.at - b.at);
+    refuseUnsafe(unsafe);
     for (const g of rendered) g.duration = r3(g.rendered.meta.duration);
     // null: profile ending.auto decides; false also removes an ending placed earlier.
     const ending = plan.ending ?? (profile.ending?.auto ? true : null);
@@ -584,6 +612,9 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
       const ops = stages.sound?.result?.[0]?.operations || [];
       const loud = ops.find(r => r.op === 'loudness');
       if (loud?.peakLimit) stages.peakLimit = loud.peakLimit;
+      // Two films were exported too quiet and exported again: the final gate's rule, before the export.
+      const short = quietMix(loud, profile.final?.loudnessTolerance);
+      if (short) skipped.push(short);
       const pruned = ops.find(r => r.op === 'polish' && r.pruned);
       if (pruned) stages.seams = { ...(stages.seams || {}), pruned: { transitions: pruned.removedTransitions, sfx: pruned.removedSfx,
         ...(pruned.transitionsUnknown ? { unknown: pruned.transitionsUnknown } : {}) } };

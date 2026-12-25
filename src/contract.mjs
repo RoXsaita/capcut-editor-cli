@@ -14,7 +14,7 @@
  * the command dispatch in cli.mjs.
  */
 import { HELP } from './cli.mjs';
-import { COMMAND_DOCS, TRANSACTIONAL_FROM_DOCS } from './command-docs.mjs';
+import { COMMAND_DOCS, GROUPS, TRANSACTIONAL_FROM_DOCS } from './command-docs.mjs';
 
 /**
  * The contract revision. Bump this when the *shape* of the emitted document changes —
@@ -142,6 +142,19 @@ export function commandHelp(name, help = HELP) {
   return `${out.join('\n')}\n`;
 }
 
+/** What `capcutctl help` prints: one line per command. The whole HELP (44 KB) is `help --all`. */
+export function commandList() {
+  const width = Math.max(...Object.keys(COMMAND_DOCS).map(name => name.length)) + 2;
+  const out = ['capcutctl — transactional CapCut timeline control', '',
+    'capcutctl NAME --help   one command: how to call it, an example, every option',
+    'capcutctl help --all    everything at once, with the rules behind the commands (long)'];
+  for (const [group, title] of GROUPS) {
+    out.push('', title, ...Object.entries(COMMAND_DOCS).filter(([, row]) => row.group === group)
+      .map(([name, row]) => `  ${name.padEnd(width)}${row.summary}`));
+  }
+  return `${out.join('\n')}\n`;
+}
+
 /** Build the full contract document. Pure: same help text in, same JSON out. */
 export function buildContract({ help = HELP, version } = {}) {
   const parsed = parseHelp(help);
@@ -164,7 +177,7 @@ export function buildContract({ help = HELP, version } = {}) {
   // `help` is dispatched but never listed as an entry in its own help text.
   if (!commands.help) {
     const docs = COMMAND_DOCS.help;
-    commands.help = { group: docs.group, summary: docs.summary, example: docs.example, options: [], transactional: false };
+    commands.help = { group: docs.group, summary: docs.summary, example: docs.example, options: ['--all'], transactional: false };
   }
   return {
     contractVersion: CONTRACT_VERSION,

@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import {
   CapcutError, clone, seededId, allSegments, selectSegments, loadProject, loadPreset,
   expandHome, localizeMedia, stableJson, assetSearchRoots, preservedRange,
-  cloneExtraRefs, removeUnreferencedMaterials
+  cloneExtraRefs, endWithFile, removeUnreferencedMaterials
 } from './core.mjs';
 
 /**
@@ -1941,7 +1941,7 @@ function ensureScreenMaterial(doc, op, context, screen, sourceStartUs, sourceDur
     throw new CapcutError('layout.screen: media has no known duration; provide mediaDuration.',
       { code: 'BAD_MEDIA_DURATION', exitCode: 2 });
   }
-  if (sourceStartUs + sourceDurationUs > knownDuration + 1) {
+  if (sourceStartUs + endWithFile(sourceStartUs, sourceDurationUs, knownDuration) > knownDuration + 1) {
     throw new CapcutError(`layout.screen: source window ends at ${(sourceStartUs + sourceDurationUs) / 1e6}s, `
       + `beyond media duration ${knownDuration / 1e6}s.`, { code: 'SOURCE_AFTER_END', exitCode: 2 });
   }

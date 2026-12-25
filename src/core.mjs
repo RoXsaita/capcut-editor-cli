@@ -36,6 +36,7 @@ import { opVariantHook } from './variant.mjs';
 import { isPreframed } from './origin.mjs';
 import { profileValue as readProfileValue, userDir } from './profile.mjs';
 import { preflightPython } from './python.mjs';
+import { runningExport } from './export-guard.mjs';
 import { LEDGER_RELATIVE, clampOverruns, nextLedger, readLedgerFile, readMetaRecord, restoreMeta } from './repair.mjs';
 
 export const DEFAULT_ROOT = path.join(
@@ -895,8 +896,21 @@ export function closeCapcut({
   throw failure;
 }
 
-export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess } = {}) {
-  const state = probe();
+const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+export function assertCapcutClosed({ forceRunning = false, probe = capcutProcess, exporting = runningExport, waitSeconds = 900, now = Date.now,
+  sleep = sleepSync } = {}) {
+  let state = probe();
+  // The CapCut of a running `export` closes by itself in a minute or two. Refusing for it left
+  // builds half done, so wait for that one. A CapCut the user opened still refuses at once.
+  // ponytail: nothing stops an export from starting inside the write that follows (under a second).
+  const deadline = now() + waitSeconds * 1000;
+  for (let i = 0, by; state.running && !forceRunning && now() < deadline && (by = exporting()); i++, state = probe()) {
+    if (!i) process.stderr.write(`waiting for the export of "${by.project}" to finish\n`);
+    sleep(1000);
+  }
+  // The export can end between the look at CapCut and the look at the export: look once more before refusing.
+  if (state.running && !forceRunning) state = probe();
   if ((state.running !== false || state.verified === false) && !forceRunning) {
     const unknown = state.running == null || state.verified === false;
     throw new CapcutError(
@@ -959,8 +973,20 @@ function editEndUs(doc, projectDir, withEnding) {
     }
     return parked ? Math.min(end, parked.start) : end;
   }
-  if (parked) return parked.start;
-  return Number.isFinite(doc?.duration) ? doc.duration : 0;
+  if (!parked) return Number.isFinite(doc?.duration) ? doc.duration : 0;
+  // No video track runs without a gap from 0 (a hand-made cut left 0.07 s open): the edit ends
+  // with its last clip, not where the parked clips once began. Two exports were refused for it.
+  for (const { segment } of allSegments(doc)) {
+    const target = segment.target_timerange;
+    if (target?.start < parked.start - DURATION_TOLERANCE_US) end = Math.max(end, target.start + (target.duration || 0));
+  }
+  return end > 0 ? Math.min(end, parked.start) : parked.start;
+}
+
+/** Lengths are typed in milliseconds: a window that ends up to 1 ms past its file ends with the file. */
+export function endWithFile(startUs, durationUs, fileUs) {
+  const over = startUs + durationUs - fileUs;
+  return over > 0 && over <= 1000 ? durationUs - over : durationUs;
 }
 
 /** Last target end on any track, excluding the top-level declared duration. */
@@ -3754,7 +3780,9 @@ function releaseReclaimGate(gate) {
 }
 
 function lockError(file, status) {
-  return new CapcutError(`Another capcutctl write is active: ${file}`, {
+  return new CapcutError(status?.status === 'invalid'
+    ? `The lock file ${file} names no program: a crash or a power cut left it. When no capcutctl command runs, move it away and try again.`
+    : `Another capcutctl write is active: ${file}`, {
     code: 'LOCKED',
     exitCode: 4,
     details: status,
@@ -3842,6 +3870,19 @@ function acquireLock(projectDir, retried = false) {
     }
     throw lockError(file, status);
   }
+}
+
+/** Run `work` under the write lock of a folder; a write that is under way gets a few seconds to finish first. */
+export function withProjectLock(dir, work, { waitMs = 10_000 } = {}) {
+  let lock = null;
+  for (const end = Date.now() + waitMs; !lock;) {
+    try { lock = acquireLock(dir); }
+    catch (error) {
+      if (error.code !== 'LOCKED' || Date.now() > end) throw error;
+      sleepSync(50);
+    }
+  }
+  try { return work(); } finally { releaseLock(lock); }
 }
 
 function releaseLock(lock) {
@@ -3973,11 +4014,6 @@ export function executeTransaction(projectDir, mutator, {
   processProbe = null,
   extraWrites = null,
 } = {}) {
-  // A dry run writes nothing, so refusing it while CapCut is open cost a quit-and-relaunch
-  // just to see a plan — and his loop is "look in CapCut, then edit". Reads can be torn by an
-  // auto-save; that yields a parse error or a stale plan, never a damaged project.
-  // A staged copy is outside CapCut's drafts folder; only `stage commit` needs CapCut closed.
-  assertCapcutClosed({ forceRunning: forceRunning || dryRun || isStageDir(projectDir), probe: processProbe || capcutProcess });
   // Dry runs intentionally remain write-free, including the lock directory. Real writes
   // acquire the project lock before the first project read and keep it through post-doctor.
   const lock = dryRun ? null : acquireLock(projectDir);
@@ -3989,6 +4025,18 @@ export function executeTransaction(projectDir, mutator, {
   let preexisting = new Set();
   let legacyBaseline = null;
   try {
+    // A dry run writes nothing, so refusing it while CapCut is open cost a quit-and-relaunch
+    // just to see a plan — and his loop is "look in CapCut, then edit". Reads can be torn by an
+    // auto-save; that yields a parse error or a stale plan, never a damaged project.
+    // A staged copy is outside CapCut's drafts folder; only `stage commit` needs CapCut closed.
+    // Under the lock: this can wait minutes for an export, and what the caller picked (a clip, a track, a
+    // time) belongs to the project as it is now. A second write is refused as LOCKED instead of coming between.
+    assertCapcutClosed({ forceRunning: forceRunning || dryRun || isStageDir(projectDir), probe: processProbe || capcutProcess });
+    // A staged copy started meanwhile holds the edit now: a write to the project itself would block its commit.
+    if (!dryRun && !isStageDir(projectDir) && activeStage(projectDir)) {
+      throw new CapcutError('A staged copy of this project was started meanwhile. Nothing was written: run the command again, it then edits the copy.',
+        { code: 'STAGE_ACTIVE', exitCode: 2 });
+    }
     const state = loadProject(projectDir);
     const working = state.groups.map(group => ({ ...group, doc: clone(group.doc) }));
     const result = mutator(working);
@@ -4098,7 +4146,8 @@ export function executeTransaction(projectDir, mutator, {
  * Put files that are already final bytes into a project, atomically: the swap half of
  * `stage commit`. The same guarantees as executeTransaction — CapCut closed, the project lock,
  * a history snapshot, temp files renamed into place, a post-write doctor, rollback on any
- * failure. `check` runs under the lock before anything is touched and may throw to refuse.
+ * failure. `check` runs under the lock before anything is touched and may throw to refuse. The caller
+ * holds the lock of the folder it read `writes` from: this can wait for an export.
  * A write is `{ file, data, json }` (text, parsed before the rename when `json`) or
  * `{ file, source }` (copied, cloned where the filesystem can).
  */
@@ -4218,16 +4267,17 @@ export function applySpec(projectDir, spec, options = {}) {
   // each op used to re-read created.json and measure from the ORIGINAL window, so two ops in
   // one spec slid the endcard twice.
   const shared = {};
-  const tx = executeTransaction(projectDir, groups => groups.map(group => ({
-    group: group.name,
-    operations: applyOperations(group.doc, operations, {
+  const tx = executeTransaction(projectDir, groups => groups.map(group => {
+    // CapCut's own save, so every export, repeats material ids with noise; each later write was refused for it.
+    dedupeMaterials(group.doc, { identical: false });
+    return { group: group.name, operations: applyOperations(group.doc, operations, {
       projectDir,
       group: group.name,
       shared,
       dryRun: Boolean(options.dryRun),
       mediaDurationProbe: options.mediaDurationProbe,
-    })
-  })), {
+    }) };
+  }), {
     ...options,
     label: options.label || spec.name || 'apply',
     extraWrites: ({ working } = {}) => {
@@ -4368,14 +4418,20 @@ export function restoreProjectSnapshot(projectDir, snapshotNameOrPath, options =
  * them — but only when they are the same LOGICAL material, so a genuine id collision
  * between two different clips is still reported rather than silently merged.
  *
- * The loose test (same file, same frame size and type, duration within a frame) is only for
+ * The loose test (same file, same frame size and type, duration within 0.1 s) is only for
  * MEDIA copies: both carry the same non-empty `path`. A speed, a text, a fade has no file to
  * vouch for it, and two speeds 1.0 and 2.5 under one id agree on every loose key — merging
  * them silently picked one clip's speed for both. Those merge only when byte-identical, the
  * test validateDocument uses, so doctor still reports the rest. The returned array lists
- * what merged; `.unmerged` lists the conflicting ids left for the human.
+ * what merged; `.unmerged` lists the conflicting ids left for the human. `identical: false`
+ * leaves byte-identical copies alone: they are no conflict.
  */
-export function dedupeMaterials(doc) {
+export function dedupeMaterials(doc, { identical: mergeIdentical = true } = {}) {
+  // CapCut writes a full crop back as 0.9999999999999997; a crop that really differs is somebody's edit.
+  const crop = value => JSON.stringify(value.crop, (_, v) => (typeof v === 'number' ? Math.round(v * 1e6) : v));
+  // The only fields that differ in the 90 pairs of 15,306 real drafts: crop, duration, audio_fade. Anything
+  // else (reversed, stabilised, background removed) is somebody's edit, and so is a fade of another length.
+  const rest = ({ crop: _c, duration: _d, audio_fade: fade, ...value }) => JSON.stringify([value, fade?.fade_in_duration || 0, fade?.fade_out_duration || 0]);
   const merged = [];
   const unmerged = [];
   for (const [kind, values] of Object.entries(doc.materials || {})) {
@@ -4388,13 +4444,19 @@ export function dedupeMaterials(doc) {
       if (!prev) { seen.set(value.id, value); keep.push(value); continue; }
       const identical = JSON.stringify(prev) === JSON.stringify(value);
       const media = typeof prev.path === 'string' && prev.path !== '' && prev.path === value.path;
-      // CapCut's re-probe can also move a duration by a frame (135000000 vs 135033333 on one
-      // stream-copied mp4); within a frame it is the same file, and the first copy is kept.
+      // CapCut's re-probe can also move a duration by a frame or two (135000000 vs 135033333 on one
+      // stream-copied mp4, 1393266666 vs 1393200000 on a long one); it is the same file. The first copy is kept,
+      // with the longer duration: a clip may run to the end of either.
       const sameMedia = media
         && ['width', 'height', 'type', 'material_name']
           .every(k => JSON.stringify(prev[k]) === JSON.stringify(value[k]))
-        && (prev.duration === value.duration || Math.abs((prev.duration || 0) - (value.duration || 0)) <= 34_000);
-      if (identical || sameMedia) merged.push({ kind, id: value.id });
+        && crop(prev) === crop(value) && (mergeIdentical || rest(prev) === rest(value))
+        && (prev.duration === value.duration || Math.abs((prev.duration || 0) - (value.duration || 0)) <= 100_000);
+      if (identical ? mergeIdentical : sameMedia) {
+        if (value.duration > prev.duration) prev.duration = value.duration;
+        merged.push({ kind, id: value.id });
+      }
+      else if (identical) keep.push(value);
       else {
         keep.push(value);                          // a real collision: leave it for doctor
         if (!unmerged.some(row => row.kind === kind && row.id === value.id)) unmerged.push({ kind, id: value.id });

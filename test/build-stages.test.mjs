@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 import { applySpec, contentEndUs, loadWorkingDoc, readJson, stableJson } from '../src/core.mjs';
 import { foldBuildStages, gateReport } from '../src/gate.mjs';
@@ -14,6 +15,7 @@ import { buildProject } from './helpers/polish-project.mjs';
 import { capcutResave } from './helpers/capcut-resave.mjs';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 const RUN = { forceRunning: true };   // CapCut may be open on the machine running the tests; these are temp drafts
 
 const docOf = dir => readJson(path.join(dir, 'draft_info.json'));
@@ -239,12 +241,26 @@ test('a skipped loudness pass FAILs build-stages; a stage with nothing skipped i
   assert.equal(clean.verdict, 'PASS');
 });
 
+test('a mix that no clip volume can bring to the target is named by the build, before the export', { skip: !hasFfmpeg && 'needs ffmpeg' }, async () => {
+  const dir = buildProject();
+  const take = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=180x320:r=30:d=16', '-f', 'lavfi', '-i',
+    'sine=frequency=440:duration=16:sample_rate=48000', '-af', 'volume=-25dB', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', path.join(path.dirname(dir), 'face.mp4')]);
+  assert.equal(take.status, 0, String(take.stderr));
+  const made = await runBuild(dir, quiet({ endcard: false, sound: { loudness: true } }), RUN);   // the fixture's pop is no real sound
+  const said = made.skipped.find(s => s.code === 'VOLUME_BOOST_UNVERIFIED');
+  assert.match(said?.reason || JSON.stringify(made.skipped), /the whole mix is -\d.* LUFS, the target -\d.*ffmpeg/);
+  assert.ok(made.gate.failed.includes('build-stages'));
+});
+
 test('a loudness refusal falls back and FAILs the gate; any other sound error propagates and rolls back', async () => {
   const dir = buildProject();
   // The fixture's media is not audio, so the measurement itself fails: a refusal build falls back from.
   const measured = await runBuild(dir, quiet({ endcard: {}, sound: { loudness: true } }), RUN);
   assert.ok(measured.skipped.some(s => s.stage === 'loudness'), JSON.stringify(measured.skipped));
   assert.ok(measured.gate.failed.includes('build-stages'));
+  const again = await runBuild(dir, quiet({ endcard: {}, sound: { loudness: true } }), RUN);
+  assert.notEqual(again.upToDate, true, 'a sound that could not be measured is measured again, not replayed');
+  assert.match(again.stages.reason, /could not measure the sound/);
 
   const other = buildProject();
   const profile = path.join(path.dirname(other), 'profile.json');

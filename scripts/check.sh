@@ -4,6 +4,7 @@
 # This is the local mirror of .github/workflows/ci.yml. The two must not be able to
 # disagree about whether the tree is good: every gate CI runs is a stage here, and a gate
 # this script could not run is reported as SKIPPED rather than folded into "all passed".
+# The two vision helpers are the exception: only a Mac can check them, so CI does not.
 # A green local run with three missing linters is not the same result as a green CI run,
 # and saying so is the whole point.
 #
@@ -16,7 +17,7 @@ strict=0
 for arg in "$@"; do
     case "$arg" in
         --strict) strict=1 ;;
-        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
         *) printf 'unknown option: %s\n' "$arg" >&2; exit 2 ;;
     esac
 done
@@ -52,30 +53,43 @@ fi
 # Trust the exit status first and the summary second. `# fail 0` on its own would also be
 # printed by a run that reported no failures because it never ran anything, so require a
 # non-zero pass count alongside it.
-stage "node tests"
-node_out=$(npm test 2>&1)
-node_status=$?
-node_pass=$(printf '%s' "$node_out" | grep -oE '^# pass [0-9]+' | grep -oE '[0-9]+$')
-node_fail=$(printf '%s' "$node_out" | grep -oE '^# fail [0-9]+' | grep -oE '[0-9]+$')
-node_skip=$(printf '%s' "$node_out" | grep -oE '^# skipped [0-9]+' | grep -oE '[0-9]+$')
-# The distinct reasons the skipped tests gave (TAP `ok N - name # SKIP reason`), so the hint
-# names what is missing instead of guessing.
-skip_reasons=$(printf '%s\n' "$node_out" | grep -oE '# SKIP.*$' | sed -E 's/^# SKIP *//' | sort -u \
-    | awk 'NF' | paste -sd ';' - | sed 's/;/; /g')
-if [ "$node_status" -eq 0 ] && [ "${node_fail:-1}" = 0 ] && [ "${node_pass:-0}" -gt 0 ]; then
-    note=""
-    # A skipped test is a gate that did not run. ffmpeg gates the cut.recut suite, so on a
-    # machine without it this number is not zero — say so instead of implying full coverage.
-    [ "${node_skip:-0}" -gt 0 ] && note=" — ${node_skip} skipped"
-    ok "node (${node_pass} passing${note})"
-    [ "${node_skip:-0}" -gt 0 ] && [ -n "$skip_reasons" ] && printf 'skipped because: %s\n' "$skip_reasons"
-    if [ "$strict" -eq 1 ] && [ "${node_skip:-0}" -gt 0 ]; then
-        fail "node tests skipped ${node_skip} (required under --strict; ${skip_reasons:-see the TAP output})"
+#
+# node_tests LABEL SKIPS_ALLOWED [ARGS for npm test]; leaves the number of skipped tests in $skips
+node_tests() {
+    local label=$1 allowed=$2 out result pass failed reasons note=""
+    shift 2
+    out=$(npm test -- "$@" 2>&1)
+    result=$?
+    count() { printf '%s' "$out" | grep -oE "^# $1 [0-9]+" | grep -oE '[0-9]+$'; }
+    pass=$(count pass) failed=$(count fail) skips=$(count skipped)
+    # The distinct reasons the skipped tests gave (TAP `ok N - name # SKIP reason`), so the hint
+    # names what is missing instead of guessing.
+    reasons=$(printf '%s\n' "$out" | grep -oE '# SKIP.*$' | sed -E 's/^# SKIP *//' | sort -u \
+        | awk 'NF' | paste -sd ';' - | sed 's/;/; /g')
+    if [ "$result" -eq 0 ] && [ "${failed:-1}" = 0 ] && [ "${pass:-0}" -gt 0 ]; then
+        # A skipped test is a gate that did not run. ffmpeg gates the cut.recut suite, so on a
+        # machine without it this number is not zero — say so instead of implying full coverage.
+        [ "${skips:-0}" -gt 0 ] && note=" — ${skips} skipped"
+        ok "$label (${pass} passing${note})"
+        [ "${skips:-0}" -gt 0 ] && [ -n "$reasons" ] && printf 'skipped because: %s\n' "$reasons"
+        if [ "${skips:-0}" -gt "$allowed" ]; then
+            fail "$label skipped ${skips}, allowed ${allowed}: CI allows none (${reasons:-see the TAP output})"
+        fi
+    else
+        printf '%s\n' "$out" | awk '/^not ok/ { remaining=35 } remaining > 0 { print; remaining-- }'
+        printf '%s\n' "$out" | tail -20
+        fail "$label"
     fi
-else
-    printf '%s\n' "$node_out" | awk '/^not ok/ { remaining=35 } remaining > 0 { print; remaining-- }'
-    printf '%s\n' "$node_out" | tail -20
-    fail "node tests"
+}
+
+stage "node tests"
+if [ "$strict" -eq 1 ]; then node_tests "node" 0; else node_tests "node" 99999; fi
+
+# CI is Linux, and it refuses skipped tests. A test that a Mac passes and Linux skips or fails
+# (`skip: platform !== 'darwin'`, a Mac-only refusal) was found only there, one push later.
+if [ "$(uname -s)" = Darwin ]; then
+    stage "node tests, as on Linux"
+    node_tests "node as linux" "${skips:-0}" --as-linux       # what this Mac lacks (swiftc, ffmpeg) was skipped above too
 fi
 
 # Resolve the same interpreter cut/qa/find will spawn, and use it for the Python gates
@@ -207,7 +221,7 @@ elif [ ${#skipped[@]} -gt 0 ]; then
     # Deliberately not "all checks passed". This tree has not been held to the CI bar.
     printf '\033[33mchecks passed, %d gate(s) skipped: %s\033[0m\n' \
         "${#skipped[@]}" "$(printf '%s, ' "${skipped[@]}" | sed 's/, $//')"
-    printf 'CI runs every gate. Install the missing tools, or run with --strict to require them.\n'
+    printf 'Install the missing tools, or run with --strict to require them.\n'
 else
     printf '\033[32mall checks passed\033[0m\n'
 fi

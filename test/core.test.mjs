@@ -37,8 +37,10 @@ import {
   syncMirrors,
   validateDocument,
   unsetPath,
-  waitForCapcutClosed
+  waitForCapcutClosed,
+  withProjectLock
 } from '../src/core.mjs';
+import { principalTrack } from '../src/polish.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 test('patch and unset reject prototype traversal', () => {
@@ -364,6 +366,24 @@ test('CapCut probe errors are unknown and only verified no-match is closed', t =
   assert.equal(noMatch.verified, true);
   assert.doesNotThrow(() => assertCapcutClosed({ probe: () => noMatch }));
 
+  // The CapCut of a running export closes by itself: a write waits for it. One nobody exports from refuses at once.
+  const open = { running: true, verified: true, pids: ['42'] };
+  let polls = 0;
+  const own = { probe: () => (polls < 3 ? open : noMatch), sleep: () => { polls++; } };
+  assert.equal(assertCapcutClosed({ ...own, exporting: () => ({ project: 'Other' }) }).running, false);
+  assert.equal(polls, 3);
+  polls = 0;
+  assert.throws(() => assertCapcutClosed({ ...own, exporting: () => null }), { code: 'CAPCUT_RUNNING' });
+  assert.equal(polls, 0);
+  // The export ended between the look at CapCut and the look at the export: CapCut is closed by now.
+  let looks = 0;
+  assert.equal(assertCapcutClosed({ probe: () => (looks++ ? noMatch : open), exporting: () => null }).running, false);
+  // The wait goes by the clock: slow looks do not make it longer than 15 minutes.
+  let clock = 0;
+  assert.throws(() => assertCapcutClosed({ probe: () => { clock += 400_000; return open; }, sleep() {}, now: () => clock,
+    exporting: () => ({ project: 'Other' }) }), { code: 'CAPCUT_RUNNING' });
+  assert.ok(clock <= 2_000_000, `gave up after ${clock / 1000} s`);
+
   const throwing = capcutProcess({
     spawn: () => { throw Object.assign(new Error('pgrep unavailable'), { code: 'ENOENT' }); },
   });
@@ -629,6 +649,18 @@ test('segment.clone mints the same extra-material ids in every mirror document',
   assert.equal(new Set(refs(root)).size, 2, 'two extras must not collapse onto one id');
 });
 
+test('a small gap in the main track does not move the end of the edit to the parked clips', () => {
+  const fx = fixture({ drift: false });
+  fs.mkdirSync(path.join(fx.project, '.capcutctl'), { recursive: true });
+  fs.writeFileSync(path.join(fx.project, '.capcutctl', 'created.json'), stableJson({ preserved: { start: 80_000_000, end: 87_000_000 } }));
+  const doc = readJson(path.join(fx.project, 'draft_info.json'));
+  const end = contentEndUs(doc, fx.project);
+  const track = principalTrack(doc).track, first = track.segments[0];
+  track.segments.push({ ...first, id: 'AFTER-GAP', target_timerange: { start: end + 70_000, duration: 2_000_000 } });
+  assert.throws(() => principalTrack(doc), { code: 'NO_PRINCIPAL_TRACK' });
+  assert.equal(contentEndUs(doc, fx.project), end + 2_070_000, 'not 80 s');
+});
+
 test('shared duration helpers distinguish edit end from the full parked draft end', () => {
   const fx = fixture({ drift: false });
   fs.mkdirSync(path.join(fx.project, '.capcutctl'), { recursive: true });
@@ -728,6 +760,9 @@ test('status backend discovers an open draft, reports lock ownership, and waits 
   assert.equal(stale.status, 'stale');
   assert.equal(stale.locked, false);
   assert.equal(stale.stale, true);
+  fs.writeFileSync(lock, '');
+  assert.throws(() => withProjectLock(fx.project, () => {}, { waitMs: 0 }), error => error.code === 'LOCKED' && /names no program: a crash or a power cut/.test(error.message),
+    'an empty lock file is nobody\'s: the message says what to do, not that another write is active');
 
   let probes = 0;
   const waited = waitForCapcutClosed({
@@ -1392,6 +1427,43 @@ test('dedupe merges loosely only media copies; speeds and texts must be byte-ide
   assert.deepEqual([...merged], [{ kind: 'speeds', id: 'S2' }]);
   assert.deepEqual(merged.unmerged, [{ kind: 'speeds', id: 'S1' }, { kind: 'texts', id: 'T1' }]);
   assert.equal(validateDocument(doc, { checkFiles: false }).filter(item => item.code === 'CONFLICTING_MATERIAL_ID').length, 2);
+});
+
+test('a write that waits for an export holds the project: a second one is refused, not mixed in', () => {
+  const fx = fixture(), mute = volume => ({ version: 1, operations: [{ op: 'segment.patch', selector: { id: 'SEGMENT-ONE' }, set: { volume } }] });
+  // The look at CapCut stands for the wait: what the first command picked must still be true after it.
+  let other = 'done';
+  const processProbe = () => {
+    try { applySpec(fx.project, mute(0.2), { forceRunning: true }); } catch (error) { other = error.code; }
+    return { running: false, verified: true, pids: [] };
+  };
+  applySpec(fx.project, mute(0.1), { processProbe });
+  assert.equal(other, 'LOCKED');
+});
+
+test('an edit after a CapCut save merges the media it repeated, and still refuses a real conflict', () => {
+  const fx = fixture({ drift: false });
+  const patch = { version: 1, operations: [{ op: 'timeline.set', duration: 5_000_000 }] };
+  const repeat = change => rewriteMirrors(fx, doc => {
+    const kind = Object.keys(doc.materials).find(k => doc.materials[k]?.some?.(m => m.path));
+    const media = doc.materials[kind].find(m => m.path);
+    doc.materials[kind] = [...doc.materials[kind].filter(m => m.id !== media.id), media, { ...media, ...change }];
+  });
+  const media = Object.values(readJson(path.join(fx.project, 'draft_info.json')).materials).flat().find(m => m?.path);
+  for (const noise of [{ audio_fade: { id: 'noise' } }, { duration: (media.duration || 0) + 66_667 }]) {
+    repeat(noise);
+    assert.ok(doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'));
+    applySpec(fx.project, patch, { forceRunning: true });
+    assert.ok(!doctor(fx.project, { checkFiles: false }).issues.some(i => i.code === 'CONFLICTING_MATERIAL_ID'), JSON.stringify(noise));
+    const kept = Object.values(readJson(path.join(fx.project, 'draft_info.json')).materials).flat().filter(m => m?.id === media.id);
+    assert.deepEqual(kept.map(m => m.duration), [noise.duration || media.duration], 'one entry, with the longer duration: a clip may run to its end');
+  }
+  // Each of these is an edit that somebody made to one of the two: choosing for them loses it without a word.
+  for (const change of [{ width: 1, height: 1 }, { crop: { upper_left_x: 0.2 } }, { reverse_path: '/x/reversed.mp4' }, { stable: { stable_level: 2 } },
+    { matting: { flag: 1 } }, { audio_fade: { fade_in_duration: 500_000 } }, { duration: (media.duration || 0) + 500_000 }]) {
+    repeat(change);
+    assert.throws(() => applySpec(fx.project, patch, { forceRunning: true }), { code: 'VALIDATION_FAILED' }, JSON.stringify(change));
+  }
 });
 
 test('sync leaves a conflicting speed for the human and says so; doctor still reports it', () => {

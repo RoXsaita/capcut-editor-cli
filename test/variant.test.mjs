@@ -1,9 +1,11 @@
 import './helpers/sfx-fixture.mjs';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 import { applySpec, doctor, readJson, stableJson } from '../src/core.mjs';
 import { normalizeHook, readHook, runVariant } from '../src/variant.mjs';
@@ -14,6 +16,7 @@ import { buildProject } from './helpers/polish-project.mjs';
 // Every write is tested as if CapCut were open (npm test sets CAPCUTCTL_ASSUME_RUNNING=1).
 const apply = (dir, spec) => applySpec(dir, spec, { forceRunning: true });
 
+const execFileAsync = promisify(execFile);
 const CLOSED = () => ({ running: false, verified: true, pids: [] });
 const MIRRORS = ['draft_info.json', 'draft_info.json.bak', 'template-2.tmp'];
 
@@ -159,6 +162,10 @@ test('variant duplicates the project with the hook as its opening; body shifts, 
   // A second variant of the same hook gets its own name.
   const again = await runVariant(fx.project, { hook: readHook(fx.hooks, 'b'), words: fx.words, processProbe: CLOSED, gate: false });
   assert.equal(again.name, 'Launch hook-b 2');
+  // The third name is taken by another variant while this one waits for an export.
+  const wait = () => { fs.mkdirSync(path.join(fx.root, 'Launch hook-b 3'), { recursive: true }); return CLOSED(); };
+  const third = await runVariant(fx.project, { hook: readHook(fx.hooks, 'b'), words: fx.words, processProbe: wait, gate: false });
+  assert.equal(third.name, 'Launch hook-b 4');
 });
 
 test('variant --dry-run plans on the original and writes nothing; a shorter hook pulls the body in', async () => {
@@ -231,6 +238,29 @@ test('unregisterDraft removes exactly that draft\'s entry', () => {
   assert.deepEqual(unregisterDraft(fx.root, other), { unregistered: 1 });
   assert.deepEqual(readJson(path.join(fx.root, 'root_meta_info.json')).all_draft_store.map(e => e.draft_fold_path), [fx.project]);
   assert.deepEqual(unregisterDraft(fx.root, other), { unregistered: 0 });
+});
+
+test('a drafts folder without a library needs no lock: an agent in a sandbox cannot write to the home folder', () => {
+  const fx = signedOff(), before = process.env.CAPCUTCTL_STATE_DIR;
+  fs.rmSync(path.join(fx.root, 'root_meta_info.json'), { force: true });
+  process.env.CAPCUTCTL_STATE_DIR = path.join(fx.root, 'a file', 'state');
+  fs.writeFileSync(path.join(fx.root, 'a file'), '');
+  try {
+    assert.deepEqual(registerDraft(fx.root, fx.project, 'Launch', 'ID', 1), { registered: false });
+    assert.deepEqual(unregisterDraft(fx.root, fx.project), { unregistered: 0 });
+  } finally { if (before == null) delete process.env.CAPCUTCTL_STATE_DIR; else process.env.CAPCUTCTL_STATE_DIR = before; }
+});
+
+test('projects that are registered at the same moment all stay in the library', async () => {
+  const fx = signedOff(), names = ['A', 'B', 'C', 'D', 'E', 'F'], file = path.join(fx.root, 'root_meta_info.json');
+  // Big enough that reading and writing it takes a while, as in a real library.
+  const old = Array.from({ length: 5000 }, (_, i) => ({ draft_fold_path: path.join(fx.root, `old ${i}`), draft_name: 'x'.repeat(200) }));
+  fs.writeFileSync(file, stableJson({ all_draft_store: old }));
+  const at = Date.now() + 1000, module = new URL('../src/create.mjs', import.meta.url).href;
+  await Promise.all(names.map(name => execFileAsync(process.execPath, ['--input-type=module', '-e',
+    `const { registerDraft } = await import(${JSON.stringify(module)}); while (Date.now() < ${at});
+     registerDraft(${JSON.stringify(fx.root)}, ${JSON.stringify(path.join(fx.root, name))}, ${JSON.stringify(name)}, 'ID', 1);`])));
+  assert.deepEqual(readJson(file).all_draft_store.slice(old.length).map(e => e.draft_name).sort(), names);
 });
 
 test('variant refuses an --opening that is not a cut, and a hook past the end of the take', async () => {

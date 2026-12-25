@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { applySpec, assertCapcutClosed, CapcutError, loadProject, principalEndUs, resolveMediaPath } from './core.mjs';
+import { applySpec, assertCapcutClosed, CapcutError, loadProject, principalEndUs, readJson, resolveMediaPath } from './core.mjs';
 import { principalTrack } from './polish.mjs';
 import { layoutAudit } from './layouts.mjs';
 import { pythonForTool } from './python.mjs';
@@ -40,7 +40,7 @@ export async function runCaptions(projectDir,args,options={}) {
   let bundle;
   if(args.cues){
     if(args.script || args.track) fail('CAPTION_INPUT','--cues uses timeline timestamps directly; do not combine it with --script or --track.');
-    const value=JSON.parse(fs.readFileSync(path.resolve(args.cues),'utf8'));
+    const value=readJson(path.resolve(args.cues));
     bundle=Array.isArray(value)?{version:1,cues:value}:(value.bundle || value);
     if(!bundle || (bundle.version!=null && bundle.version!==1))fail('CAPTION_INPUT','Unsupported cue bundle version.');
   }else{
@@ -77,7 +77,9 @@ export async function runCaptions(projectDir,args,options={}) {
     if(options.dryRun)return {dryRun:true,planOnly:true,project:projectDir,track:trackIndex,duration,
       scenes,steps:['mix edited narration only','strong ASR','Staging single-word cues and typo pass','native editable text transaction'],
       warning:'No ASR or model calls were run; use --cues with --dry-run to validate a prepared caption transaction.'};
-    assertCapcutClosed({forceRunning:options.forceRunning});
+    assertCapcutClosed({forceRunning:options.forceRunning,probe:options.processProbe});
+    // That can wait minutes for an export, and an edit made meanwhile moves the timing: start again from it.
+    if(digest(working(projectDir))!==before)return runCaptions(projectDir,args,options);
     bundle=await generate({projectDir,document:doc,trackIndex,duration,scenes,script,visualSource,language:args.lang||'ar'});
     // ASR can take time. Never apply stale timing to a project edited in the meantime.
     if(digest(working(projectDir))!==before)fail('CAPTION_PROJECT_CHANGED','Project changed during transcription; no caption layers were written.');

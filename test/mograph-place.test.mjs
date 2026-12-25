@@ -14,6 +14,7 @@ import { opRipple } from '../src/ripple.mjs';
 import { loadProfile } from '../src/profile.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
 import { stubMograph } from './helpers/mograph-stub.mjs';
+import { sceneHitText } from '../src/mograph-scene.mjs';
 
 // Every write is tested as if CapCut were open (npm test sets CAPCUTCTL_ASSUME_RUNNING=1).
 const apply = (dir, spec) => applySpec(dir, spec, { forceRunning: true });
@@ -251,4 +252,29 @@ test('a build that refuses a graphic keeps the renders it finished, and reuses t
   assert.equal(planned.A.cached, true, 'A came from the render cache');
   assert.equal(planned.B.cached, false);
   assert.equal(mograph.calls.length, 3, 'only B rendered again');
+});
+
+test('a build names every graphic and scene in the platform UI at once, and encodes nothing after the first', async () => {
+  const dir = buildProject();
+  const mograph = stubMograph();
+  const top = [100, 100, 600, 200];
+  const hit = { text: 'long', box: [60, 60, 900, 90], zone: 'top-bar', zoneRect: [0, 0, 1080, 250], overlap: [900, 90], t: 0.5 };
+  const scenes = { sceneFingerprint: () => '0123456789abcdef', sceneHitText,
+    probeScene: async () => ({ meta: { duration: 1.5 }, unsafe: [hit] }), renderScene: async () => assert.fail('a scene was rendered') };
+  const plan = normalizePlan({
+    version: 1, logos: false, layout: false, camera: { stress: false }, sound: { seams: false, loudness: false, music: false },
+    graphics: [
+      { id: 'A', template: 'keyword-super', at: 1, params: { text: 'a', testBox: top } },
+      { id: 'B', template: 'keyword-super', at: 3, params: { text: 'b' } },
+      { id: 'C', template: 'keyword-super', at: 5, params: { text: 'c', testBox: top } },
+    ],
+    scenes: [{ id: 'S', scene: 'word-slam', at: 7, params: { text: 'long' } }],
+  });
+  await assert.rejects(runBuild(dir, plan, { forceRunning: true, backup: false, renderers: { mograph, scenes } }), error => {
+    assert.equal(error.code, 'MOGRAPH_SAFE_ZONE');
+    assert.match(error.message, /^3 graphics sit in the platform UI:\n {2}A .*\n {2}C .*\n {2}S /);
+    assert.deepEqual(error.details.unsafe.map(u => u.id), ['A', 'C', 'S']);
+    return true;
+  });
+  assert.equal(mograph.calls.length, 1, 'after the first refusal the rest is only measured');
 });

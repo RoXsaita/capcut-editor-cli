@@ -33,6 +33,7 @@ import { isBrollSegment } from './broll-lint.mjs';
 import { pythonForTool, PACKAGE_ROOT } from './python.mjs';
 
 const r3 = n => Math.round(n * 1000) / 1000;
+const r1 = n => Math.round(n * 10) / 10;
 const r6 = n => Math.round(n * 1e6) / 1e6;
 
 export const DEFAULT_TARGET_LUFS = -14;
@@ -70,6 +71,19 @@ export function volumeForLufs(measuredLufs, targetLufs = DEFAULT_TARGET_LUFS) {
     });
   }
   return 10 ** ((targetLufs - measuredLufs) / 20);
+}
+
+/** What to do about a voice under the target: a clip volume above 1 has never been proven in CapCut. */
+export function raiseAdvice(dB) {
+  const gain = `volume=${r1(dB)}dB,alimiter=limit=0.85:level=false`;
+  return `Raise the file by ${r1(dB)} dB: ffmpeg -i IN -c:v copy -af ${gain} OUT, then capcutctl replace-media --project NAME --file OUT --at SECONDS --track TRACK --all.`;
+}
+
+/** The whole mix ended too far under the target: the final gate's rule as a skipped build stage, so it is known before the export. */
+export function quietMix(result, tolerance = 2.5) {
+  const lufs = result?.afterMix?.lufs, short = result?.target - lufs;
+  return short > tolerance ? { stage: 'loudness', code: 'VOLUME_BOOST_UNVERIFIED',
+    reason: `the whole mix is ${lufs} LUFS, the target ${result.target}. ${raiseAdvice(short)}` } : null;
 }
 
 export function playbackLufs(measuredLufs, volume) {
@@ -365,6 +379,7 @@ export function opLoudness(doc, op = {}, context = {}) {
           ...row,
           code: 'VOLUME_BOOST_UNVERIFIED',
           neededVolume: r6(needed),
+          message: raiseAdvice(20 * Math.log10(needed)),
         };
         if (!allowBoost) {
           refused.push(boost);

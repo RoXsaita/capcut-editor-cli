@@ -334,6 +334,7 @@
       "summary": "Native CapCut export: checks first, takes its turn, opens CapCut and closes the one it opened.",
       "example": "capcutctl export --project NAME --out final.mp4 --review-copy",
       "options": [
+        "--as-is",
         "--grid",
         "--no-gate",
         "--no-review",
@@ -1379,9 +1380,11 @@
     },
     "help": {
       "group": "start",
-      "summary": "The full help text.",
+      "summary": "One line per command; `help NAME` for one command, --all for the full text.",
       "example": "capcutctl help",
-      "options": [],
+      "options": [
+        "--all"
+      ],
       "transactional": false
     }
   }

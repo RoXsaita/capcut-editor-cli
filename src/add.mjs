@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import {
   CapcutError, clone, seededId, loadPreset, allSegments, selectSegments, localizeMedia,
-  isLocalMedia, isCapCutCachePath, PRESET_PARK_GAP_US, contentEndUs, maxSegmentEndUs,
+  isLocalMedia, isCapCutCachePath, PRESET_PARK_GAP_US, contentEndUs, endWithFile, maxSegmentEndUs,
   segmentsReferencing, privateMaterial,
 } from './core.mjs';
 import { insertOverlayTrack, renumberTracks, recordMediaProvenance, sourceTakeId } from './layouts.mjs';
@@ -400,7 +400,7 @@ export function opClipAdd(doc, op, context = {}) {
   if (op.cover && op.srcDur != null) {
     throw new CapcutError('clip.add: pass --cover or --src-dur, not both.', { code: 'BAD_SOURCE_WINDOW', exitCode: 2 });
   }
-  const srcDur = op.srcDur != null ? US(op.srcDur)
+  let srcDur = op.srcDur != null ? US(op.srcDur)
     : op.cover ? US(op.cover[1] - op.cover[0])
     : durUs;
   const speed = srcDur / durUs;
@@ -419,9 +419,11 @@ export function opClipAdd(doc, op, context = {}) {
   if (atUs + durUs > (doc.duration || 0) + 1) doc.duration = atUs + durUs;
 
   const material = stampOrigin(ensureMaterial(doc, op, context), origin);
+  srcDur = endWithFile(srcStart, srcDur, material.duration);
   if (Number.isFinite(material.duration) && srcStart + srcDur > material.duration + 1) {
     throw new CapcutError(
-      `clip.add: source ${r3(S(srcStart))}-${r3(S(srcStart + srcDur))}s exceeds media duration ${r3(S(material.duration))}s.`,
+      `clip.add: source ${r3(S(srcStart))}-${r3(S(srcStart + srcDur))}s exceeds media duration ${r3(S(material.duration))}s`
+      + ` (at most ${Math.floor(S(material.duration - srcStart) * 1000) / 1000}s from ${r3(S(srcStart))}s on).`,
       { code: 'SOURCE_AFTER_END', exitCode: 2 });
   }
 
@@ -596,6 +598,7 @@ export function opReplaceMedia(doc, op, context = {}) {
     // Keeping the current window onto a SHORTER file used to die as a SOURCE_AFTER_END
     // rollback dump. Say what is wrong and what to pass instead.
     const st = seg.source_timerange;
+    st.duration = endWithFile(st.start, st.duration, material.duration);
     if (st.start + st.duration > material.duration + 1) {
       throw new CapcutError(
         `replace.media: this clip reads source ${r3(S(st.start))}-${r3(S(st.start + st.duration))}s `
@@ -1054,6 +1057,7 @@ export function opClipTrim(doc, op) {
   // the whole transaction back with a SOURCE_AFTER_END dump instead of naming the numbers.
   const material = (Object.values(doc.materials || {}).find(v => Array.isArray(v) && v.some(m => m?.id === entry.segment.material_id)) || [])
     .find(m => m?.id === entry.segment.material_id);
+  srcDur = endWithFile(srcStart, srcDur, material?.duration);
   if (Number.isFinite(material?.duration) && srcStart + srcDur > material.duration + 1) {
     throw new CapcutError(
       `clip.trim: source ${r3(S(srcStart))}-${r3(S(srcStart + srcDur))}s exceeds `

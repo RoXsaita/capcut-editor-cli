@@ -50,7 +50,10 @@ Every PR, on Ubuntu, Node 20 and 24. `scripts/check.sh` mirrors the CI gates (`-
 
 - `npm run check` and `npm test` (no skips allowed; `npm test` runs the suite through
   `test/run.mjs` under a temp HOME, an allowlisted environment and
-  `CAPCUTCTL_ASSUME_RUNNING=1`, so a write without `forceRunning` fails everywhere)
+  `CAPCUTCTL_ASSUME_RUNNING=1`, so a write without `forceRunning` fails everywhere). On a
+  Mac, `check.sh` runs the suite a second time with `process.platform` set to Linux
+  (`npm test -- --as-linux`): a test that asks Node for the platform and then skips or fails is
+  found there, not after the push. A test that calls a Mac program still passes
 - a supported Python resolves (the `pyproject.toml` floor), `tools/` compiles
 - the A-roll, frame QA, Claude timeline redaction and X-ray self-tests, and the watcher
   privacy tests

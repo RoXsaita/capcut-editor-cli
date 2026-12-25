@@ -247,6 +247,9 @@ export async function runVariant(projectDir, { hook, name = null, opening = null
     throw new CapcutError('This project has an active stage; `capcutctl stage commit` it before making variants.', { code: 'STAGE_ACTIVE', exitCode: 2 });
   }
   const root = path.dirname(projectDir);
+  // The duplicate is registered in CapCut's library, which CapCut owns while it runs. Two variants can wait
+  // for the same export, so the name is chosen after the wait.
+  if (!dryRun) assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
   const target = name ? name : uniqueName(root, `${path.basename(projectDir)} hook-${hook.id}`);
   if (name && fs.existsSync(path.join(root, name))) throw new CapcutError(`${path.join(root, name)} already exists.`, { code: 'PROJECT_EXISTS', exitCode: 2 });
   const op = { op: 'variant.hook', hook, opening, words, language, name: target };
@@ -254,8 +257,6 @@ export async function runVariant(projectDir, { hook, name = null, opening = null
     const tx = applySpec(projectDir, { version: 1, name: 'variant', operations: [op] }, { dryRun: true });
     return { dryRun: true, project: path.join(root, target), from: projectDir, plan: tx.result[0].operations[0] };
   }
-  // The duplicate is registered in CapCut's library, which CapCut owns while it runs.
-  assertCapcutClosed({ forceRunning, probe: processProbe || undefined });
   const { cloneDraft } = await import('./stage.mjs');
   const { registerDraft, unregisterDraft } = await import('./create.mjs');
   // Everything that can refuse for reasons outside the draft (a broken profile) refuses before

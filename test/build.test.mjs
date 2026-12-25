@@ -259,6 +259,15 @@ test('a first build that fails only on captions names the next command and still
   await main(['build', '--project', dir, '--edit', edit, '--force-running', '--json'], { build: stub });
   assert.doesNotMatch(stdout, /next:/, '--json output is unchanged');
 
+  // A build that fails keeps that in the project, so `export` does not take the old version for the new one.
+  const failed = path.join(dir, '.capcutctl', 'build-failed.json');
+  assert.equal(fs.existsSync(failed), false);
+  await assert.rejects(main(['build', '--project', dir, '--edit', edit, '--force-running'],
+    { build: { ...stub, runBuild: async () => { throw new Error('Cue 7 is bad'); } } }), /Cue 7/);
+  assert.equal(readJson(failed).message, 'Cue 7 is bad');
+  await main(['build', '--project', dir, '--edit', edit, '--force-running'], { build: stub });
+  assert.equal(fs.existsSync(failed), false);
+
   // Double captions is a different failure with its own fix.
   const doubled = { ...onlyCaptions, checks: onlyCaptions.checks.map(c => (c.id === 'captions'
     ? { ...c, message: '2 caption layers (a, b): double captions — keep one' } : c)) };
