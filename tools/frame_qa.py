@@ -28,15 +28,14 @@ import json
 import math
 import os
 import re
-import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
-from bisect import bisect_right
-from collections import OrderedDict, deque
+from bisect import bisect_left, bisect_right
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -54,7 +53,7 @@ _SEEK_PREROLL = 2.0
 # A second that a person or a list names is rounded to a millisecond, and a recorder rounds the time of a picture to 1/600 s.
 _PTS_SLACK = 2e-3
 _DECODERS = 4                  # files that a preview reads side by side
-_STILLS = (".png", ".jpg", ".jpeg", ".webp")
+_STILLS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 _PREVIEW_COMPOSITOR_VERSION = "preview-v7"
 _DEFAULT_PREVIEW_BOUNDS = (360, 640)
 _PREVIEW_HWACCEL = None
@@ -179,7 +178,10 @@ def _start_process(command, **kwargs):
     if _ACTIVE_PREVIEW is None:
         return subprocess.Popen(command, **kwargs)
     kwargs.setdefault("start_new_session", True)
-    return _ACTIVE_PREVIEW.add(subprocess.Popen(command, **kwargs))
+    process = _ACTIVE_PREVIEW.add(subprocess.Popen(command, **kwargs))
+    if _ACTIVE_PREVIEW.cancelled:          # Ctrl-C came first, and its handler did not see this one
+        _terminate_process(process)
+    return process
 
 
 def _run_command(command, **kwargs):
@@ -350,7 +352,7 @@ def times_close(a, b, eps=1e-6):
 
 
 _SHOWINFO_BASE = re.compile(r"config in time_base: (\d+)/(\d+)")
-_SHOWINFO_PTS = re.compile(r"\bpts:\s*(-?\d+)")
+_SHOWINFO_PTS = re.compile(r"\bn:\s*\d+\s+pts:\s*(-?\d+)")
 
 
 def _showinfo(stderr):
@@ -431,8 +433,8 @@ def _extract_path(path, start, accurate):
         try:
             result = _run_command([
                 "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-n", "-copyts", "-start_at_zero",
-                "-ss", f"{seek:.6f}", "-i", path, "-vf", f"{choose}showinfo", "-an", "-sn", "-frames:v", "1",
-                "-fps_mode", "vfr", tmp,
+                "-ss", f"{seek:.6f}", "-i", path, "-map", "0:V:0", "-vf", f"{choose}showinfo", "-frames:v", "1",
+                "-fps_mode", "passthrough", tmp,
             ], check=True, capture_output=True, text=True)
         except subprocess.CalledProcessError as exc:
             detail = (exc.stderr or "").strip()
@@ -1266,6 +1268,7 @@ def main():
 
     if a.sheet and tiles:
         out = a.sheet if os.path.isabs(a.sheet) else os.path.join(qa_out, a.sheet)
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         print(f"\n  -> {contact_sheet(tiles, out, a.width or 240, cols=qa_sheet_columns(len(tiles)))}")
     if tiles:
         print_frames_summary(tiles, qa_out)
@@ -1672,7 +1675,7 @@ def content_fingerprint(project_dir, tl):
 
 
 def preview_cache_key(project_dir, tl, start, end, fps, resolution, native=False, z="track",
-                      no_grade=False, allow_missing=False, mode=None):
+                      no_grade=False, allow_missing=False):
     """Stable cache key for one rendered preview request."""
     width, height = preview_dimensions(tl, resolution, native)
     return _json_fingerprint({
@@ -1684,112 +1687,11 @@ def preview_cache_key(project_dir, tl, start, end, fps, resolution, native=False
         "z": z,
         "no_grade": bool(no_grade),
         "allow_missing": bool(allow_missing),
-        "mode": mode,
     })
 
 
 def preview_cache_path(project_dir, key):
     return os.path.join(project_dir, ".capcutctl", "preview-cache", f"{key}.mp4")
-
-
-def _identity_clip(segment, materials=None, typed_materials=None):
-    clip = segment.get("clip") or {}
-    scale = clip.get("scale") or {}
-    transform = clip.get("transform") or {}
-    def close(value, target):
-        return abs(float(value) - target) <= 1e-6
-    try:
-        refs = segment.get("extra_material_refs") or []
-        visual_refs = []
-        for ref in refs:
-            kind, material = ((typed_materials or {}).get(ref, (None, (materials or {}).get(ref, {}))))
-            material = material or {}
-            material_type = material.get("type")
-            # CapCut attaches several no-op bookkeeping records to every clip. The
-            # compositor only changes pixels for the visual collections below; retaining
-            # those records would incorrectly disable the fast A-roll path on real drafts.
-            if kind in {"speeds", "audio_fades", "placeholder_infos", "canvases",
-                        "sound_channel_mappings", "material_colors", "loudnesses",
-                        "vocal_separations"} or material_type in {
-                            "audio_fade", "speed", "placeholder_info", "canvas_color",
-                            "none", "vocal_separation",
-                        }:
-                continue
-            if (kind in {"video_effects", "masks", "common_mask", "effects"}
-                    or material.get("name") == "Blur" or material_type in ADJUST_TYPES):
-                visual_refs.append(ref)
-        return (close(scale.get("x", 1), 1) and close(scale.get("y", 1), 1)
-                and close(transform.get("x", 0), 0) and close(transform.get("y", 0), 0)
-                and close(clip.get("rotation", 0), 0)
-                and close(segment.get("alpha", clip.get("alpha", 1)), 1)
-                and not any((clip.get("flip") or {}).values())
-                and not segment.get("reverse", False)
-                and not visual_refs
-                and not segment.get("enable_video_mask", False)
-                and not segment.get("common_keyframes")
-                and not segment.get("keyframe_refs"))
-    except (TypeError, ValueError):
-        return False
-
-
-def simple_aroll_segments(project_dir, tl, start, end):
-    """Return a concat-safe A-roll EDL, or ``None`` for a composited timeline."""
-    _content_start, content_end = content_edit_range(project_dir, tl)
-    principal = _content_track_index(tl, content_end)
-    if principal is None:
-        return None
-    entries = list(_content_segments(tl, content_end))
-    principal_entries = [entry for entry in entries
-                         if entry[0] == principal and entry[4] > start and entry[3] < end]
-    other_video = [entry for entry in entries
-                   if entry[0] != principal and entry[4] > start and entry[3] < end]
-    if not principal_entries or other_video:
-        return None
-    if any(track.get("type") in ("audio", "adjust") and track.get("segments")
-           for track in tl.get("tracks") or []):
-        return None
-    typed_materials = _typed_material_index(tl)
-    materials = {material_id: material for material_id, (_kind, material) in typed_materials.items()}
-    selected = []
-    cursor = start
-    for _index, _track, segment, seg_start, seg_end in sorted(principal_entries, key=lambda row: row[3]):
-        overlap_start = max(start, seg_start)
-        overlap_end = min(end, seg_end)
-        if overlap_end <= overlap_start:
-            continue
-        if overlap_start > cursor + 1e-4 or not _identity_clip(segment, materials, typed_materials):
-            return None
-        material = materials.get(segment.get("material_id"))
-        media_path, error = _material_path(project_dir, material)
-        if error or not media_path or media_path.lower().endswith((*_STILLS, ".gif")):
-            return None
-        lengths = np.diff(frame_times(media_path)[0])
-        if lengths.size and np.ptp(lengths) > 0.1:
-            return None          # ffmpeg's concat guesses the end of a recording that holds a picture: all after it moves
-        src_start, src_duration = source_span(segment)
-        target_duration = seg_end - seg_start
-        if src_duration <= 0 or target_duration <= 0:
-            return None
-        speed = src_duration / target_duration
-        selected.append({
-            "segment": segment,
-            "path": media_path,
-            "timeline_start": overlap_start,
-            "timeline_end": overlap_end,
-            "track_index": principal,
-            "source_start": src_start + (overlap_start - seg_start) * speed,
-            "source_duration": (overlap_end - overlap_start) * speed,
-            "target_duration": overlap_end - overlap_start,
-            "speed": speed,
-        })
-        cursor = overlap_end
-    if not selected or cursor < end - 1e-4:
-        return None
-    return selected
-
-
-def preview_mode(project_dir, tl, start, end):
-    return "a-roll-concat" if simple_aroll_segments(project_dir, tl, start, end) else "compositor-stream"
 
 
 def preview_estimate(project_dir, tl, fps=6, start=None, end=None, resolution=None, native=False,
@@ -1805,14 +1707,12 @@ def preview_estimate(project_dir, tl, fps=6, start=None, end=None, resolution=No
     width, height = preview_dimensions(tl, resolution, native)
     duration = render_end - render_start
     frames = len(preview_times(duration, fps))
-    mode = preview_mode(project_dir, tl, render_start, render_end)
     return {
         "range": {"start": render_start, "end": render_end, "duration": duration},
         "fps": fps,
         "frames": frames,
         "frameCount": frames,
         "resolution": {"width": width, "height": height},
-        "mode": mode,
         "temporary": "streamed rawvideo; no per-frame PNGs; bounded audio workspace",
         "cache": "fingerprinted project preview cache" if not allow_missing else "disabled for degraded media",
         "z": z,
@@ -1827,7 +1727,6 @@ def format_preview_estimate(estimate):
             f"  range: {r['start']:.3f}s -> {r['end']:.3f}s ({r['duration']:.3f}s)\n"
             f"  output: {size['width']}x{size['height']} @ {estimate['fps']:g}fps\n"
             f"  frames: {estimate['frames']} CFR frames\n"
-            f"  mode: {estimate['mode']}\n"
             f"  temp: {estimate['temporary']}\n")
 
 
@@ -1895,6 +1794,8 @@ def _probe(path, _size, _changed):
     try:
         width = int(video["width"])
         height = int(video["height"])
+        if any(int(data.get("rotation") or 0) % 180 for data in video.get("side_data_list") or []):
+            width, height = height, width          # ffmpeg turns the picture before any filter sees it
     except (KeyError, TypeError, ValueError):
         return None
     fps = None
@@ -1935,53 +1836,50 @@ def _preview_decode_options():
     return _PREVIEW_HWACCEL
 
 
-def _source_preview_dimensions(info, output_size):
-    """Keep batch-decoded source frames small while retaining their original aspect ratio."""
+def _source_preview_dimensions(info, room):
+    """The size in which a picture is decoded: it fits into `room`, keeps its shape, and is never larger than its file."""
     if not info or not info.get("width") or not info.get("height"):
         return None
     width, height = info["width"], info["height"]
-    max_width, max_height = output_size
-    scale = min(max_width / width, max_height / height, 1.0)
+    scale = min(room[0] / width, room[1] / height, 1.0)
     return _even(round(width * scale)), _even(round(height * scale))
 
 
-def _preview_requests(project_dir, tl, times):
-    """Collect unique source timestamps needed by a compositor preview."""
+def _largest_scale(segment):
+    """How far a clip is enlarged at most, on its own or by a key. A clip that shrinks counts as 1."""
+    scale = (segment.get("clip") or {}).get("scale") or {}
+    values = [1.0, scale.get("x", 1.0), scale.get("y", 1.0)]
+    for block in segment.get("common_keyframes") or []:
+        if (_KF_PROPERTIES.get(block.get("property_type")) or ("",))[0] == "scale":
+            values += [key["values"][0] for key in block.get("keyframe_list") or []]
+    return max(map(float, values))
+
+
+def _film_clips(project_dir, tl):
+    """(start, end, segment, file) of every clip that shows a film, in microseconds."""
     materials = _material_index(tl)
-    requests = OrderedDict()
-    for timeline_time in times:
-        us = round(timeline_time * 1e6)
-        for track in tl.get("tracks") or []:
-            if track.get("type") != "video":
+    for track in tl.get("tracks") or []:
+        for segment in (track.get("segments") or []) if track.get("type") == "video" else ():
+            try:
+                start = int(segment["target_timerange"]["start"])
+                end = start + int(segment["target_timerange"]["duration"])
+            except (KeyError, TypeError, ValueError):
                 continue
-            for segment in track.get("segments") or []:
-                timerange = segment.get("target_timerange") or {}
-                try:
-                    seg_start = int(timerange["start"])
-                    seg_end = seg_start + int(timerange["duration"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if not seg_start <= us < seg_end or not segment.get("visible", True):
-                    continue
-                media, error = _material_path(project_dir, materials.get(segment.get("material_id")))
-                if error or not media or media.lower().endswith(_STILLS):
-                    continue
-                requested = round(source_time(segment, us / 1e6), 6)          # as render() asks for it
-                requests.setdefault(media, [])
-                if requested not in requests[media]:
-                    requests[media].append(requested)
-    return requests
+            media, error = _material_path(project_dir, materials.get(segment.get("material_id")))
+            if not error and media and segment.get("visible", True) and not media.lower().endswith(_STILLS):
+                yield start, end, segment, media
 
 
-def _decode_batch(path, seconds, output_size):
-    """The pictures of a file at these seconds, small enough for `output_size`: {(path, second): FrameSample}.
+def _decode_batch(path, seconds, room):
+    """The pictures of a file at these seconds, small enough for `room`: {(path, second): FrameSample}.
 
     One ffmpeg for each stretch of the file, and no files on the disk. A picture that does not come is left out.
     """
     info = _probe_video_info(path)
-    size = _source_preview_dimensions(info, output_size)
+    size = _source_preview_dimensions(info, room)
     at = {}
     for second in seconds if size else ():
+        _check_preview_cancelled()
         with suppress(FrameExtractionError):          # grab() says what is wrong, for the moment that needs the picture
             at[second] = picture_at(path, second)
     starts = sorted(set(at.values()))
@@ -1995,7 +1893,9 @@ def _decode_batch(path, seconds, output_size):
 def _decode_stretch(path, starts, size, alpha):
     """{start: image} for pictures that stand near each other in a file, through one ffmpeg."""
     global _PREVIEW_HWACCEL
-    choose = "+".join(f"between(t\\,{start - _PTS_SLACK / 4:.6f}\\,{start + _PTS_SLACK / 4:.6f})" for start in starts)
+    near, every = _PTS_SLACK / 4, frame_times(path)[0]
+    choose = "+".join(f"between(t\\,{start - near:.6f}\\,{start + near:.6f})" for start in starts)
+    count = sum(bisect_right(every, start + near) - bisect_left(every, start - near) for start in starts)      # two can start at one time
     mode, channels = ("RGBA", 4) if alpha else ("RGB", 3)
     frame_bytes = size[0] * size[1] * channels
     options = _preview_decode_options()
@@ -2006,8 +1906,9 @@ def _decode_stretch(path, starts, size, alpha):
             process = _start_process([
                 "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", *options, "-copyts", "-start_at_zero",
                 "-ss", f"{max(0.0, starts[0] - _PTS_SLACK):.6f}", "-to", f"{starts[-1] + _SEEK_PREROLL:.6f}", "-i", path,
-                "-vf", f"select='{choose}',showinfo,scale={size[0]}:{size[1]}:flags=fast_bilinear", "-an", "-sn",
-                "-frames:v", str(len(starts)), "-fps_mode", "vfr", "-f", "rawvideo", "-pix_fmt", mode.lower() if alpha else "rgb24", "-",
+                "-map", "0:V:0", "-vf", f"select='{choose}',showinfo,scale={size[0]}:{size[1]}:flags=fast_bilinear",
+                # passthrough: any other mode can drop a picture that showinfo has already named, and shift all after it.
+                "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", mode.lower() if alpha else "rgb24", "-",
             ], stdout=subprocess.PIPE, stderr=log)
             try:
                 while len(data := process.stdout.read(frame_bytes)) == frame_bytes:
@@ -2035,21 +1936,43 @@ class _PreviewFrameProvider:
     """The pictures of a preview, read together for a stretch of the film. One that did not come is read alone, which is slow."""
 
     def __init__(self, project_dir, tl, times, output_size):
-        self.project_dir, self.tl, self.times, self.output_size = project_dir, tl, times, output_size
-        # Three full layers fill the memory. And one ffmpeg call holds 3,000 moments, but dies at 8,000.
-        self.stretch = max(1, min(500, _CACHE_BUDGET // (output_size[0] * output_size[1] * 4 * 3)))
+        self.times, self.output_size = times, output_size
+        self.clips = list(_film_clips(project_dir, tl))
+        # A clip that is enlarged gets a larger picture, or its text is soft and nobody can judge it.
+        self.grows = {}
+        for _start, _end, segment, media in self.clips:
+            self.grows[media] = max(self.grows.get(media, 1.0), _largest_scale(segment))
         self.ready, self.frames = (), {}
         self.alone = 0         # pictures that had to be read alone: one ffmpeg each, in grab()
         self.slow_files = set()
+
+    def room(self, media):
+        return tuple(round(side * self.grows.get(media, 1.0)) for side in self.output_size)
+
+    def stretch(self, first):
+        """How many moments from this one on are read together, and what they need: {file: [seconds]}."""
+        needs, left = OrderedDict(), _CACHE_BUDGET
+        for count, t in enumerate(self.times[first:first + 500]):               # one ffmpeg holds 3,000 moments, but dies at 8,000
+            us = round(t * 1e6)
+            new = OrderedDict.fromkeys((media, round(source_time(segment, us / 1e6), 6))          # as render() asks for it
+                                       for start, end, segment, media in self.clips if start <= us < end)
+            new = [(media, second) for media, second in new if second not in needs.get(media, ())]
+            left -= sum(4 * math.prod(_source_preview_dimensions(_probe_video_info(media), self.room(media)) or (0,)) for media, _second in new)
+            if left < 0 and count:
+                return count, needs
+            for media, second in new:
+                needs.setdefault(media, []).append(second)
+        return count + 1, needs
 
     def at(self, t):
         """This reader, with the pictures of second `t` of the film in its memory."""
         if t not in self.ready:
             first = self.times.index(t)
-            self.ready, self.frames = self.times[first:first + self.stretch], {}
+            self.frames = {}                                    # before the next ones come: two stretches would need twice the memory
+            count, needs = self.stretch(first)
+            self.ready = self.times[first:first + count]
             with ThreadPoolExecutor(_DECODERS) as pool:
-                for read in [pool.submit(_decode_batch, path, seconds, self.output_size)
-                             for path, seconds in _preview_requests(self.project_dir, self.tl, self.ready).items()]:
+                for read in [pool.submit(_decode_batch, path, seconds, self.room(path)) for path, seconds in needs.items()]:
                     self.frames.update(read.result())
         return self
 
@@ -2060,7 +1983,7 @@ class _PreviewFrameProvider:
             self.alone += not still
             if not still:
                 self.slow_files.add(os.path.basename(path))
-            sample = grab(path, second, None if still else _source_preview_dimensions(_probe_video_info(path), self.output_size))
+            sample = grab(path, second, None if still else _source_preview_dimensions(_probe_video_info(path), self.room(path)))
         return sample
 
 
@@ -2068,61 +1991,6 @@ def _encoder_failed(return_code, said):
     """ffmpeg's own last words. A traceback with its command line says nothing."""
     words = [line.strip() for line in said if line.strip()][-3:]
     return FrameExtractionError(f"preview: ffmpeg failed (exit {return_code}): {' | '.join(words) or 'it gave no reason'}")
-
-
-def _run_progress_encoder(command, total_frames, fps, started, callback):
-    """Run a filter-graph encoder while translating ffmpeg progress into preview progress."""
-    process = _start_process(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    last = 0
-    said = deque(maxlen=20)
-    heartbeat = time.monotonic()
-    if _ACTIVE_PREVIEW is not None:
-        _ACTIVE_PREVIEW.begin_frames()
-
-    def note(raw_line):
-        nonlocal last
-        line = raw_line.decode(errors="replace") if isinstance(raw_line, bytes) else raw_line
-        if not line.startswith(("out_time_us=", "out_time_ms=")):
-            if not re.match(r"\w+=", line):            # ffmpeg's report is NAME=value; the rest is a complaint
-                said.append(line)
-            return
-        try:
-            seconds = float(line.split("=", 1)[1]) / 1e6      # its legacy out_time_ms is also microseconds
-        except ValueError:                                      # "N/A" before the first frame
-            return
-        completed = min(total_frames, max(last, math.floor(seconds * float(fps) + 1e-6)))
-        if completed > last:
-            last = completed
-            _emit_preview_progress(callback, completed, total_frames, started)
-
-    try:
-        while process.poll() is None:
-            _check_preview_cancelled()
-            _check_preview_budget(last, total_frames, started)
-            try:
-                ready, _writeable, _exceptional = select.select([process.stderr], [], [], 0.5)
-            except (OSError, ValueError):
-                ready = [process.stderr]
-            if ready and (raw_line := process.stderr.readline()):
-                note(raw_line)
-            now = time.monotonic()
-            if now - heartbeat >= 1.0 and process.poll() is None:
-                _emit_preview_progress(callback, last, total_frames, started)
-                heartbeat = now
-        for raw_line in process.stderr:
-            note(raw_line)
-        process.stderr.close()
-        return_code = process.wait()
-    except BaseException:
-        _terminate_process(process)
-        raise
-    finally:
-        if _ACTIVE_PREVIEW is not None:
-            _ACTIVE_PREVIEW.discard(process)
-    _check_preview_cancelled()
-    if return_code != 0:
-        raise _encoder_failed(return_code, said)
-    _emit_preview_progress(callback, total_frames, total_frames, started)
 
 
 def _volume_keys(segment, strict=True):
@@ -2194,70 +2062,6 @@ def _audio_filters(segment, materials, speed, offset=0.0, strict=True):
     return filters
 
 
-def _write_simple_preview(project_dir, tl, segments, output, fps, duration, output_size,
-                          total_frames, started, callback):
-    """Encode a plain A-roll from one filter graph, including its original speech audio."""
-    infos = {row["path"]: _probe_video_info(row["path"]) for row in segments}
-    materials = _material_index(tl)
-    filters = []
-    video_labels = []
-    audio_labels = []
-    # Seek offsets, in segment order, so the input list below reads the value the filter
-    # graph was built from rather than recomputing the same expression.
-    source_starts = []
-    for index, row in enumerate(segments):
-        source_start = max(0.0, row["source_start"])
-        source_starts.append(source_start)
-        source_duration = max(0.001, row["source_duration"])
-        speed = max(1e-6, row["speed"])
-        video_label = f"v{index}"
-        video_filter = (
-            f"[{index}:v]trim=duration={source_duration:.9f},"
-            f"setpts=(PTS-STARTPTS)/{speed:.9f},"
-            f"scale={output_size[0]}:{output_size[1]}:force_original_aspect_ratio=decrease,"
-            f"pad={output_size[0]}:{output_size[1]}:(ow-iw)/2:(oh-ih)/2:color=black,"
-            f"setsar=1[{video_label}]"
-        )
-        filters.append(video_filter)
-        video_labels.append(f"[{video_label}]")
-        audio_label = f"a{index}"
-        if (infos.get(row["path"]) or {}).get("audio", True):
-            audio_filter = (
-                f"[{index}:a]atrim=duration={source_duration:.9f},"
-                f"asetpts=PTS-STARTPTS"
-            )
-            offset = row["timeline_start"] - row["segment"]["target_timerange"]["start"] / 1e6
-            for value in _audio_filters(row["segment"], materials, speed, offset):
-                audio_filter += f",{value}"
-            audio_filter += f"[{audio_label}]"
-        else:
-            audio_filter = (
-                f"anullsrc=r=44100:cl=stereo,atrim=duration={row['target_duration']:.9f},"
-                f"asetpts=PTS-STARTPTS[{audio_label}]"
-            )
-        filters.append(audio_filter)
-        audio_labels.append(f"[{audio_label}]")
-    count = len(segments)
-    filters.append("".join(video_labels) + f"concat=n={count}:v=1:a=0[vcat]")
-    filters.append("".join(audio_labels) + f"concat=n={count}:v=0:a=1[acat]")
-    filters.append(
-        f"[vcat]fps={float(fps):.9f},trim=end_frame={total_frames}[vout]"
-    )
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
-    # Open one bounded input per edit. A single full-source input makes every atrim branch
-    # wait while ffmpeg decodes the entire 225s take, even though the EDL keeps only 67.8s.
-    for index, row in enumerate(segments):
-        command += ["-ss", f"{source_starts[index]:.9f}",
-                    "-t", f"{max(0.001, row['source_duration']):.9f}", "-i", row["path"]]
-    command += [
-        "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[acat]",
-        "-t", f"{duration:.9f}", "-r", f"{float(fps):.9f}", "-c:v", "libx264",
-        "-pix_fmt", "yuv420p", "-crf", "23", "-c:a", "aac", "-ar", "44100",
-        "-movflags", "+faststart", "-progress", "pipe:2", "-stats_period", "0.5", output,
-    ]
-    return _run_progress_encoder(command, total_frames, fps, started, callback)
-
-
 def _encode_compositor_stream(project_dir, tl, times, output, fps, z, output_size, provider,
                               allow_missing, no_grade, audio, duration, started, callback):
     """Render compositor frames into one long-lived ffmpeg rawvideo encoder."""
@@ -2278,6 +2082,7 @@ def _encode_compositor_stream(project_dir, tl, times, output, fps, z, output_siz
         command += ["-c:a", "aac", "-shortest"]
     command += ["-movflags", "+faststart", output]
     slow = 0
+    provider.at(times[0])                  # before begin_frames(): the guard judges pictures, not the first reading
     # ffmpeg's complaints go to a file: a pipe that nobody reads would fill up and stop both sides.
     with tempfile.TemporaryFile() as log:
         process = _start_process(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
@@ -2336,7 +2141,6 @@ def write_preview(proj, tl, out_path, fps=6, z="track", start=None, end=None,
     if total_frames <= 0:
         raise FrameExtractionError("preview: rendered range is empty")
     output_size = (estimate["resolution"]["width"], estimate["resolution"]["height"])
-    mode = estimate["mode"]
     if announce:
         print(format_preview_estimate(estimate), end="")
     materials = _material_index(tl)
@@ -2349,7 +2153,7 @@ def write_preview(proj, tl, out_path, fps=6, z="track", start=None, end=None,
     cache_enabled = bool(cache and not allow_missing)
     key = preview_cache_key(
         proj, tl, render_start, render_end, fps, resolution, native=native, z=z,
-        no_grade=no_grade, allow_missing=allow_missing, mode=mode,
+        no_grade=no_grade, allow_missing=allow_missing,
     )
     cached = preview_cache_path(proj, key)
     if cache_enabled and os.path.isfile(cached) and os.path.getsize(cached) > 0:
@@ -2364,19 +2168,12 @@ def write_preview(proj, tl, out_path, fps=6, z="track", start=None, end=None,
     try:
         with _PreviewRuntime(budget_s=(max_minutes or 0) * 60):
             _emit_preview_progress(progress, 0, total_frames, started)
-            if mode == "a-roll-concat":
-                segments = simple_aroll_segments(proj, tl, render_start, render_end)
-                _write_simple_preview(
-                    proj, tl, segments, encoded, fps, duration_s, output_size,
-                    total_frames, started, progress,
-                )
-            else:
-                provider = _PreviewFrameProvider(proj, tl, times, output_size)
-                audio = _timeline_audio(proj, tl, tmp, duration_s, render_start)
-                _encode_compositor_stream(
-                    proj, tl, times, encoded, fps, z, output_size, provider,
-                    allow_missing, no_grade, audio, duration_s, started, progress,
-                )
+            provider = _PreviewFrameProvider(proj, tl, times, output_size)
+            audio = _timeline_audio(proj, tl, tmp, duration_s, render_start)
+            _encode_compositor_stream(
+                proj, tl, times, encoded, fps, z, output_size, provider,
+                allow_missing, no_grade, audio, duration_s, started, progress,
+            )
             if not os.path.isfile(encoded) or os.path.getsize(encoded) <= 0:
                 raise FrameExtractionError("preview encoder produced no output")
             if cache_enabled:

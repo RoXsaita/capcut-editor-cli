@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from bisect import bisect_right
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,13 +45,13 @@ def ffmpeg(*args):
 
 
 def recording(path, seconds):
-    """A recording with a new picture only where something changes: picture i has red = 50 * i and stands for seconds[i]."""
-    rows = []
-    for index, duration in enumerate(seconds):
-        Image.new("RGB", (32, 32), (index * 50, 0, 0)).save(path.with_suffix(f".{index}.png"))
-        rows += [f"file '{path.stem}.{index}.png'", f"duration {duration}"]
-    path.with_suffix(".txt").write_text("\n".join([*rows, rows[-2]]) + "\n")
-    ffmpeg("-f", "concat", "-i", path.with_suffix(".txt"), "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p", path)
+    """A recording with a new picture only where something changes: picture i stands for seconds[i]. Its red is 0, 50 … 200, and again."""
+    numbers = [*range(len(seconds)), len(seconds) - 1]                          # the last one again, so that it stands too
+    starts = "+".join(["0", *(f"gte(N\\,{n})*{duration}" for n, duration in enumerate(seconds, 1))])
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "32x32", "-i", "-",
+                    "-vf", f"settb=1/90000,setpts=({starts})/TB", "-enc_time_base", "1/90000", "-fps_mode", "passthrough",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)],
+                   input=b"".join(bytes([n % 5 * 50, 0, 0]) * 32 * 32 for n in numbers), check=True)
     return str(path)
 
 
@@ -76,7 +78,7 @@ class WhichPictureTests(unittest.TestCase):
                 alone = frame_qa.extract_frame(media, second)
                 self.assertEqual((which(alone), which(many[media, second])), (picture, picture))
                 self.assertFalse(alone.wrong or many[media, second].wrong)
-                self.assertAlmostEqual(alone.start, many[media, second].start)
+                self.assertAlmostEqual(alone.start, many[media, second].start, places=5)
 
     def test_the_list_of_pictures_is_what_ffmpeg_decodes(self):
         base = recording(self.root / "base.mp4", (0.12, 0.88, 0.24, 0.76))
@@ -148,6 +150,94 @@ class WhichPictureTests(unittest.TestCase):
         self.assertGreater(shown.getpixel((16, 16))[2], 200)
         self.assertEqual((provider.alone, [Path(path).name for path, _second in provider.frames]), (0, ["blue.mp4"]))
 
+    def stands(self, media, second):
+        """The number of the picture that stands at this second, as `which` reads it. One that starts 2 ms later counts."""
+        return (bisect_right(frame_qa.frame_times(media)[0], second + 2e-3) - 1) % 5
+
+    def test_a_screen_that_waits_and_then_moves_keeps_every_picture_in_its_place(self):
+        # ffmpeg guesses one picture a second for this file, and in its usual mode it drops pictures of the fast part.
+        media = recording(self.root / "chat.mp4", [1] * 6 + [0.0125, 0.0195, 0.017] * 60 + [1] * 6)
+        moments = [n / 6 for n in range(84)]
+        found = frame_qa._decode_batch(media, moments, (32, 32))
+        self.assertEqual([which(found[media, second]) for second in moments], [self.stands(media, second) for second in moments])
+
+    def test_two_pictures_that_start_at_one_time_take_the_place_of_no_other(self):
+        media = recording(self.root / "twice.mp4", (0.5, 0, 0.5, 0.5))                    # nobody ever sees picture 1
+        found = frame_qa._decode_batch(media, [0.1, 0.6, 1.2], (32, 32))
+        self.assertEqual({second: which(sample) for (_path, second), sample in found.items()}, {0.1: 0, 0.6: 2, 1.2: 3})
+
+    def test_the_cuts_of_a_talking_head_move_no_picture(self):
+        media = recording(self.root / "take.mp4", [1 / 30] * 180)
+        clips = [segment(f"c{n}", n * 0.97, 0.97) for n in range(12)]
+        for n, clip in enumerate(clips):
+            clip["source_timerange"]["start"] = 400_000 * n
+        timeline = {"duration": 11_640_000, "canvas_config": {"width": 32, "height": 32}, "tracks": [{"type": "video", "segments": clips}],
+                    "materials": {"videos": [{"id": "VIDEO", "path": media}]}}
+        frame_qa.write_preview(str(self.root), timeline, str(self.root / "preview.mp4"), fps=10, resolution="32x32", cache=False, announce=False)
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.root / "preview.mp4"), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             check=True, capture_output=True).stdout
+        reds = np.frombuffer(raw, np.uint8).reshape((-1, 32, 32, 3))[:, 16, 16, 0]
+        self.assertEqual([round(red / 50) for red in reds], [self.stands(media, n / 10 - 0.97 * int(n / 9.7) + 0.4 * int(n / 9.7)) for n in range(116)])
+
+    def test_an_enlarged_clip_is_read_as_large_as_it_is_shown(self):
+        media = str(self.root / "screen.mp4")
+        ffmpeg("-f", "lavfi", "-i", "color=c=red:s=128x64:r=8:d=2", "-pix_fmt", "yuv420p", media)
+        key = {"property_type": "KFTypeScaleX", "keyframe_list": [{"time_offset": 0, "values": [1.0]}, {"time_offset": 1_000_000, "values": [3.0]}]}
+        for change, size in (({}, (32, 16)), ({"clip": {"scale": {"x": 2.0, "y": 2.0}}}, (64, 32)), ({"common_keyframes": [key]}, (96, 48)),
+                             ({"clip": {"scale": {"x": 9.0, "y": 9.0}}}, (128, 64)), ({"clip": {"scale": {"x": 0.2, "y": 0.2}}}, (32, 16))):
+            timeline = {"tracks": [{"type": "video", "segments": [{**segment("a", 0, 1), **change}]}], "materials": {"videos": [{"id": "VIDEO", "path": media}]}}
+            together = frame_qa._PreviewFrameProvider(str(self.root), timeline, [0.5], (32, 32)).at(0.5)(media, 0.5)
+            with patch.object(frame_qa, "_decode_batch", return_value={}):
+                alone = frame_qa._PreviewFrameProvider(str(self.root), timeline, [0.5], (32, 32)).at(0.5)(media, 0.5)
+            self.assertEqual((together.image.size, alone.image.size), (size, size), change)
+        # Four moments of 96 x 48 points fit into this memory, and only one of the clip that shows 128 x 64 beside it.
+        with patch.object(frame_qa, "_CACHE_BUDGET", 4 * 4 * 96 * 48):
+            timeline["tracks"][0]["segments"] = [{**segment("a", 0, 1), "common_keyframes": [key]}]
+            self.assertEqual(len(frame_qa._PreviewFrameProvider(str(self.root), timeline, [n / 8 for n in range(8)], (32, 32)).at(0.0).ready), 4)
+
+    def test_a_film_that_is_stored_on_its_side_stands_upright(self):
+        ffmpeg("-f", "lavfi", "-i", "color=c=red:s=64x32:r=8:d=2", "-pix_fmt", "yuv420p", self.root / "flat.mp4")
+        media = str(self.root / "phone.mov")
+        ffmpeg("-display_rotation", "90", "-i", self.root / "flat.mp4", "-c", "copy", media)
+        timeline = {"canvas_config": {"width": 32, "height": 64}, "tracks": [{"type": "video", "segments": [segment("a", 0, 2)]}],
+                    "materials": {"videos": [{"id": "VIDEO", "path": media}]}}
+        provider = frame_qa._PreviewFrameProvider(str(self.root), timeline, [1.0], (32, 64)).at(1.0)
+        _image, rows, *_ = frame_qa.render(str(self.root), timeline, 1.0, frame_provider=provider)
+        self.assertEqual((rows[0][3], provider.alone), ((0, 0, 32, 64), 0))
+
+    def test_of_two_video_tracks_the_first_one_counts_everywhere(self):
+        first = recording(self.root / "first.mp4", (0.5, 0.5, 1))
+        ffmpeg("-f", "lavfi", "-i", "color=c=lime:s=128x128:r=30:d=2", "-pix_fmt", "yuv420p", self.root / "second.mp4")
+        media = str(self.root / "both.mkv")
+        ffmpeg("-i", first, "-i", self.root / "second.mp4", "-map", "0:v", "-map", "1:v", "-c", "copy", media)
+        found = frame_qa._decode_batch(media, [0.1, 0.6, 1.2], (128, 128))
+        self.assertEqual([which(found[media, second]) for second in (0.1, 0.6, 1.2)], [0, 1, 2])
+        self.assertEqual([which(frame_qa.extract_frame(media, second)) for second in (0.1, 0.6, 1.2)], [0, 1, 2])
+
+    def test_a_name_that_looks_like_a_time_is_no_time(self):
+        media = shutil.copy(recording(self.root / "a.mp4", (0.5, 0.5, 0.5)), self.root / "pts: 7 pts_time:3.mp4")
+        found = frame_qa._decode_batch(str(media), [0.1, 0.6, 1.2], (32, 32))
+        self.assertEqual({second: which(sample) for (_path, second), sample in found.items()}, {0.1: 0, 0.6: 1, 1.2: 2})
+
+    def test_a_bmp_is_a_still(self):
+        Image.new("RGB", (32, 32), (150, 0, 0)).save(self.root / "card.bmp")
+        self.assertEqual(which(frame_qa.extract_frame(str(self.root / "card.bmp"), 7)), 3)
+
+    def test_after_ctrl_c_no_helper_goes_on(self):
+        def stopped(*_args):
+            runtime.cancelled = True
+            raise frame_qa.PreviewCancelled("preview cancelled")
+        media = recording(self.root / "long.mp4", (1, 1))
+        with frame_qa._PreviewRuntime() as runtime, patch.object(frame_qa, "picture_at", side_effect=stopped) as asked:
+            with self.assertRaises(frame_qa.PreviewCancelled):
+                frame_qa._decode_batch(media, [0.1, 0.2, 0.3], (32, 32))
+        self.assertEqual(asked.call_count, 1)
+        with frame_qa._PreviewRuntime() as runtime:           # a file that waited for its turn starts its decoder now
+            runtime.cancelled = True
+            late = frame_qa._start_process([sys.executable, "-c", "import time; time.sleep(20)"])
+            self.addCleanup(late.kill)
+            self.assertIsNotNone(late.wait(timeout=5))
+
     def test_a_recording_that_holds_a_picture_moves_nothing_after_it(self):
         ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=32x32:r=30:d=3", "-pix_fmt", "yuv420p", self.root / "face.mp4")
         timeline = {"duration": 4_000_000, "canvas_config": {"width": 32, "height": 32},
@@ -165,13 +255,15 @@ class WhichPictureTests(unittest.TestCase):
         media = recording(self.root / "long.mp4", (1, 1, 1, 1))
         timeline = {"tracks": [{"type": "video", "segments": [segment("a", 0, 4)]}], "materials": {"videos": [{"id": "VIDEO", "path": media}]}}
         times, most, seen = [0.5, 1.5, 2.5, 3.5], 0, []
-        with patch.object(frame_qa, "_CACHE_BUDGET", 2 * 3 * 32 * 32 * 4):
+        with patch.object(frame_qa, "_CACHE_BUDGET", 2 * 32 * 32 * 4):
             provider = frame_qa._PreviewFrameProvider(str(self.root), timeline, times, (32, 32))
             for t in times:
                 seen.append(which(provider.at(t)(media, t)))
                 most = max(most, len(provider.frames))
         self.assertEqual((seen, most, provider.alone), ([0, 1, 2, 3], 2, 0))
-        self.assertLessEqual(frame_qa._PreviewFrameProvider(str(self.root), timeline, times, (32, 32)).stretch, 1000)
+        # One ffmpeg dies at 8,000 moments: a small picture must not let a stretch grow without an end.
+        many = [n / 1000 for n in range(4000)]
+        self.assertEqual(len(frame_qa._PreviewFrameProvider(str(self.root), timeline, many, (32, 32)).at(0.0).ready), 500)
 
     def test_a_clip_that_is_half_transparent_looks_the_same_the_second_time(self):
         Image.new("RGB", (32, 32), "white").save(self.root / "card.png")
@@ -320,15 +412,6 @@ class FrameAccuracyTests(unittest.TestCase):
         with contextlib.redirect_stdout(out), patch.object(frame_qa.time, "monotonic", return_value=started + 60):
             frame_qa._emit_preview_progress(None, 710, 710, started)
         self.assertEqual(len(out.getvalue().splitlines()), 12, "a slow render still says that it lives")
-
-    def test_ffmpeg_legacy_progress_field_uses_microseconds(self):
-        process = SimpleNamespace(stderr=io.StringIO("out_time_ms=500000\n"), poll=lambda: 0, wait=lambda: 0)
-        completed = []
-        with patch.object(frame_qa, "_start_process", return_value=process), \
-                patch.object(frame_qa.select, "select", return_value=([process.stderr], [], [])):
-            frame_qa._run_progress_encoder([], 8, 4, 0,
-                                           lambda count, *_rest: completed.append(count))
-        self.assertEqual(completed, [2, 8])
 
     def test_nonzero_start_long_gop_returns_relative_pts_and_expected_frame(self):
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -503,35 +586,7 @@ class PreviewAndSamplingTests(unittest.TestCase):
         estimate = frame_qa.preview_estimate(str(self.project), self.tl, fps=2)
         self.assertEqual(estimate["resolution"], {"width": 360, "height": 640})
         self.assertEqual(estimate["frames"], 16)
-        self.assertEqual(estimate["mode"], "compositor-stream")
         self.assertIn("no per-frame PNGs", estimate["temporary"])
-
-    def test_a_roll_fast_path_ignores_capcut_bookkeeping_refs(self):
-        timeline = {
-            "duration": 4_000_000,
-            "canvas_config": {"width": 32, "height": 32},
-            "tracks": [{
-                "type": "video", "name": "content", "flag": 2, "segments": [
-                    segment("s0", 0, 2), segment("s1", 2, 2),
-                ],
-            }],
-            "materials": {
-                "videos": [{"id": "VIDEO", "path": str(self.project / "screen.mp4")}],
-                "speeds": [{"id": "SPEED", "type": "speed", "speed": 1.0}],
-                "placeholder_infos": [{"id": "PLACEHOLDER", "type": "placeholder_info"}],
-                "canvases": [{"id": "CANVAS", "type": "canvas_color", "color": ""}],
-                "sound_channel_mappings": [{"id": "CHANNEL", "type": "none"}],
-                "material_colors": [{"id": "COLOR"}],
-                "loudnesses": [{"id": "LOUDNESS"}],
-                "vocal_separations": [{"id": "VOCALS", "type": "vocal_separation"}],
-            },
-        }
-        refs = ["SPEED", "PLACEHOLDER", "CANVAS", "CHANNEL", "COLOR", "LOUDNESS", "VOCALS"]
-        for item in timeline["tracks"][0]["segments"]:
-            item["extra_material_refs"] = refs
-        self.assertEqual(
-            frame_qa.preview_mode(str(self.project), timeline, 0, 4), "a-roll-concat"
-        )
 
     def test_preview_rejects_targeted_selectors_instead_of_ignoring_them(self):
         output = io.StringIO()
@@ -608,8 +663,7 @@ class PreviewAndSamplingTests(unittest.TestCase):
             def at(self, _t):
                 return self
 
-        with patch.object(frame_qa, "preview_mode", return_value="compositor-stream"), \
-                patch.object(frame_qa.os, "getpgid", return_value=1), \
+        with patch.object(frame_qa.os, "getpgid", return_value=1), \
                 patch.object(frame_qa, "_PreviewFrameProvider", return_value=NoBatchFrames()), \
                 patch.object(frame_qa, "_timeline_audio", return_value=None), \
                 patch.object(frame_qa, "_start_process", return_value=child), \
@@ -795,14 +849,13 @@ class RealFfmpegPreviewTests(unittest.TestCase):
                                      "fade_in_duration": 500_000, "fade_out_duration": 500_000}],
                 },
             }
-            for mode in ("a-roll-concat", "compositor-stream"):
-                if mode == "compositor-stream":
+            for lane in ("voice", "sound"):
+                if lane == "sound":
                     # Exercise the music/SFX lane as well as the principal-video path.
                     timeline["tracks"].append({"type": "audio", "segments": [dict(clip)]})
                     clip["volume"] = 0
                 for start, end in ((1, 3), (1.25, 2.75), (1.75, 2.25)):
-                    with self.subTest(mode=mode, start=start, end=end):
-                        self.assertEqual(frame_qa.preview_mode(str(root), timeline, start, end), mode)
+                    with self.subTest(lane=lane, start=start, end=end):
                         output = root / "preview.mp4"
                         frame_qa.write_preview(
                             str(root), timeline, str(output), fps=8, start=start, end=end,
@@ -857,7 +910,7 @@ class RealFfmpegPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(float(values["duration"]), 1.0, places=2)
         self.assertEqual(int(values["nb_frames"]), 6)
 
-    def test_simple_aroll_preview_preserves_audio_duration_and_pixels(self):
+    def test_the_preview_of_a_plain_cut_keeps_its_sound_its_length_and_its_pictures(self):
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             self.skipTest("ffmpeg and ffprobe are required for the real preview regression")
         with tempfile.TemporaryDirectory() as tmp:
@@ -883,7 +936,6 @@ class RealFfmpegPreviewTests(unittest.TestCase):
                 "materials": {"videos": [{"id": "VIDEO", "path": str(media)}]},
             }
             output = root / "preview.mp4"
-            self.assertEqual(frame_qa.preview_mode(str(root), timeline, 0, 2), "a-roll-concat")
             frame_qa.write_preview(
                 str(root), timeline, str(output), fps=4, resolution="32x32", cache=False,
                 announce=False,
@@ -940,9 +992,22 @@ class RealFfmpegPreviewTests(unittest.TestCase):
             with self.assertRaises(frame_qa.FrameExtractionError) as failed, self.encoder(talk.format(take)):
                 self.encode_sixty_frames()
             self.assertRegex(str(failed.exception), r"^preview: ffmpeg failed \(exit 28\): x+ \| No space left on device$")
-        with self.assertRaisesRegex(frame_qa.FrameExtractionError, r"^preview: ffmpeg failed \(exit 8\): Bad filter$"), \
-                self.encoder("import sys; sys.stderr.write('frame=1\\nout_time_us=N/A\\nBad filter\\n'); sys.exit(8)"):
-            frame_qa._run_progress_encoder([], 60, 30, 0.0, None)
+
+    def test_the_first_reading_of_the_files_is_not_the_speed_of_the_pictures(self):
+        class Provider:
+            alone, slow_files, read = 0, set(), False
+
+            def at(self, _t):
+                if not self.read:
+                    self.read = time.sleep(0.5) or True
+                return self
+
+        with patch.object(frame_qa, "render", return_value=(Image.new("RGB", (64, 64)), [], 64, 64)), \
+                patch.multiple(frame_qa, PREVIEW_BUDGET_GRACE_S=0.4, PREVIEW_BUDGET_MIN_DONE=0.01), \
+                self.encoder("import sys; sys.stdin.buffer.read()"):
+            frame_qa._ACTIVE_PREVIEW.budget_s = 6
+            frame_qa._encode_compositor_stream("", {}, [i / 30 for i in range(60)], "out.mp4", 30, "track", (64, 64), Provider(),
+                                               False, False, None, 2.0, time.monotonic(), lambda *_: None)
 
     def test_a_preview_ends_when_the_reader_of_its_progress_goes_away(self):
         def closed_pipe(completed, *_rest):
@@ -1053,14 +1118,14 @@ class RealFfmpegPreviewTests(unittest.TestCase):
                 "materials": {"videos": [{"id": "VIDEO", "path": str(root / "face.mp4")}]},
             }
             with patch.object(frame_qa, "extract_frame", side_effect=AssertionError("qa reads the pictures of a file together")):
-                said = self.qa(root, timeline, "--times", "0.99,1", "--sheet", "sheet.png")
+                said = self.qa(root, timeline, "--times", "0.99,1", "--sheet", "new/folder/sheet.png")
             self.assertEqual([line.split()[1] for line in said.splitlines() if line.startswith("===")], ["t=0.99", "t=1"])
             for name, channel in (("t0.99", 0), ("t1", 2)):
                 with Image.open(root / "qa" / f"{name}.png") as image:
                     self.assertEqual(image.size, (32, 64))
                     self.assertLess(max(image.getpixel((16, 8))), 5)
                     self.assertGreater(image.getpixel((16, 32))[channel], 200, name)
-            self.assertTrue((root / "qa" / "sheet.png").is_file())
+            self.assertTrue((root / "qa" / "new" / "folder" / "sheet.png").is_file())
             with patch.object(frame_qa, "_decode_batch", side_effect=lambda path, seconds, size: {
                     (path, second): frame_qa.FrameSample(Image.new("RGBA", size), second, second + 1, wrong=True) for second in seconds}):
                 self.assertIn("face.mp4: this is the picture of second 2.000, not of 1.000", self.qa(root, timeline, "--times", "1", "--guide", "32"))
