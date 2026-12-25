@@ -14,7 +14,7 @@
  * Readable text is proven safe: the runtime records every box drawn through K.text/K.mark,
  * and a render refuses (`SCENE_SAFE_ZONE`) when one lands in a platform-UI zone.
  */
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';

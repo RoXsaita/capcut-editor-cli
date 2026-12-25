@@ -81,10 +81,6 @@ function setDuration(seg, duration, material) {
   return short;
 }
 
-function captionText(material) {
-  try { return JSON.parse(material.content || '{}').text ?? ''; } catch { return material.content || ''; }
-}
-
 function withCaptionText(template, text) {
   const material = structuredClone(template);
   let content;

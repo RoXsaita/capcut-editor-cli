@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CapcutError, allSegments, expandHome, resolveMediaPath } from './core.mjs';
+import { CapcutError, expandHome, resolveMediaPath } from './core.mjs';
 import { maskVisibleRow, opScaleKeyframe, resolveClip } from './add.mjs';
 import { peakUpscale, UPSCALE_REFUSE } from './crispness.mjs';
 import { momentsFromSidecar } from './broll-lint.mjs';

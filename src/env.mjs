@@ -37,7 +37,3 @@ export function loadEnv() {
 export function geminiApiKey() {
   return process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
 }
-
-export function googleCloudProject() {
-  return process.env.GOOGLE_CLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT_NUMBER || '';
-}

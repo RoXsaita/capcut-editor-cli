@@ -518,8 +518,6 @@ Safety defaults:
   • validates media, IDs, refs, timing, masks, and mirror drift
 `;
 
-const r2 = n => Math.round(n * 100) / 100;
-
 /**
  * Flags that take no value, for every command at once. One list serves the whole CLI, so a
  * name in it is a boolean everywhere: if another command documents `--name VALUE`, the value
@@ -1439,8 +1437,6 @@ export async function main(argv, dependencies = {}) {
     }
   }
   if (command === 'status') {
-    const unknown = Object.keys(args).find(key => !['_', 'root', 'project', 'json', 'waitForClose', 'timeout'].includes(key));
-    if (unknown) throw new CapcutError(`Unknown status option: --${unknown}.`, { exitCode: 2 });
     if (args._.length !== 1) throw new CapcutError('status does not take positional arguments.', { exitCode: 2 });
     let timeoutMs = 25000;
     if (args.timeout != null) {
@@ -2223,9 +2219,6 @@ export async function main(argv, dependencies = {}) {
       const doc = await loadWorking(projectDir);
       const mapper = sig.sourceToTimeline(doc, await trackIndex(projectDir, args.track));
       let hits = [];
-      if (args.transcript === true) {
-        throw new CapcutError('wrap takes --words FILE (a word-level transcript json), not a bare --transcript.', { exitCode: 2 });
-      }
       const words = args.words ? { file: path.resolve(args.words), offset: 0 }
         : await findWhisperCache(doc, await trackIndex(projectDir, args.track), projectDir);
       if (words.file) {

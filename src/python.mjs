@@ -30,22 +30,18 @@ export const MIN_PYTHON_TEXT = MIN_PYTHON.join('.');
  * A module listed here is a hard requirement: the command cannot do its job without it, so
  * we check it before spawning rather than letting Python raise ModuleNotFoundError.
  *
- * Module-scope imports are the obvious case; rasterize.py imports Pillow inside its one
- * function, but every invocation reaches that line, so it is a hard requirement all the same.
- *
  * find.py imports frame_qa lazily, and only for --strip, so it is not a hard requirement.
  * That flag-triggered need lives in CONDITIONAL_TOOL_IMPORTS below rather than being
  * dropped: a plain `find` must keep working on a machine with no NumPy, and `find --strip`
  * must still fail up front instead of tracebacking out of a lazy import.
  */
 export const TOOL_IMPORTS = Object.freeze({
-  'caption_generate.py': Object.freeze(['numpy', 'PIL', 'pysubs2']),
+  'caption_generate.py': Object.freeze(['numpy', 'PIL']),
   'aroll.py': Object.freeze([]),
   'audio_index.py': Object.freeze([]),
   'audio_levels.py': Object.freeze(['numpy', 'PIL']),
   'find.py': Object.freeze([]),
   'frame_qa.py': Object.freeze(['numpy', 'PIL']),
-  'rasterize.py': Object.freeze(['PIL']),
   'export_grid.py': Object.freeze(['numpy', 'PIL']),
   'verify_shots.py': Object.freeze(['numpy', 'PIL']),
   'media_scan.py': Object.freeze([]),

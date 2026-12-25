@@ -24,10 +24,9 @@ import {
 
 // Every standalone Python regression script in test/ runs here, each under its own HOME so a
 // cache one writes cannot satisfy the next. A hard-coded list left five of them (A-roll and
-// audio-index) unrun for weeks. test_caption_generate.py needs the optional [captions] extra
-// and has its own CI step and check.sh stage.
+// audio-index) unrun for weeks.
 const PY_SCRIPTS = fs.readdirSync(fileURLToPath(new URL('.', import.meta.url)))
-  .filter(name => name.endsWith('.py') && name !== 'test_caption_generate.py')
+  .filter(name => name.endsWith('.py'))
   .sort();
 
 test('the Python regression scripts are discovered', () => {
@@ -319,7 +318,7 @@ test('caption generation needs one ASR module in the interpreter it spawns, neve
   // preflight said "ready" with neither importable; `uv tool install mlx-whisper` alone does
   // not put it in the interpreter capcutctl resolves.
   const probe = stubProbe({ 'python3': { version: [3, 12, 0] } });
-  const base = ['numpy', 'PIL', 'pysubs2'];
+  const base = ['numpy', 'PIL'];
   const options = has => ({ env: {}, refresh: true, probe, imports: stubImports({ 'python3': { has } }) });
 
   assert.throws(() => pythonForTool('caption_generate.py', options(base)), error => {
@@ -336,23 +335,23 @@ test('caption generation needs one ASR module in the interpreter it spawns, neve
   assert.doesNotThrow(() => pythonForTool('caption_generate.py', options([...base, 'faster_whisper'])),
     'faster_whisper alone is enough');
   // A hard import still wins the message: it names the module, not the ASR group.
-  assert.throws(() => pythonForTool('caption_generate.py', options(['numpy', 'PIL', 'mlx_whisper'])),
-    error => error.code === 'PYTHON_MISSING_DEPENDENCY' && error.details.missing.join() === 'pysubs2');
+  assert.throws(() => pythonForTool('caption_generate.py', options(['numpy', 'mlx_whisper'])),
+    error => error.code === 'PYTHON_MISSING_DEPENDENCY' && error.details.missing.join() === 'PIL');
 
-  const row = preflightPython(options([...RUNTIME_IMPORTS, 'pysubs2']))
+  const row = preflightPython(options(RUNTIME_IMPORTS))
     .find(r => r.name === 'Caption generation');
   assert.equal(row.ok, false);
   assert.equal(row.blocking, false);
   assert.match(row.detail, /captions --cues/);
   assert.match(row.fix, /mlx-whisper/);
-  const ready = preflightPython(options([...RUNTIME_IMPORTS, 'pysubs2', 'faster_whisper']))
+  const ready = preflightPython(options([...RUNTIME_IMPORTS, 'faster_whisper']))
     .find(r => r.name === 'Caption generation');
   assert.equal(ready.ok, true);
   assert.equal(ready.blocking, false);
-  const noSubs = preflightPython(options([...RUNTIME_IMPORTS, 'mlx_whisper']))
+  const noPillow = preflightPython(options(['numpy', 'mlx_whisper']))
     .find(r => r.name === 'Caption generation');
-  assert.equal(noSubs.ok, false);
-  assert.match(noSubs.fix, /pip install pysubs2/);
+  assert.equal(noPillow.ok, false);
+  assert.match(noPillow.fix, /pip install pillow/);
 });
 
 test('the real interpreter on this machine satisfies the contract preflight reports', () => {

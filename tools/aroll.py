@@ -63,7 +63,6 @@ WORD_START_MAX_LEAD = 0.35
 WORD_START_HARD_SILENCE = 0.30
 WORD_START_LOOKBACK = 0.80
 WORD_START_MIN_CONFIDENCE = 0.50
-FIRST_WORD_CLIP_TOLERANCE = 0.5 * FRAME
 ONSET_SLACK = 0.10       # an onset this far past a segment's Whisper end is a different utterance
 
 
@@ -1150,15 +1149,6 @@ def apply_boundary_adjustments(idx, picked, boundaries, fps=FPS):
             "resolved": resolved,
         })
     return adjustments
-
-
-def _quietest_between(idx, start, end):
-    step = _number(getattr(idx, "bin", None))
-    if step is None or step <= 0 or end < start:
-        return None
-    count = max(1, math.floor((end - start) / step) + 1)
-    points = [min(end, start + index * step) for index in range(count)] + [end]
-    return min(points, key=idx.at)
 
 
 def _quiet_frame_between(idx, start, end, fps):

@@ -26,20 +26,6 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def _tokens(s: str) -> list[str]:
-    return [t for t in _norm(s).split(" ") if t]
-
-
-def script_to_windows(script_text: str, window: int = 12) -> list[list[str]]:
-    toks = _tokens(script_text)
-    if not toks:
-        return []
-    wins = []
-    for i in range(0, len(toks)):
-        wins.append(toks[i : i + window])
-    return wins
-
-
 def align_cues_with_script(
     cues: list[dict],
     script_text: str,

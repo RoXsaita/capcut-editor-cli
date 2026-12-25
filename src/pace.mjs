@@ -1,4 +1,4 @@
-import { CapcutError, allSegments, seededId, privateMaterial } from './core.mjs';
+import { CapcutError, seededId, privateMaterial } from './core.mjs';
 import { principalTrack } from './polish.mjs';
 
 const US = s => Math.round(s * 1e6);

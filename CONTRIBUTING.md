@@ -57,7 +57,6 @@ Every PR, on Ubuntu, Node 20 and 24. `scripts/check.sh` mirrors the CI gates (`-
 - a supported Python resolves (the `pyproject.toml` floor), `tools/` compiles
 - the A-roll, frame QA, Claude timeline redaction and X-ray self-tests, and the watcher
   privacy tests
-- the caption engine tests, with the optional `.[captions]` extra installed
 - Ruff, Vulture, ShellCheck
 - the Vision OCR helper is a macOS-only stage and is a no-op on the Ubuntu runner
 

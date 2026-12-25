@@ -128,18 +128,6 @@ else
     skip "python selftests" "no interpreter"
 fi
 
-stage "caption engine"
-# CI installs the optional [captions] extra and runs this; without it the engine cannot import.
-if [ -z "$py" ]; then
-    skip "caption engine" "no interpreter"
-elif "$py" -c 'import pysubs2, arabic_reshaper, bidi' >/dev/null 2>&1; then
-    if "$py" -m unittest discover -s test -p test_caption_generate.py; then ok "caption engine"; else
-        fail "caption engine tests"
-    fi
-else
-    skip "caption engine" "pip install -e '.[captions]'"
-fi
-
 stage "python compiles"
 if [ -n "$py" ]; then
     if "$py" -m compileall -q tools; then ok "tools compile"; else fail "compileall"; fi

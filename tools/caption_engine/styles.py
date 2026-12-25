@@ -50,20 +50,6 @@ def _load() -> dict:
     return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
 
 
-def list_styles() -> list[dict]:
-    cfg = _load()
-    out = []
-    for sid, s in cfg["styles"].items():
-        out.append(
-            {
-                "id": sid,
-                "name": s["name"],
-                "description": s.get("description", ""),
-            }
-        )
-    return out
-
-
 def default_style_id() -> str:
     return _load().get("defaults", {}).get("styleId", "suheil")
 
