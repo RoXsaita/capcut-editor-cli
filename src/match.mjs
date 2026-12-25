@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CapcutError, applyOperations, resolveMediaPath } from './core.mjs';
+import { CapcutError, applyOperations, expandHome, resolveMediaPath } from './core.mjs';
 import { matchOcrBoxes, loadClicks, shiftOffMotion, CLICK_LEAD } from './punch.mjs';
 import { findResultMoment } from './ramp.mjs';
 import { lintBroll, momentsFromSidecar, isBrollSegment } from './broll-lint.mjs';
@@ -692,7 +692,7 @@ export function loadBoxesAtTimes(media, times, { cacheDir } = {}) {
     'print(json.dumps({str(t): find.ocr_boxes(media, float(t), cache_dir=cache) for t in times}))',
   ].join('; ');
   const result = spawnSync(python.executable, [
-    '-c', script, tools, path.resolve(media), JSON.stringify(times), cacheDir ? path.resolve(cacheDir) : '',
+    '-c', script, tools, path.resolve(media), JSON.stringify(times), cacheDir ? path.resolve(expandHome(cacheDir)) : '',
   ], { cwd: tools, encoding: 'utf8', timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'ocr_boxes failed').trim();

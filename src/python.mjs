@@ -183,9 +183,10 @@ export function pythonCandidates({ env = process.env, packageRoot = PACKAGE_ROOT
     if (executable) out.push({ executable, source, chosen });
   };
   // `chosen` candidates are a decision someone made; the first usable one wins outright.
-  push(env.CAPCUTCTL_PYTHON, 'CAPCUTCTL_PYTHON', true);
+  // A path is read from where the user stands, not from the package folder where the probe runs.
+  push(env.CAPCUTCTL_PYTHON?.includes('/') ? path.resolve(env.CAPCUTCTL_PYTHON) : env.CAPCUTCTL_PYTHON, 'CAPCUTCTL_PYTHON', true);
   push(venvPython(path.join(packageRoot, '.venv')), 'project .venv', true);
-  if (env.VIRTUAL_ENV) push(venvPython(env.VIRTUAL_ENV), '$VIRTUAL_ENV', true);
+  if (env.VIRTUAL_ENV) push(venvPython(path.resolve(env.VIRTUAL_ENV)), '$VIRTUAL_ENV', true);
   // Ambient candidates are a guess, so they get the preference pass in resolvePython.
   for (let minor = 14; minor >= MIN_PYTHON[1]; minor -= 1) push(`python3.${minor}`, 'PATH', false);
   push('python3', 'PATH', false);

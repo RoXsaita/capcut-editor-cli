@@ -176,6 +176,10 @@ test('stage: a draft from someone else cannot use a marker or a snapshot to writ
   fs.mkdirSync(path.dirname(marker), { recursive: true });
   fs.writeFileSync(marker, stableJson({ version: 1, stage: other }));
   assert.throws(() => resolveProject('Hook Edit', fx.root), error => error.code === 'STAGE_MISMATCH' && error.message.includes(marker));
+  // The real staged copy of another project is no better: its own note names that project.
+  startStage(other, { root: fx.stages, repair: false });
+  fs.copyFileSync(path.join(other, '.capcutctl', 'stage.json'), marker);
+  assert.throws(() => resolveProject('Hook Edit', fx.root), { code: 'STAGE_MISMATCH' });
   fs.rmSync(marker);
 
   // A folder in the draft is a link to a folder outside: the swap must not write through it.
@@ -189,6 +193,11 @@ test('stage: a draft from someone else cannot use a marker or a snapshot to writ
   assert.deepEqual(fs.readdirSync(outside), []);
   fs.rmSync(linked);
 
+  // The user's own link to a project with an active stage still works.
+  const shortcut = path.join(fx.temp, 'shortcut');
+  fs.symlinkSync(fx.project, shortcut);
+  assert.equal(resolveProject(shortcut), stage);
+
   // A snapshot of the staged copy names a file outside itself.
   const history = path.join(stage, '.capcutctl', 'history', 'planted');
   fs.mkdirSync(history, { recursive: true });
@@ -197,6 +206,21 @@ test('stage: a draft from someone else cannot use a marker or a snapshot to writ
   const done = commitStage(fx.project, { processProbe: CLOSED });
   assert.equal(done.committed, true);
   assert.equal(fs.existsSync(path.join(fx.project, '.capcutctl', 'history', 'note.txt')), false);
+});
+
+test('a draft with a link inside a folder of capcutctl is refused before anything is written', () => {
+  const fx = fixture(), outside = path.join(fx.temp, 'outside');
+  fs.mkdirSync(outside);
+  for (const own of ['.capcutctl', '.capcutctl/rl2', 'mograph', 'Resources/CapcutctlMedia', 'Resources/CapcutctlMedia/a.mp4']) {
+    const link = path.join(fx.project, own);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(outside, link);
+    for (const live of [false, true]) {
+      assert.throws(() => resolveProject('Hook Edit', fx.root, { live }), error => error.code === 'PROJECT_FILE_SCOPE' && error.message.includes(link), own);
+    }
+    fs.unlinkSync(link);
+  }
+  assert.equal(resolveProject('Hook Edit', fx.root), fx.project);
 });
 
 test('stage: a second start is refused while one is active', () => {

@@ -46,10 +46,11 @@ def setup_jev():
     home = jev_home()
     home.parent.mkdir(parents=True, exist_ok=True)
     if not jev_python():
-        r = subprocess.run([sys.executable, "-m", "venv", str(home)], capture_output=True, text=True)
+        # -P: `python -m` looks for the module in the current folder first, and that may be anybody's.
+        r = subprocess.run([sys.executable, "-P", "-m", "venv", str(home)], capture_output=True, text=True)
         if r.returncode:
             raise JevUnavailable(f"could not create {home}: {r.stderr.strip()[-300:]}")
-    r = subprocess.run([str(jev_python()), "-m", "pip", "install", "-q", JEV_PACKAGE],
+    r = subprocess.run([str(jev_python()), "-P", "-m", "pip", "install", "-q", JEV_PACKAGE],
                        capture_output=True, text=True)
     if r.returncode:
         raise JevUnavailable(f"pip could not install {JEV_PACKAGE}: {r.stderr.strip()[-300:]}")

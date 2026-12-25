@@ -6,6 +6,9 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { loadBoxesAtTimes } from '../src/match.mjs';
+import { resetPythonCache } from '../src/python.mjs';
+import { loadOcrBoxes } from '../src/punch.mjs';
 import { runClaudeDriver } from '../src/review-video.mjs';
 
 /** Agents walk into folders that came from someone else: a zip with a draft, a shared project. */
@@ -26,6 +29,23 @@ test('a command run inside a foreign folder starts none of its programs', t => {
   const report = spawnSync(process.execPath, [bin, 'preflight'], { cwd: dir, env, encoding: 'utf8' });
   assert.match(report.stdout, /python/i, report.stderr);
   assert.equal(fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8') : '', '');
+});
+
+test('match and punch read the screen text away from the current folder, and take paths from it', t => {
+  const dir = foreignFolder(t), here = process.cwd();
+  const python = path.join(dir, 'python');
+  fs.writeFileSync(python, `#!/bin/sh\ncase "$2" in *version_info*) echo '{"v":[3,12,0],"x":"${python}"}'; exit 0;; esac\n`
+    + `echo "$PWD|$4|$6" >> "${dir}/calls"\nexit 1\n`, { mode: 0o755 });
+  const previous = process.env.CAPCUTCTL_PYTHON;
+  t.after(() => { process.chdir(here); if (previous == null) delete process.env.CAPCUTCTL_PYTHON; else process.env.CAPCUTCTL_PYTHON = previous; resetPythonCache(); });
+  process.env.CAPCUTCTL_PYTHON = python;
+  resetPythonCache();
+  process.chdir(dir);
+  assert.throws(() => loadBoxesAtTimes('a.mp4', [1], { cacheDir: 'cache' }), { code: 'MATCH_NO_OCR' });
+  assert.throws(() => loadOcrBoxes('a.mp4', 1, { cacheDir: '~/cache' }), { code: 'PUNCH_NO_OCR' });
+  const tools = fs.realpathSync(fileURLToPath(new URL('../tools', import.meta.url))), at = fs.realpathSync(dir);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n'),
+    [`${tools}|${at}/a.mp4|${at}/cache`, `${tools}|${at}/a.mp4|${os.homedir()}/cache`]);
 });
 
 test('the review next to a foreign video ignores the settings and servers of that folder', async t => {

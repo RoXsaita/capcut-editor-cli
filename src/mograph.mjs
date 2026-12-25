@@ -125,15 +125,18 @@ export function templateInput(params, { profile = loadProfile(), fps } = {}) {
   };
 }
 
+/**
+ * A browser window for one graphic, without a network. A page is this package's own files, and a
+ * picture address in someone's edit.json must not tell its owner that the file was opened, or from where.
+ */
+export function offlineContext(browser, { width, height }, scale = 1) {
+  return browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, offline: true });
+}
+
 /** Open a template page, wait for fonts, and return { page, meta, box } — shared by every entry point. */
 async function openTemplate(browser, template, params, { profile, fps, scale = 1 }) {
   const input = templateInput(params, { profile, fps });
-  // offline: a page is this package's own files. A picture address in someone's edit.json must not
-  // tell its owner that the file was opened, or from where.
-  const context = await browser.newContext({
-    viewport: { width: input.canvas.width, height: input.canvas.height },
-    deviceScaleFactor: scale, offline: true,
-  });
+  const context = await offlineContext(browser, input.canvas, scale);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

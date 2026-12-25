@@ -287,7 +287,7 @@ export function carryHistory(stage, liveDir) {
       const manifest = readJson(manifestFile);
       for (const item of manifest.files || []) {
         const source = managedFile(path.join(from, entry.name), item.relative);
-        const file = managedFile(temp, item.relative);
+        const file = path.join(temp, item.relative);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const bytes = isText(item.relative)
           ? Buffer.from(rewritePaths(fs.readFileSync(source, 'utf8'), stage, liveDir), 'utf8')

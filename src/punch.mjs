@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CapcutError, allSegments, resolveMediaPath } from './core.mjs';
+import { CapcutError, allSegments, expandHome, resolveMediaPath } from './core.mjs';
 import { maskVisibleRow, opScaleKeyframe, resolveClip } from './add.mjs';
 import { peakUpscale, UPSCALE_REFUSE } from './crispness.mjs';
 import { momentsFromSidecar } from './broll-lint.mjs';
@@ -427,7 +427,7 @@ export function loadOcrBoxes(media, t, { cacheDir } = {}) {
     'media, t, cache = sys.argv[2], float(sys.argv[3]), sys.argv[4] or None',
     'print(json.dumps(find.ocr_boxes(media, t, cache_dir=cache)))',
   ].join('; ');
-  const result = spawnSync(python.executable, ['-c', script, tools, path.resolve(media), String(t), cacheDir ? path.resolve(cacheDir) : ''], {
+  const result = spawnSync(python.executable, ['-c', script, tools, path.resolve(media), String(t), cacheDir ? path.resolve(expandHome(cacheDir)) : ''], {
     cwd: tools, encoding: 'utf8', timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
