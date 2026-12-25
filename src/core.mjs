@@ -479,6 +479,12 @@ export class CapcutError extends Error {
 }
 
 export const clone = value => JSON.parse(JSON.stringify(value));
+
+/** POSIX shell quoting for a command line we print for an agent to paste. */
+export function shq(value) {
+  const text = String(value);
+  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+}
 export const uuid = () => crypto.randomUUID().toUpperCase();
 /** A UUID derived from an op's seed, so both mirror documents mint the same one. */
 export const seededId = (seed, key) => {

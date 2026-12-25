@@ -30,6 +30,7 @@ import {
   repairProject,
   resolveProject,
   restoreProjectSnapshot,
+  shq,
   stableJson,
   syncMirrors
 } from './core.mjs';
@@ -646,12 +647,6 @@ function singleSegment(command, args) {
       + `Run ${command} once per clip.`, { code: 'MULTIPLE_SEGMENTS', exitCode: 2 });
   }
   return ids[0] ?? null;
-}
-
-/** POSIX shell quoting for a command line we print for an agent to paste. */
-export function shq(value) {
-  const text = String(value);
-  return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 }
 
 /**

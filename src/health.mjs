@@ -5,8 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { shq } from './cli.mjs';
-import { STAGE_OF, STAGE_RENAMED, activeStage, readJson } from './core.mjs';
+import { STAGE_OF, STAGE_RENAMED, activeStage, readJson, shq } from './core.mjs';
 import { processStart } from './export-guard.mjs';
 import { DAY, append, quietly, readLog, stateFile } from './run-log.mjs';
 import { stageRoot } from './stage.mjs';

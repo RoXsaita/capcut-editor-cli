@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { main, parseArgs, setOutput, shq } from '../src/cli.mjs';
+import { main, parseArgs, setOutput } from '../src/cli.mjs';
+import { shq } from '../src/core.mjs';
 import { buildLayoutSpec } from '../src/layouts.mjs';
 import { writeCliProject } from './helpers/cli-project.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
