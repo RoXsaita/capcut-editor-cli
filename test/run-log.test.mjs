@@ -357,7 +357,7 @@ test('the staged copy of a renamed project: the advice brings its edits back, an
 });
 
 test('--brief: no line when nothing needs action, else at most 5; a crash one time, the rest until it is done', async () => {
-  const b = box(), crash = n => ({ at: ago(3), cmd: 'add', kind: 'crash', msg: 'x is not iterable', where: `add.mjs:${n}` });
+  const b = box(), crash = n => ({ at: ago(3 + n / 24), cmd: 'add', kind: 'crash', msg: 'x is not iterable', where: `add.mjs:${n}` });      // 1 is the newest
   b.write({ at: ago(1), cmd: 'split', kind: 'usage', code: 'UNKNOWN_OPTION' }, { at: ago(1), cmd: 'gate', kind: 'verdict' });
   const quiet = await b.health({ started: () => null });
   assert.deepEqual(quiet.brief([{ name: 'OCR tooling', ok: false, blocking: false, detail: 'x' }]), [], 'failures that need no action, and an optional tool');

@@ -25,10 +25,12 @@ test('no unexpected CAPCUTCTL_* variable reaches the suite', () => {
   assert.equal(process.env.CAPCUTCTL_ASSUME_RUNNING, '1', 'every write must be tested as if CapCut were open');
 });
 
-test('--as-linux: every Node process takes this machine for the Linux one that CI uses', async () => {
+test('--as-linux: every Node process takes this machine for the one of CI: Linux, and so slow that no two looks at the clock are the same', async () => {
   const { linuxEnv } = await import('./run.mjs');
   const env = { ...process.env, ...linuxEnv(null) };
-  assert.equal(execFileSync(process.execPath, ['-p', 'process.platform'], { env, encoding: 'utf8' }).trim(), 'linux');
+  const code = 'const looks = Array.from({ length: 20 }, (_, i) => (i % 2 ? Date.now() : Number(new Date())));'
+    + 'console.log(process.platform, new Set(looks).size, Number(new Date(5)), new Date() instanceof Date)';
+  assert.equal(execFileSync(process.execPath, ['-e', code], { env, encoding: 'utf8' }).trim(), 'linux 20 5 true');
 });
 
 test('the runner keeps `--flag value` pairs together instead of running the value as a file', async () => {

@@ -23,6 +23,8 @@
  * The report is always TAP: Node 24 prints its own format otherwise, and the rule "no test may be
  * skipped" (ci.yml, scripts/check.sh) counts `# skipped N`. `--as-linux` sets process.platform to linux,
  * as on GitHub: code and tests that ask Node for the platform take the Linux way. Mac programs are still there.
+ * It also gives them the clock of a slow machine. A test that wrote four lines and took them for the lines of one
+ * moment passed here every time, passed on GitHub in its pull request, and failed there after the merge.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,9 +76,15 @@ export function testFiles(dir = HERE) {
     .map(name => path.join('test', name));
 }
 
-/** The environment on top of childEnv in which every Node process takes this Mac for a Linux machine. */
+/** Runs before any code of a test: this machine is Linux, and two looks at the clock are never in the same millisecond. */
+const LIKE_CI = `Object.defineProperty(process, 'platform', { value: 'linux' });
+const look = Date.now; let last;
+Date.now = () => { let now; do now = look(); while (now === last); return last = now; };
+globalThis.Date = new Proxy(Date, { construct: (Real, args, asked) => Reflect.construct(Real, args.length ? args : [Date.now()], asked) });`;
+
+/** The environment on top of childEnv in which every Node process takes this Mac for the machine of CI. */
 export function linuxEnv(browsers = browsersPath()) {
-  const env = { NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent('Object.defineProperty(process,"platform",{value:"linux"})')}` };
+  const env = { NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(LIKE_CI)}` };
   // Playwright then looks for its Linux browser: name the one that is here.
   const found = browsers && fs.readdirSync(browsers, { recursive: true }).find(file => /^chromium_headless_shell-\d+.*\/(chrome-)?headless[-_]shell$/.test(file));
   if (found && !process.env.CAPCUTCTL_CHROMIUM) env.CAPCUTCTL_CHROMIUM = path.join(browsers, found);
