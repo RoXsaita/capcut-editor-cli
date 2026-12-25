@@ -35,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from contextlib import suppress
 from dataclasses import dataclass
 from itertools import pairwise
@@ -2254,7 +2254,8 @@ class _PreviewFrameProvider:
         self.frames = {}
         self.source_sizes = {}
         self.batch_paths = set()
-        self.fallbacks = 0     # frames served by the slow per-frame grab() path
+        self.fallbacks = 0     # pictures served by the slow path: one ffmpeg each, in grab()
+        self.slow_files = set()
         for path, requests in _preview_requests(project_dir, tl, times).items():
             info = _probe_video_info(path)
             self.source_sizes[path] = _source_preview_dimensions(info, output_size)
@@ -2270,6 +2271,7 @@ class _PreviewFrameProvider:
             return _copy_sample(sample)
         size = self.source_sizes.get(path)
         self.fallbacks += 1
+        self.slow_files.add(os.path.basename(path))
         return grab(path, timeline_time, return_info=True, fps=self.tl.get("fps"), size=size)
 
 
@@ -2295,58 +2297,54 @@ def _render_simple_aroll_frame(t, segments, provider, output_size):
     return canvas, [(row["track_index"], segment_id, label, rect)], report, width, height
 
 
+def _encoder_failed(return_code, said):
+    """ffmpeg's own last words. A traceback with its command line says nothing."""
+    words = [line.strip() for line in said if line.strip()][-3:]
+    return FrameExtractionError(f"preview: ffmpeg failed (exit {return_code}): {' | '.join(words) or 'it gave no reason'}")
+
+
 def _run_progress_encoder(command, total_frames, fps, started, callback):
     """Run a filter-graph encoder while translating ffmpeg progress into preview progress."""
     process = _start_process(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     last = 0
+    said = deque(maxlen=20)
     heartbeat = time.monotonic()
     if _ACTIVE_PREVIEW is not None:
         _ACTIVE_PREVIEW.begin_frames()
+
+    def note(raw_line):
+        nonlocal last
+        line = raw_line.decode(errors="replace") if isinstance(raw_line, bytes) else raw_line
+        if not line.startswith(("out_time_us=", "out_time_ms=")):
+            if not re.match(r"\w+=", line):            # ffmpeg's report is NAME=value; the rest is a complaint
+                said.append(line)
+            return
+        try:
+            seconds = float(line.split("=", 1)[1]) / 1e6      # its legacy out_time_ms is also microseconds
+        except ValueError:                                      # "N/A" before the first frame
+            return
+        completed = min(total_frames, max(last, math.floor(seconds * float(fps) + 1e-6)))
+        if completed > last:
+            last = completed
+            _emit_preview_progress(callback, completed, total_frames, started)
+
     try:
-        while True:
+        while process.poll() is None:
             _check_preview_cancelled()
             _check_preview_budget(last, total_frames, started)
-            ready = []
-            if process.stderr is not None:
-                try:
-                    ready, _writeable, _exceptional = select.select([process.stderr], [], [], 0.5)
-                except (OSError, ValueError):
-                    ready = [process.stderr]
-            if ready:
-                raw_line = process.stderr.readline()
-                if raw_line:
-                    line = raw_line.decode(errors="replace") if isinstance(raw_line, bytes) else raw_line
-                    if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-                        try:
-                            value = float(line.split("=", 1)[1])
-                            seconds = value / 1e6  # ffmpeg's legacy out_time_ms is also microseconds
-                            completed = min(total_frames, max(last, math.floor(seconds * float(fps) + 1e-6)))
-                            if completed > last:
-                                last = completed
-                                _emit_preview_progress(callback, completed, total_frames, started)
-                        except (TypeError, ValueError):
-                            pass
+            try:
+                ready, _writeable, _exceptional = select.select([process.stderr], [], [], 0.5)
+            except (OSError, ValueError):
+                ready = [process.stderr]
+            if ready and (raw_line := process.stderr.readline()):
+                note(raw_line)
             now = time.monotonic()
             if now - heartbeat >= 1.0 and process.poll() is None:
                 _emit_preview_progress(callback, last, total_frames, started)
                 heartbeat = now
-            if process.poll() is not None:
-                break
-        if process.stderr is not None:
-            for raw_line in process.stderr:
-                line = raw_line.decode(errors="replace") if isinstance(raw_line, bytes) else raw_line
-                if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-                    try:
-                        value = float(line.split("=", 1)[1])
-                        seconds = value / 1e6
-                        completed = min(total_frames, max(last, math.floor(seconds * float(fps) + 1e-6)))
-                        if completed > last:
-                            last = completed
-                            _emit_preview_progress(callback, completed, total_frames, started)
-                    except (TypeError, ValueError):
-                        pass
-        if process.stderr is not None:
-            process.stderr.close()
+        for raw_line in process.stderr:
+            note(raw_line)
+        process.stderr.close()
         return_code = process.wait()
     except BaseException:
         _terminate_process(process)
@@ -2356,7 +2354,7 @@ def _run_progress_encoder(command, total_frames, fps, started, callback):
             _ACTIVE_PREVIEW.discard(process)
     _check_preview_cancelled()
     if return_code != 0:
-        raise subprocess.CalledProcessError(return_code, command)
+        raise _encoder_failed(return_code, said)
     _emit_preview_progress(callback, total_frames, total_frames, started)
 
 
@@ -2512,45 +2510,51 @@ def _encode_compositor_stream(project_dir, tl, times, output, fps, z, output_siz
     if audio:
         command += ["-c:a", "aac", "-shortest"]
     command += ["-movflags", "+faststart", output]
-    process = _start_process(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE)
     rendered_at_low_resolution = provider is not None and bool(provider.batch_paths)
-    if _ACTIVE_PREVIEW is not None:
-        _ACTIVE_PREVIEW.begin_frames()
-    try:
-        for index, timeline_time in enumerate(times, start=1):
-            _check_preview_cancelled()
-            _check_preview_budget(index - 1, len(times), started)
-            kwargs = {}
-            if allow_missing:
-                kwargs["allow_missing"] = True
-            if no_grade:
-                kwargs["no_grade"] = True
-            if rendered_at_low_resolution:
-                kwargs.update({"output_size": output_size, "frame_provider": provider})
-            image, _rows, _width, _height = render(project_dir, tl, timeline_time, z, **kwargs)
-            if image.size != output_size:
-                image = image.resize(output_size, Image.LANCZOS)
-            process.stdin.write(image.convert("RGB").tobytes())
-            _emit_preview_progress(callback, index, len(times), started)
-        if provider is not None and provider.fallbacks:
-            print(f"preview: {provider.fallbacks} of {len(times)} frames fell back to per-frame decoding "
-                  "(the slow path)", flush=True)
-        process.stdin.close()
-        stderr = process.stderr.read() if process.stderr is not None else b""
-        if process.stderr is not None:
-            process.stderr.close()
-        return_code = process.wait()
-    except BaseException:
-        _terminate_process(process)
-        raise
-    finally:
+    slow = 0
+    # ffmpeg's complaints go to a file: a pipe that nobody reads would fill up and stop both sides.
+    with tempfile.TemporaryFile() as log:
+        process = _start_process(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
         if _ACTIVE_PREVIEW is not None:
-            _ACTIVE_PREVIEW.discard(process)
-    _check_preview_cancelled()
-    if return_code != 0:
-        detail = stderr.decode(errors="replace") if isinstance(stderr, bytes) else str(stderr or "")
-        raise subprocess.CalledProcessError(return_code, command, stderr=detail)
+            _ACTIVE_PREVIEW.begin_frames()
+        try:
+            for index, timeline_time in enumerate(times, start=1):
+                _check_preview_cancelled()
+                _check_preview_budget(index - 1, len(times), started)
+                kwargs = {}
+                if allow_missing:
+                    kwargs["allow_missing"] = True
+                if no_grade:
+                    kwargs["no_grade"] = True
+                if rendered_at_low_resolution:
+                    kwargs.update({"output_size": output_size, "frame_provider": provider})
+                before = provider.fallbacks if provider is not None else 0
+                image, _rows, _width, _height = render(project_dir, tl, timeline_time, z, **kwargs)
+                slow += provider is not None and provider.fallbacks > before
+                if image.size != output_size:
+                    image = image.resize(output_size, Image.LANCZOS)
+                try:
+                    process.stdin.write(image.convert("RGB").tobytes())
+                except BrokenPipeError:      # ffmpeg ended first: what it said is the reason
+                    break
+                _emit_preview_progress(callback, index, len(times), started)
+            else:
+                if slow:
+                    print(f"preview: {slow} of {len(times)} frames were slow to draw: "
+                          f"{', '.join(sorted(provider.slow_files))} could not be read in one go", flush=True)
+            with suppress(BrokenPipeError):
+                process.stdin.close()
+            return_code = process.wait()
+        except BaseException:                # also the reader of our own output that went away (`| head`)
+            _terminate_process(process)
+            raise
+        finally:
+            if _ACTIVE_PREVIEW is not None:
+                _ACTIVE_PREVIEW.discard(process)
+        _check_preview_cancelled()
+        if return_code != 0:
+            log.seek(0)
+            raise _encoder_failed(return_code, log.read().decode(errors="replace").splitlines())
 
 
 def write_preview(proj, tl, out_path, fps=6, z="track", start=None, end=None,

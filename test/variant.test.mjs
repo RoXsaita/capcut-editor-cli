@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { applySpec, doctor, readJson, stableJson } from '../src/core.mjs';
 import { normalizeHook, readHook, runVariant } from '../src/variant.mjs';
 import { registerDraft, unregisterDraft } from '../src/create.mjs';
+import { runCaptions } from '../src/captions-run.mjs';
 import { resetProfileCache, userProfilePath } from '../src/profile.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
 
@@ -166,6 +167,25 @@ test('variant duplicates the project with the hook as its opening; body shifts, 
   const wait = () => { fs.mkdirSync(path.join(fx.root, 'Launch hook-b 3'), { recursive: true }); return CLOSED(); };
   const third = await runVariant(fx.project, { hook: readHook(fx.hooks, 'b'), words: fx.words, processProbe: wait, gate: false });
   assert.equal(third.name, 'Launch hook-b 4');
+});
+
+test('a word of a variant can be corrected in the caption file of the variant', async () => {
+  const fx = signedOff(), first = path.join(fx.temp, 'cues.json');
+  fs.writeFileSync(first, stableJson([['a', .2, .6, 'بنيت'], ['b', .7, 1.2, 'موقع'], ['c', 5, 5.4, 'أصرع']].map(([id, start, end, text]) => ({ id, start, end, text }))));
+  await runCaptions(fx.project, { cues: first, replace: true }, { processProbe: CLOSED });
+  const { project } = await runVariant(fx.project, { hook: readHook(fx.hooks, 'b'), words: fx.words, processProbe: CLOSED, gate: false });
+  const file = path.join(project, '.capcutctl', 'captions.json'), ofOriginal = path.join(fx.project, '.capcutctl', 'captions.json');
+  const original = fs.readFileSync(ofOriginal, 'utf8'), edit = fn => { const value = readJson(file); fn(value); fs.writeFileSync(file, stableJson(value)); };
+  const correct = () => runCaptions(project, { cues: file, replace: true }, { processProbe: CLOSED });
+  edit(({ cues }) => { cues[2].text = 'أسرع'; });
+  // The words of the old opening are in the file still, and no longer in the variant.
+  await assert.rejects(correct(), error => error.code === 'CAPTION_CLIP_GONE' && /"بنيت" \(a, 0\.2 s\), "موقع" \(b, 0\.7 s\)\./.test(error.message));
+  edit(({ cues }) => { cues.splice(0, 2); });
+  const { captions } = await correct();
+  assert.deepEqual([captions.text, captions.file], ['جربت أداة أسرع', file]);
+  const doc = timeline(project);
+  assert.deepEqual(doc.tracks.find(t => t.name === 'captions:suheil').segments.map(s => s.target_timerange.start), [100_000, 600_000, 6_500_000]);
+  assert.equal(fs.readFileSync(ofOriginal, 'utf8'), original);
 });
 
 test('variant --dry-run plans on the original and writes nothing; a shorter hook pulls the body in', async () => {

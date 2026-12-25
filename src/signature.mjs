@@ -467,6 +467,7 @@ export function opSignature(doc, op, context = {}) {
   // untagged legacy cues predate the attribution; only a pass that rewrites BOTH owners
   // (i.e. `wrap`) can safely claim them.
   if (writesLogos && writesEndcard) TAGS.push('sig:sfx');
+  if (op.clearLogos && !writesLogos) result.removedLogos = doc.tracks.flatMap(t => t.segments || []).filter(s => s.desc === 'sig:logo').length;
   const cleared = clearSignatureTags(doc, TAGS);
   // A clear-only pass writes nothing else: no parking, no renumbering of an untouched draft.
   if ((op.clearLogos || op.clearEndcard) && !writesLogos && !writesEndcard && !(op.zooms || []).length) {

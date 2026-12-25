@@ -123,7 +123,7 @@ test('a probe that cannot read the file yet keeps waiting; one that never reads 
   assert.equal(flaky.probed(), 3);
   const never = harness({ probes: () => new Error('Invalid data') });
   await assert.rejects(waitForStagedExport('/stage/x.mp4', 46, never.opts), error => {
-    assert.match(error.message, /^EXPORT_TIMEOUT: .*CapCut shows: CapCut, Link media\..*Export again\.$/);
+    assert.match(error.message, /^EXPORT_TIMEOUT: .* minutes \(Invalid data\)\. CapCut shows: CapCut, Link media\..*Export again\.$/);
     assert.equal(error.details.screen, '/looks/1.txt');
     return true;
   });

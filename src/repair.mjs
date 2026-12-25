@@ -35,6 +35,10 @@ const SNAPSHOT_FALLBACK_LIMIT = 20;
  */
 const FACE_PLATE_DESCS = new Set(['layout:seam-bar', 'layout:white-ring', 'layout:background-blur']);
 export const isLayoutPlateDesc = desc => FACE_PLATE_DESCS.has(String(desc || '')) || String(desc || '').startsWith('layout:screen-');
+/** The labels of the graphics that capcutctl lays on an edit: for the gate each one is something new to see. */
+export const GRAPHIC_LABEL = /^(mograph:(?!sfx:)|sig:logo|sig:endcard|motion:)/;
+/** Did capcutctl lay this clip: one of its graphics, or a plate, a mark, a cursor or a sound? */
+export const isOwnLabel = desc => GRAPHIC_LABEL.test(desc || '') || /^(cursor|layout|mograph|polish|sig):/.test(desc || '');
 const staleSubjectTag = (key, value) => key === 'desc' && String(value).startsWith('layout:') && !isLayoutPlateDesc(value);
 
 /** The capcutctl-owned fields of one document, keyed by material and segment id. */

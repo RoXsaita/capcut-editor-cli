@@ -12,7 +12,7 @@ An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the me
 | Exit | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | Done, but a check says no (`gate`, `build`, `export`, `doctor`, `preflight`, `review-video`): read its rows. Also any unexpected error. |
+| 1 | Done, but a check says no (`gate`, `build`, `export`, `doctor`, `preflight`, `review-video`): read its rows. Also a refusal or an unexpected error: then the reason is on stderr. |
 | 2 | Refused. The message says what to change. |
 | 3 | Not now: CapCut is open, or a preview would take too long. `export`: another export, a build of this project, a locked Mac, a screen recording, a CapCut somebody works in, or something over CapCut. The same call works later. |
 | 4 | Another command writes to this project (`LOCKED`): wait for it. |
@@ -26,7 +26,7 @@ An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the me
 | `close` | Quit CapCut and wait: writes are refused while it runs. | `capcutctl close` |
 | `contract` | The machine-readable command surface; --markdown renders the skill reference. | `capcutctl contract --markdown` |
 | `inspect` | Tracks, canvas and active timeline as JSON. | `capcutctl inspect --project NAME` |
-| `new` **T** | Create a project (clone of Preset 3, --blank, or --from a draft). | `capcutctl new --project NAME --blank --dry-run` |
+| `new` **T** | Create a project: a copy of your draft "Preset 3", else an empty timeline (--blank), or --from a draft. | `capcutctl new --project NAME --blank --dry-run` |
 | `preflight` | Will this machine work: deps, artwork, SFX palette, drafts folder. And what failed in the last 7 days. | `capcutctl preflight` |
 | `profile` init\|show\|where | The effective style profile, its layers (bundled → yours → --profile), and init for your own. | `capcutctl profile where` |
 | `projects` | List CapCut drafts. | `capcutctl projects --json` |

@@ -27,10 +27,10 @@ SCENE.define({
     const c = document.createElement('canvas').getContext('2d');
     for (const [key, size] of [['text', 180], ['then', 140]]) {
       c.font = K.font(700, size);
-      if (typeof p[key] !== 'string' || !p[key].trim() || p[key].length > 20
-        || c.measureText(p[key].trim()).width > K.safe.w - 140) {
-        throw new Error(`SCENE_PARAM: claude-brief ${key} needs a short readable phrase`);
-      }
+      const phrase = typeof p[key] === 'string' ? p[key].trim() : '';
+      const fits = Math.min(20, Math.floor(phrase.length * (K.safe.w - 140) / c.measureText(phrase).width));
+      if (!phrase) throw new Error(`SCENE_PARAM: claude-brief ${key} needs a short readable phrase`);
+      if (fits < phrase.length) throw new Error(`SCENE_PARAM: claude-brief ${key} is too wide: about ${fits} letters fit, this has ${phrase.length}`);
     }
     c.font = K.font(700, 140);
     const slabW = c.measureText(p.then.trim()).width + 100;
@@ -39,9 +39,6 @@ SCENE.define({
     const text = p.text.trim(), then = p.then.trim();
     c.font = K.font(700, 82);
     const overlayWidths = [text, then].map(value => Math.max(300, c.measureText(value).width + 64));
-    if (presentation === 'overlay' && overlayWidths.some(width => width > 820)) {
-      throw new Error('SCENE_PARAM: claude-brief overlay phrase is too wide; shorten the copy');
-    }
     return { text, then, slabW, transition, presentation, overlayWidths };
   },
   draw(ctx, t, p, s, K) {

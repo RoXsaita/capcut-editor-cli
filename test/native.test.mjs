@@ -101,7 +101,7 @@ test('EXPORT_TIMEOUT names the windows that CapCut shows, and keeps the whole lo
   let now = 0;
   await assert.rejects(waitForStagedExport('/stage/x.mp4', 3, { now: () => now, sleep: async ms => { now += ms; }, timeoutMs: 60_000, size: () => 5, probe: () => { throw new Error('not whole'); } }), error => {
     assert.equal(error.code, 'EXPORT_TIMEOUT');
-    assert.match(error.message, /after 1 minutes\. CapCut shows: CapCut, untitled window, Link media\. .*Export again\.$/);
+    assert.match(error.message, /after 1 minutes \(not whole\)\. CapCut shows: CapCut, untitled window, Link media\. .*Export again\.$/);
     assert.doesNotMatch(error.message, /take\.mp4|Take One/);
     assert.equal(fs.readFileSync(error.details.screen, 'utf8'), shown);
     assert.equal(fs.statSync(error.details.screen).mode & 0o777, 0o600);

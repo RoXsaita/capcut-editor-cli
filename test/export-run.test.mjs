@@ -97,6 +97,12 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
     film('film', 3); film('short', 2);
     const hole = fs.readFileSync(path.join(all, 'film.mp4'));
     fs.writeFileSync(path.join(all, 'cut.mp4'), hole.subarray(0, -10));
+    // Here the index comes last, as in CapCut's own films. FFmpeg writes its length as 0 until it is whole.
+    const last = path.join(all, 'last.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-i', path.join(all, 'film.mp4'), '-c', 'copy', last]);
+    const open = fs.readFileSync(last);
+    open.writeUInt32BE(0, open.lastIndexOf('moov') - 4);
+    fs.writeFileSync(path.join(all, 'open.mp4'), open.subarray(0, -10));
     fs.writeFileSync(path.join(all, 'hole.mp4'), hole.fill(0, Math.round(hole.length * 0.5), Math.round(hole.length * 0.7)));       // the length still reads as 3 s
   });
 
@@ -271,6 +277,12 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
     });
   }
 
+  it('EXPORT_DAMAGED also names what a blocking check found', async t => {
+    const m = mac(t, { film: 'hole' }), { code, err } = await m.export(...m.book(['sh', '-c', 'echo a private name >&2; exit 1'])).done;
+    assert.equal(code, 2, err);
+    assert.match(err, /^EXPORT_DAMAGED: [^]*failures: .*check-0.*a private name/);
+  });
+
   it('a good film passes when ffmpeg is told to write a report and cannot', async t => {
     const { code, err } = await mac(t, { more: { FFREPORT: `file=${path.join(all, 'none', 'report.log')}` } }).export().done;
     assert.equal(code, 0, err);
@@ -286,12 +298,15 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
   });
 
   it('a CapCut that ends in the middle of the rendering is known at once, and a file that appeared under the name stays', async t => {
-    // `cut`: ffprobe reads all of its length, but its last bytes are not there.
-    const crash = mac(t, { film: 'cut', render: `cp "$LAB/film.mp4" "$LAB/exports/$3.mp4"; kill "$(cat "$LAB/pid")"; ${ANSWER}` }), taken = mac(t, { render: `echo theirs > "$LAB/out/final.mp4"; ${RENDER}` });
-    const [a, b] = await Promise.all([crash.export().done, taken.export().done]);
-    assert.equal(a.code, 2);
-    assert.match(a.err, /^EXPORT_APP_CLOSED: .*Export again\./);
-    nothingLeft(crash, [/^capcutctl-unchecked-/]);
+    // ffprobe reads all of the length of `cut` and `open`, but their last bytes are not there.
+    const crash = film => mac(t, { film, render: `cp "$LAB/film.mp4" "$LAB/exports/$3.mp4"; kill "$(cat "$LAB/pid")"; ${ANSWER}` });
+    const crashed = ['cut', 'open'].map(crash), taken = mac(t, { render: `echo theirs > "$LAB/out/final.mp4"; ${RENDER}` });
+    const [b, ...ended] = await Promise.all([taken, ...crashed].map(m => m.export().done));
+    for (const [i, a] of ended.entries()) {
+      assert.equal(a.code, 2);
+      assert.match(a.err, /^EXPORT_APP_CLOSED: .*Export again\./);
+      nothingLeft(crashed[i], [/^capcutctl-unchecked-/]);
+    }
     assert.equal(b.code, 2);
     assert.match(b.err, /^EXPORT_PUBLISH_FAILED: .*--overwrite\. The film is kept at \S+\/capcutctl-unchecked-/);
     assert.equal(fs.readFileSync(taken.out, 'utf8'), 'theirs\n');

@@ -429,7 +429,7 @@ def extract_storyboard_frames(
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as retry_exc:
                     stderr = getattr(retry_exc, "stderr", "") or ""
                     raise RuntimeError(f"exact storyboard extraction failed after EOF recovery: {stderr[-500:]}") from retry_exc
-            if frame_path.exists() and frame_path.stat().st_size > 512:
+            if frame_path.exists() and frame_path.stat().st_size:
                 entry = {"timestamp": round(actual_timestamp, 3), "path": frame_path}
                 if abs(actual_timestamp - float(timestamp)) > 0.0005:
                     entry["requested_timestamp"] = round(float(timestamp), 3)
@@ -472,7 +472,7 @@ def extract_storyboard_frames(
     entries: list[dict] = []
     for idx, timestamp in enumerate(times, 1):
         frame_path = out_dir / f"frame-{idx:03d}.jpg"
-        if frame_path.exists() and frame_path.stat().st_size > 512:
+        if frame_path.exists() and frame_path.stat().st_size:
             entries.append({"timestamp": round(timestamp, 3), "path": frame_path})
     if not entries:
         raise RuntimeError("storyboard extraction produced no frames")

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { principalTrack } from './polish.mjs';
+import { faceClips, isNamedFace, talkingTrack } from './polish.mjs';
+import { isMusicSegment, isVoiceTrack } from './loudness.mjs';
 
 const S = us => us / 1e6;
 
@@ -8,8 +9,10 @@ function col(t, duration, width) {
   return Math.min(width - 1, Math.max(0, Math.floor(t / duration * width)));
 }
 
-function sfxChar(name) {
-  const n = name || '';
+function audioChar(track, segment, material) {
+  if (isVoiceTrack(track)) return 'v';
+  if (isMusicSegment(track, segment, material)) return '♪';
+  const n = material?.name || '';
   if (/Decision/i.test(n)) return 'D';
   if (/Woosh|woosh|swish/i.test(n)) return 'W';
   if (/Glitch/i.test(n)) return 'G';
@@ -20,16 +23,16 @@ function sfxChar(name) {
   return 's';
 }
 
-function videoChar(segment, material) {
+function videoChar(segment, material, isFace) {
   const desc = segment.desc || '';
   const file = path.basename(material?.path || '');
   if (desc.startsWith('sig:logo') || /logo/i.test(file) && material?.type === 'photo') return 'L';
   if (desc.startsWith('layout:seam') || /suheilai-rect/i.test(file)) return '─';
   if (/circle-1080/i.test(file)) return '○';
   if (desc.startsWith('sig:')) return 'L';
+  if (desc.startsWith('mograph:') || material?.capcutctl_mograph) return '░';
   if (material?.type && material.type !== 'video') return '□';
-  if (desc.startsWith('broll:') || /Screen_Recording|screen\.mp4|gameplay/i.test(file)) return '▓';
-  return '█';
+  return isFace(segment) ? '█' : '▓';
 }
 
 /**
@@ -51,8 +54,9 @@ export function renderTimeline(doc, { width = 64 } = {}) {
     for (let k = 0; k < label.length && c + k < W; k++) ruler[c + k] = label[k];
   }
 
-  let principalIndex = -1;
-  try { principalIndex = principalTrack(doc).index; } catch { /* no face track */ }
+  const talking = talkingTrack(doc);
+  const faces = new Set(talking ? [...faceClips(doc, talking, videos)].map(s => s.material_id) : []);
+  const isFace = s => faces.has(s.material_id) || isNamedFace(s, videos);
 
   const rows = [];
   for (const [i, track] of (doc.tracks || []).entries()) {
@@ -65,40 +69,38 @@ export function renderTimeline(doc, { width = 64 } = {}) {
       if (!tr) continue;
       const start = S(tr.start), end = start + S(tr.duration);
       const a = col(start, duration, W);
-      let b = col(end, duration, W);
-      if (b <= a) b = a + 1;
+      const b = Math.max(a + 1, duration > 0 ? Math.min(W, Math.floor(end / duration * W)) : 0);
       let ch = '·';
-      if (track.type === 'audio') ch = sfxChar(audios.get(s.material_id)?.name);
+      if (track.type === 'audio') ch = audioChar(track, s, audios.get(s.material_id));
       else if (track.type === 'text' || texts.has(s.material_id)) ch = 'T';
-      else ch = videoChar(s, videos.get(s.material_id));
-      for (let x = a; x < Math.min(b, W); x++) cells[x] = ch;
+      else ch = videoChar(s, videos.get(s.material_id), isFace);
+      for (let x = a; x < b; x++) cells[x] = ch;
       if ((s.extra_material_refs || []).some(id => trans.has(id))) marks[a] = '▼';
     }
-    const kind = track.type === 'audio' ? 'a' : track.type === 'text' ? 't' : 'v';
-    const role = track.name
-      || (i === principalIndex ? 'face' : kind === 'v' ? `t${i}` : `t${i}`);
     rows.push({
       index: i,
       name: track.name || '',
       type: track.type,
-      label: `${i}:${String(role).slice(0, 12)}`,
+      label: `${i}:${track.name || (i === talking?.index ? 'face' : track.type)}`,
       cells: cells.join(''),
       marks: marks.join(''),
       segments: n,
     });
   }
 
+  const side = Math.min(32, Math.max(15, ...rows.map(row => row.label.length)));
+  const line = (label, cells) => `${label.slice(0, side).padEnd(side)} ${cells}`;
   const header = [
     `${(doc.name || 'timeline')}  ${duration.toFixed(1)}s  ${W} cols`,
-    `· gap  █ face  ▓ b-roll  ─ seam  L logo  T text  □ plate`,
-    `sfx D decision  W woosh  G glitch  $ coin  P pop  C culin  k click  ▼ transition`,
+    `· gap  █ face  ▓ recording, b-roll  ░ graphic, scene  □ still  ─ seam  L logo  T text  ▼ transition`,
+    `v voice  ♪ music  sfx: D decision  W woosh  G glitch  $ coin  P pop  C culin  k click  s other`,
     '',
-    `${'track'.padEnd(15)} ${ruler.join('')}`,
+    line('track', ruler.join('')),
   ];
   const body = [];
   for (const row of rows) {
-    if (row.marks.trim()) body.push(`${''.padEnd(15)} ${row.marks}`);
-    body.push(`${row.label.padEnd(15)} ${row.cells}`);
+    if (row.marks.trim()) body.push(line('', row.marks));
+    body.push(line(row.label, row.cells));
   }
   return { duration, width: W, rows, text: [...header, ...body].join('\n') };
 }

@@ -3,7 +3,7 @@
   "purpose": "The parts of the Staging engine that capcutctl uses, with local fixes; the adapter lives outside this directory. No dashboard runtime dependency.",
   "files": {
     "align.py": "3a9a9916a773f7b2f104d09cb1f62dd2ea212b5178ebe55a64eab9585005c643",
-    "layout.py": "55895303b5d0adc0bcd8a9a2aa9b0f8acd1b97fa4dd1ef095346330d3cf2265d",
+    "layout.py": "ae51ad61356714be6209cdede94fc03ea58e1c4a4f47c629333843761c03671b",
     "apple_face_detect.swift": "af7041fe623ec032f51473969da1b716d8f9ca6803ac1f7fb3a94a8f44599a57",
     "subtitle_utils.py": "d3ac163032f3394336bb3696d6ad6edeb5f2c998cb54cbb952a3579abdeaf600",
     "__init__.py": "9a47fb712615e681a108a64543f2dca432b7366601c24b334c8c39ae6d6c56d4",

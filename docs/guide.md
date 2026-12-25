@@ -114,19 +114,15 @@ ending. Your image and identity are never bundled in the repository. See
 The older native `motion` recipes remain available but experimental; see
 [docs/native-motion.md](native-motion.md).
 
-## Editable word captions (experimental)
+## Word captions
 
 ```sh
-capcutctl captions --project "My Edit" --dry-run
-capcutctl captions --project "My Edit" --script script.txt
-capcutctl captions --project "My Edit" --cues captions.json
+capcutctl captions --project "My Edit"
 ```
 
-Uses the Staging word-cue engine and local Whisper, then writes ordinary editable
-text clips. No paid CapCut recognition and no burned-in caption media. Caption
-import needs no Python; generation needs a speech-recognition module (see SETUP.md).
-**Native visual parity and the complete Staging review loop are not yet certified.**
-See [setup, safety, tested behaviour, and remaining gates](native-captions.md).
+One caption for each spoken word, as normal text clips that you can edit in CapCut. A speech model on
+this computer listens to the edit; CapCut's paid captions are not used. See
+[word captions](native-captions.md) for a script, your own words, and how to correct one.
 
 ## A first safe edit
 

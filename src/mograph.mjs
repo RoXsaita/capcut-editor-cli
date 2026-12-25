@@ -216,8 +216,11 @@ export async function writeAtomic(file, produce) {
   return file;
 }
 
-/** ffmpeg fed PNG frames on stdin, with backpressure; `end()` resolves once the file is written. */
-export function pngPipeEncoder(args, out, code) {
+/**
+ * Give ffmpeg PNG frames (an async iterable) on stdin and wait until `out` is written. When the drawing breaks off, the
+ * input is closed as well: an ffmpeg that waits for more frames keeps the whole command alive.
+ */
+export async function encodeFrames(args, out, code, frames) {
   const child = spawn('ffmpeg', args, { stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', d => { stderr += d; });
@@ -226,26 +229,25 @@ export function pngPipeEncoder(args, out, code) {
     child.on('close', exit => (exit === 0 ? resolve() : reject(new CapcutError(
       `ffmpeg could not encode ${path.basename(out)}: ${stderr.trim().split('\n').pop()}`, { code, exitCode: 2 }))));
   });
-  done.catch(() => {});   // surfaced through write() or end(), never as an unhandled rejection
-  return {
-    // Racing `done` means an ffmpeg that dies mid-stream fails the write instead of hanging on 'drain'.
-    async write(buf) { if (!child.stdin.write(buf)) await Promise.race([new Promise(r => child.stdin.once('drain', r)), done]); },
-    end() { child.stdin.end(); return done; },
-  };
+  done.catch(() => {});             // told below, never as an unhandled rejection
+  child.stdin.on('error', () => {});   // a closed pipe: `done` says why ffmpeg ended
+  try {
+    for await (const frame of frames) {
+      // An ffmpeg that dies between two frames ends the wait too, not only a free buffer.
+      if (!child.stdin.write(frame)) await Promise.race([new Promise(r => child.stdin.once('drain', r)), done]);
+    }
+  } catch (error) {
+    child.stdin.end();
+    await done.catch(() => {});
+    throw error;
+  }
+  child.stdin.end();
+  await done;
 }
 
 async function encode(format, fps, out, frames) {
   requireBinary('ffmpeg');
-  return writeAtomic(out, async partial => {
-    const encoder = pngPipeEncoder(encoderArgs(format, fps, partial), out, 'MOGRAPH_ENCODE');
-    try {
-      for await (const frame of frames) await encoder.write(frame);
-    } catch (error) {
-      await encoder.end().catch(() => {});
-      throw error;
-    }
-    await encoder.end();
-  });
+  return writeAtomic(out, partial => encodeFrames(encoderArgs(format, fps, partial), out, 'MOGRAPH_ENCODE', frames));
 }
 
 /**

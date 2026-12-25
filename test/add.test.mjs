@@ -227,8 +227,40 @@ test('add refuses overlap on the named overlay rather than committing a warning'
   applySpec(f.project, { version: 1, operations: [addOp(f)] }, { forceRunning: true });
   assert.throws(
     () => applySpec(f.project, { version: 1, operations: [addOp(f, { at: 2, desc: 'overlap' })] }, { forceRunning: true }),
-    err => err.code === 'CLIP_OVERLAP' || /overlaps/.test(err.message)
+    err => err.code === 'CLIP_OVERLAP' && /clip\.add: 2-4s overlaps .* \(1-3s\) on track "broll"/.test(err.message)
   );
+});
+
+test('two clips whose times meet but for a rounding are neighbours, not an overlap', () => {
+  const f = fixture();
+  const run = (...operations) => applySpec(f.project, { version: 1, operations }, { forceRunning: true });
+  const clips = () => readJson(path.join(f.project, 'draft_info.json')).tracks.find(t => t.name === 'broll').segments;
+  const span = s => [s.target_timerange.start, s.target_timerange.duration, s.source_timerange.duration, s.speed];
+  run(addOp(f, { at: 1, duration: 2.066667, src: 0, srcDur: 4.133334, id: 'A' }),
+    addOp(f, { at: 5.066667, duration: 1, src: 0, id: 'C' }), addOp(f, { at: 3.066666, duration: 2.000002, src: 0, id: 'B' }));
+  assert.deepEqual(clips().map(s => [s.id, ...span(s)]), [
+    ['A', 1_000_000, 2_066_667, 4_133_334, 2], ['B', 3_066_667, 2_000_000, 2_000_000, 1], ['C', 5_066_667, 1_000_000, 1_000_000, 1]]);
+  assert.deepEqual(doctor(f.project).issues.filter(i => i.code === 'TRACK_OVERLAP'), []);
+  // A shifted clip keeps its length and moves on, or stays back, by the same sliver.
+  run({ op: 'clip.shift', selector: { id: 'C' }, by: 2 });
+  run({ op: 'clip.shift', selector: { id: 'B' }, by: 1.99999 });
+  assert.deepEqual(span(clips().find(s => s.id === 'B')), [5_066_657, 2_000_000, 2_000_000, 1]);
+  run({ op: 'clip.shift', selector: { id: 'C' }, by: -0.00002 });
+  assert.equal(clips().find(s => s.id === 'C').target_timerange.start, 7_066_657);
+  run({ op: 'clip.trim', selector: { id: 'B' }, src: [0, 2.00001], retime: true });
+  assert.equal(clips().find(s => s.id === 'B').target_timerange.duration, 2_000_000);
+  assert.throws(() => run({ op: 'clip.shift', selector: { id: 'C' }, by: -0.02 }), { code: 'CLIP_OVERLAP' }, 'more than half a frame');
+});
+
+test('a shifted clip never lies over a neighbour, not by a sliver either', () => {
+  const f = fixture();
+  const run = (...operations) => applySpec(f.project, { version: 1, operations }, { forceRunning: true });
+  // Free on the track: 0-1.99 s and 4-5.99 s. The clip is 2 s long.
+  run(addOp(f, { at: 1.99, duration: 2.01, src: 0, id: 'A' }), addOp(f, { at: 5.99, duration: 1, src: 0, id: 'C' }),
+    addOp(f, { at: 8, duration: 2, src: 0, id: 'B' }));
+  for (const by of [-4, -4.005, -4.01, -8]) {
+    assert.throws(() => run({ op: 'clip.shift', selector: { id: 'B' }, by }), { code: 'CLIP_OVERLAP' }, `by ${by}`);
+  }
 });
 
 test('numeric --track does not create a track', () => {

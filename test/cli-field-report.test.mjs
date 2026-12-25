@@ -448,3 +448,35 @@ test('cut forwards the profile CTA role patterns to aroll.py as one JSON env var
   assert.ok(patterns.every(value => typeof value === 'string'));
   assert.ok(patterns.some(value => new RegExp(value, 'i').test('follow for more')));
 });
+
+test('a write and a doctor print each kind of warning once, with how often; --json has every one', async t => {
+  const project = buildProject();
+  // Both clips use the same face file from outside the project: the same warning four times, twice for each document.
+  for (const dir of [project, path.join(project, 'Timelines', 'TIMELINE-ONE')]) {
+    const doc = JSON.parse(fs.readFileSync(path.join(dir, 'draft_info.json'), 'utf8'));
+    for (const segment of doc.tracks[1].segments) segment.source_timerange.duration -= 100_000;
+    for (const name of ['draft_info.json', 'draft_info.json.bak', 'template-2.tmp']) fs.writeFileSync(path.join(dir, name), JSON.stringify(doc));
+  }
+  let out = '';
+  t.after(setOutput(chunk => { out += chunk; return true; }));
+  t.after(() => { process.exitCode = undefined; });
+  const run = async (...args) => { out = ''; await main([...args, '--project', project]); return out; };
+  const speed = issues => issues.filter(item => item.code === 'SPEED_INVARIANT');
+
+  const spec = path.join(path.dirname(project), 'spec.json');
+  fs.writeFileSync(spec, JSON.stringify({ version: 1, operations: [{ op: 'segment.patch', selector: { id: 'A' }, set: { volume: 0.5 } }] }));
+  const written = JSON.parse(await run('apply', '--spec', spec, '--force-running'));
+  assert.equal(written.committed, true);
+  assert.deepEqual(speed(written.validation).map(item => [item.count, item.message.slice(0, 2)]), [[4, 'A:']]);
+  assert.deepEqual(speed(written.postDoctor.issues), [], 'what the write said before it is not said again');
+  assert.ok(written.postDoctor.warnings >= 4);
+
+  const whole = JSON.parse(await run('apply', '--spec', spec, '--force-running', '--dry-run', '--json'));
+  assert.deepEqual([speed(whole.validation).length, whole.validation.some(item => 'count' in item)], [4, false]);
+  fs.writeFileSync(spec, fs.readFileSync(spec, 'utf8').replace('0.5', '0.6'));
+  const { postDoctor } = JSON.parse(await run('apply', '--spec', spec, '--force-running', '--json'));
+  assert.deepEqual([speed(postDoctor.issues).length, postDoctor.project, postDoctor.documents.length], [4, project, 2]);
+
+  assert.match(await run('doctor'), /^WARN {2}SPEED_INVARIANT: A: .* \(and 3 more of this kind: --json\)$/m);
+  assert.equal(speed(JSON.parse(await run('doctor', '--json')).issues).length, 4);
+});

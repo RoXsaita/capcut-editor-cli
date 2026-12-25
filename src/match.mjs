@@ -631,7 +631,7 @@ function assertNoScreenOverlap(operations) {
     const ordered = [...ops].sort((a, b) => Number(a.at) - Number(b.at));
     for (let i = 1; i < ordered.length; i++) {
       const prev = ordered[i - 1], cur = ordered[i];
-      if (Number(prev.at) + Number(prev.duration) > Number(cur.at) + 1e-6) {
+      if (Number(prev.at) + Number(prev.duration) > Number(cur.at) + 0.008) {     // half a frame at 60 a second
         throw new CapcutError(
           `match: ${prev.desc || 'a shot'} (${prev.at}s for ${prev.duration}s) overlaps ${cur.desc || 'the next shot'} `
           + `(${cur.at}s) on track ${track}. Shorten or drop one in shots.json, then match --apply --shots.`,

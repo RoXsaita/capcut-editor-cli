@@ -116,7 +116,7 @@ function fixture({ missingMedia = false, drift = true } = {}) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'draft_info.json'), stableJson(value));
     fs.writeFileSync(path.join(dir, 'draft_info.json.bak'), stableJson(drift ? { ...value, name: 'drifted' } : value));
-    fs.writeFileSync(path.join(dir, 'template-2.tmp'), stableJson(value));
+    fs.writeFileSync(path.join(dir, 'template-2.tmp'), stableJson(drift ? { ...value, name: 'drifted' } : value));
   };
   writeGroup(project, doc);
   writeGroup(timelineDir, timelineDoc);
@@ -130,12 +130,29 @@ test('doctor detects mirror drift and missing media', () => {
   const good = fixture();
   const goodReport = doctor(good.project);
   assert.equal(goodReport.errors, 0);
-  assert.ok(goodReport.issues.some(item => item.code === 'MIRROR_DRIFT'));
+  assert.deepEqual(goodReport.issues.filter(item => item.code === 'MIRROR_DRIFT').map(item => path.basename(item.file)),
+    ['template-2.tmp', 'template-2.tmp'], 'in .bak CapCut keeps the save before the last one: that one always differs');
 
   const bad = fixture({ missingMedia: true });
   const badReport = doctor(bad.project);
   assert.ok(badReport.errors >= 2);
   assert.ok(badReport.issues.some(item => item.code === 'MISSING_MEDIA'));
+});
+
+test('a clip may be up to one frame shorter or longer than its source says, as CapCut leaves it', () => {
+  const named = (off, fps) => {
+    const fx = fixture({ drift: false });
+    for (const dir of [fx.project, fx.timelineDir]) {
+      const doc = readJson(path.join(dir, 'draft_info.json'));
+      doc.fps = fps;
+      doc.tracks[0].segments[0].source_timerange.duration -= off;
+      for (const name of ['draft_info.json', 'draft_info.json.bak', 'template-2.tmp']) fs.writeFileSync(path.join(dir, name), stableJson(doc));
+    }
+    return doctor(fx.project).issues.some(item => item.code === 'SPEED_INVARIANT');
+  };
+  assert.equal(named(33_333, 30), false);
+  assert.equal(named(40_000, 30), true);
+  assert.equal(named(33_333, 60), true, 'a frame at 60 fps is half as long');
 });
 
 test('identical CapCut material duplicates warn while conflicting duplicates fail', () => {

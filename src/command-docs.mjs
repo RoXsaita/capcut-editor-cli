@@ -29,7 +29,7 @@ const doc = (group, summary, example, transactional = false) => Object.freeze({ 
 export const COMMAND_DOCS = Object.freeze({
   preflight: doc('start', 'Will this machine work: deps, artwork, SFX palette, drafts folder. And what failed in the last 7 days.', 'capcutctl preflight'),
   projects: doc('start', 'List CapCut drafts.', 'capcutctl projects --json'),
-  new: doc('start', 'Create a project (clone of Preset 3, --blank, or --from a draft).', 'capcutctl new --project NAME --blank --dry-run', true),
+  new: doc('start', 'Create a project: a copy of your draft "Preset 3", else an empty timeline (--blank), or --from a draft.', 'capcutctl new --project NAME --blank --dry-run', true),
   inspect: doc('start', 'Tracks, canvas and active timeline as JSON.', 'capcutctl inspect --project NAME'),
   scenes: doc('start', 'Every clip: time, track, desc, media, source; --transcript adds what is said.', 'capcutctl scenes --project NAME --transcript'),
   timeline: doc('start', 'ASCII stacked timeline.', 'capcutctl timeline --project NAME'),
@@ -139,7 +139,7 @@ export function renderReference(contract) {
     '| Exit | Meaning |',
     '|---|---|',
     '| 0 | Done. |',
-    '| 1 | Done, but a check says no (`gate`, `build`, `export`, `doctor`, `preflight`, `review-video`): read its rows. Also any unexpected error. |',
+    '| 1 | Done, but a check says no (`gate`, `build`, `export`, `doctor`, `preflight`, `review-video`): read its rows. Also a refusal or an unexpected error: then the reason is on stderr. |',
     '| 2 | Refused. The message says what to change. |',
     '| 3 | Not now: CapCut is open, or a preview would take too long. `export`: another export, a build of this project, a locked Mac, a screen recording, a CapCut somebody works in, or something over CapCut. The same call works later. |',
     '| 4 | Another command writes to this project (`LOCKED`): wait for it. |',

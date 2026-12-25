@@ -128,6 +128,237 @@ test('CLI accepts its own generated report as a cue import', async () => {
   finally {restore();fs.rmSync(dir,{recursive:true,force:true});}
 });
 
+test('a caption write prints the text and keeps the cues in a file, where a word can be corrected', async () => {
+  const project = buildProject(), dir = path.dirname(project), input = path.join(dir, 'cues.json');
+  fs.writeFileSync(input, JSON.stringify({ version: 1, cues }));
+  let out = ''; const restore = setOutput(v => { out += v; return true; });
+  const run = async (...args) => { out = ''; await main(['captions', '--project', project, '--force-running', ...args]); return JSON.parse(out); };
+  try {
+    const { captions, bundle } = await run('--cues', input);
+    assert.deepEqual([captions.count, captions.text, bundle.cues], [2, 'خليت الـ CV', undefined]);
+    assert.match(captions.toCorrectAWord, /^change its "text" under "cues" in that file, then: capcutctl captions --replace --cues .+ --project /);
+    fs.writeFileSync(captions.file, fs.readFileSync(captions.file, 'utf8').replace('خليت', 'خلّصت'));
+    assert.equal((await run('--replace', '--cues', captions.file)).captions.text, 'خلّصت الـ CV');
+    const doc = loadProject(project).groups[0].doc;
+    assert.match(JSON.stringify(doc.materials.texts.find(m => m.id === captionTrack(doc).segments[0].material_id).content), /خل/);
+  } finally { restore(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+/** A project with four words, its caption file, and what a person can do with both. */
+async function corrected(fn, args = []) {
+  const project = buildProject(), dir = path.dirname(project), input = path.join(dir, 'cues.json');
+  fs.writeFileSync(input, JSON.stringify({ version: 1, warnings: ['the typo pass failed'],
+    cues: [['w1', .5, .9, 'one'], ['w2', 1.2, 1.5, '50%'], ['w3', 1.6, 2, 'three'], ['w4', 2, 2.4, 'four']]
+      .map(([id, start, end, text]) => ({ id, start, end, text, words: [{ text, start, end }] })) }));
+  let out = ''; const restore = setOutput(v => { out += v; return true; });
+  const run = async (command, ...rest) => { out = ''; await main([command, '--project', project, '--force-running', ...rest]); return JSON.parse(out); };
+  try {
+    const { file } = (await run('captions', '--cues', input, ...args)).captions;
+    await fn({ project, file, run,
+      inFile: edit => { const value = JSON.parse(fs.readFileSync(file, 'utf8')); edit(value); fs.writeFileSync(file, JSON.stringify(value)); },
+      inCapcut: edit => { for (const { doc, mirrors } of loadProject(project).groups) { edit(doc, doc.tracks.at(-1).segments); for (const mirror of mirrors) fs.writeFileSync(mirror, JSON.stringify(doc)); } },
+      correct: () => run('captions', '--replace', '--cues', file),
+      words: () => { const { doc } = loadProject(project).groups[0], texts = new Map(doc.materials.texts.map(m => [m.id, JSON.parse(m.content).text]));
+        return doc.tracks.filter(t => t.type === 'text').flatMap(t => t.segments).map(({ material_id, target_timerange: { start, duration }, clip }) =>
+          [texts.get(material_id), start / 1e6, (start + duration) / 1e6, Math.round(50 + 50 * clip.transform.y)]); },
+    });
+  } finally { restore(); fs.rmSync(dir, { recursive: true, force: true }); }
+}
+const wordsOf = (doc, segment) => doc.materials.texts.find(m => m.id === segment.material_id);
+
+test('a corrected word goes where its caption is now, in the language and on the track of the first run', () => corrected(async ({ project, run, inFile, inCapcut, correct, words }) => {
+  await run('ripple', '--from', '0', '--to', '0.4');
+  inCapcut((doc, clips) => { clips[2].clip.transform.y = .3; clips[3].target_timerange.duration = 6e5; });
+  inFile(({ cues }) => { cues[0].text = 'won'; });
+  assert.equal((await correct()).warnings, undefined, 'a warning belongs to the run that gave it');
+  assert.deepEqual(words(), [['won', .1, .5, 27], ['50%', .8, 1.1, 27], ['three', 1.2, 1.599, 65], ['four', 1.6, 2.2, 27]]);
+  assert.equal(loadProject(project).groups[0].doc.tracks.at(-1).name, 'captions:hook');
+  // A time and a place that are changed in the file count too, from where the word is now.
+  inFile(({ cues }) => { assert.equal(cues[3].words, undefined, 'the times of the first run are old'); Object.assign(cues[3], { start: 1.75, position: 40 }); });
+  await correct();
+  assert.deepEqual(words().slice(2), [['three', 1.2, 1.599, 65], ['four', 1.75, 2.2, 40]]);
+}, ['--lang', 'en', '--name', 'hook']));
+
+test('words that are joined or divided in the file, and words that are changed or added in CapCut, all stay', () => corrected(async ({ run, inFile, inCapcut, correct, words }) => {
+  await run('ripple', '--from', '1', '--to', '1.1');   // between the two words that get joined
+  inCapcut((doc, clips) => {
+    wordsOf(doc, clips[2]).content = wordsOf(doc, clips[2]).content.replace('three', 'tree');
+    const added = structuredClone(clips[3]), text = structuredClone(wordsOf(doc, clips[3]));
+    Object.assign(added, { id: 'BY-HAND', material_id: 'BY-HAND-TEXT', target_timerange: { start: 3e6, duration: 4e5 } });
+    Object.assign(text, { id: 'BY-HAND-TEXT', content: text.content.replace('four', 'five') });
+    clips.push(added); doc.materials.texts.push(text);
+  });
+  inFile(value => {
+    const [one, two, three, four] = value.cues;
+    value.cues = [{ ...one, text: 'one two', end: two.end }, three, { ...four, text: 'fo', end: 2.2 }, { id: 'new', start: 2.2, end: four.end, text: 'ur' }];
+  });
+  await correct();
+  const after = [['one two', .5, 1.4, 27], ['tree', 1.5, 1.899, 27], ['fo', 1.9, 2.099, 27], ['ur', 2.1, 2.3, 27], ['five', 3, 3.4, 27]];
+  assert.deepEqual(words(), after);
+  await correct();
+  assert.deepEqual(words(), after, 'the file knows them all now');
+}));
+
+test('a corrected word goes where its caption is after the wait for an export, not where it was before', () => corrected(async ({ project, file, words }) => {
+  let looks = 0;
+  const processProbe = () => {
+    if (!looks++) applySpec(project, { version: 1, operations: [{ op: 'timeline.ripple', from: 0, to: .4 }] }, { forceRunning: true });
+    return { running: false, verified: true, pids: [] };
+  };
+  await runCaptions(project, { cues: file, replace: true }, { processProbe });
+  assert.deepEqual(words().map(w => w[1]), [.1, .8, 1.2, 1.6]);
+}));
+
+/** Refused before a write: the draft and the file stay as they are. */
+async function refused(L, code, message) {
+  const both = () => [fs.readFileSync(path.join(L.project, 'draft_info.json'), 'utf8'), fs.readFileSync(L.file, 'utf8')], before = both();
+  await assert.rejects(L.correct(), error => { assert.deepEqual([error.code, error.exitCode], [code, 2], error.message); assert.match(error.message, message); return true; });
+  assert.deepEqual(both(), before);
+}
+
+test('a word whose caption is gone is refused before a write, with the way out', () => corrected(async L => {
+  const { project, inFile, inCapcut, correct, words } = L;
+  inCapcut((doc, clips) => { clips.splice(1, 1); });
+  inFile(({ cues }) => { cues[0].text = 'won'; });
+  await refused(L, 'CAPTION_CLIP_GONE', /: 1 of 4 words .* "50%" \(w2, 1\.2 s\)\. .*Delete them from "cues"/);
+  inFile(({ cues }) => { cues.splice(1, 1); });
+  await correct();
+  assert.deepEqual(words().map(w => w[0]), ['won', 'three', 'four']);
+
+  // Written again by something else: the same words are found by their text, another word is not.
+  const again = text => applySpec(project, { version: 1, operations: [operation({ replace: true, language: 'ar',
+    cues: [text, 'three', 'four'].map((word, i) => ({ id: i, start: 3 + i, end: 3.5 + i, text: word })) })] }, { forceRunning: true });
+  again('won');
+  await correct();
+  assert.deepEqual(words().map(w => w[1]), [3, 4, 5]);
+  again('one');
+  await refused(L, 'CAPTION_CLIP_GONE', /"won" \(w1, 3 s\)/);
+
+  inCapcut((doc, clips) => { clips.length = 0; });
+  await refused(L, 'CAPTION_CLIP_GONE', /no caption on the timeline any more\. .*without --cues/);
+}));
+
+test('after `restore` a corrected word goes where its caption is now, as the refusal says', () => corrected(async L => {
+  const { project, run, inFile, correct, words } = L;
+  const { snapshot } = await run('ripple', '--from', '0', '--to', '0.4');
+  inFile(({ cues }) => { cues[2].text = 'tree'; });
+  await correct();
+  await main(['restore', '--project', project, '--snapshot', snapshot, '--force-running']);
+  inFile(({ cues }) => { cues[3].text = 'for'; });
+  await refused(L, 'CAPTION_CLIP_GONE', /^(?!.*"written").*"tree" \(w3, 1\.2 s\)/);
+  inFile(value => { value.cues = value.cues.filter(c => c.text !== 'tree'); });
+  await correct();
+  assert.deepEqual(words().map(w => w.slice(0, 2)), [['one', .5], ['50%', 1.2], ['three', 1.6], ['for', 2]]);
+  inFile(({ cues }) => { cues[2].text = 'tree'; });
+  await correct();
+  assert.deepEqual(words()[2], ['tree', 1.6, 1.999, 27]);
+}, ['--lang', 'en']));
+
+test('of two captions with the same text the wrong one is never corrected', () => corrected(async L => {
+  const { project, inFile, correct, words } = L;
+  inFile(({ cues }) => { cues[2].text = cues[3].text = 'no'; });
+  await correct();
+  inFile(({ cues }) => { cues.splice(2, 1); });
+  const { snapshot } = await correct();
+  await main(['restore', '--project', project, '--snapshot', snapshot, '--force-running']);
+  for (const change of [{ text: 'yes' }, { position: 40 }, { start: 2.1 }, { end: 2.2 }]) {
+    let was;
+    inFile(({ cues }) => { was = { ...cues[2] }; Object.assign(cues[2], change); });
+    await refused(L, 'CAPTION_CLIP_GONE', /: 1 of 3 words .*"(yes|no)" \(w4, 2(\.1)? s\)/);
+    inFile(({ cues }) => { cues[2] = was; });
+  }
+  // With nothing changed on that word both stay as they are, and another word can be corrected.
+  inFile(({ cues }) => { cues[0].text = 'won'; });
+  await correct();
+  assert.deepEqual(words().map(w => w.slice(0, 2)), [['won', .5], ['50%', 1.2], ['no', 1.6], ['no', 2]]);
+
+  // The other way round: two in the file, and one on the timeline.
+  applySpec(project, { version: 1, operations: [operation({ replace: true, language: 'en',
+    cues: ['won', '50%', 'no'].map((text, id) => ({ id, start: 3 + id, end: 3.5 + id, text })) })] }, { forceRunning: true });
+  inFile(({ cues }) => { cues[3].text = 'yes'; });
+  await refused(L, 'CAPTION_CLIP_GONE', /: 1 of 4 words .*"yes"/);
+}, ['--lang', 'en']));
+
+test('a word that was split is corrected as a whole, and a caption that somebody made beside a word stays', () => corrected(async ({ run, file, inFile, inCapcut, correct, words }) => {
+  await run('split', '--segments', JSON.parse(fs.readFileSync(file, 'utf8')).written.clips[2].clip, '--at', '1.8');
+  assert.deepEqual(words().slice(2, 4), [['three', 1.6, 1.8, 27], ['three', 1.8, 1.999, 27]]);
+  inCapcut((doc, clips) => {
+    const [one, half, , , four] = clips, add = (id, clip, start, duration, content) => {
+      const text = { ...structuredClone(wordsOf(doc, clip)), id: `${id}-TEXT` };
+      if (content) text.content = text.content.replace(...content);
+      doc.materials.texts.push(text);
+      clips.push({ ...structuredClone(clip), id, material_id: text.id, target_timerange: { start, duration } });
+      return clips.at(-1);
+    };
+    // The part of "50%" that is new comes first.
+    add('FIRST-PART', half, 1.2e6, 1e5);
+    half.target_timerange = { start: 1.3e6, duration: 2e5 };
+    // Not the rest of a word: another text beside a shorter "one", and the same text at another time.
+    one.target_timerange.duration = 2e5;
+    add('OTHER', one, .7e6, 2e5, ['one', 'uno']);
+    four.target_timerange.duration = 2e5;
+    add('LATER', four, 2.4e6, 3e5);
+    clips.sort((a, b) => a.target_timerange.start - b.target_timerange.start);
+  });
+  inFile(({ cues }) => { ['won', 'half', 'tree', 'for'].forEach((text, i) => { cues[i].text = text; }); });
+  await correct();
+  assert.deepEqual(words(), [['won', .5, .699, 27], ['uno', .7, .9, 27], ['half', 1.2, 1.5, 27], ['tree', 1.6, 1.999, 27],
+    ['for', 2, 2.2, 27], ['four', 2.4, 2.7, 27]]);
+  // A copy right after a word that has its full length is a caption of its own too.
+  inCapcut((doc, clips) => { clips.push({ ...structuredClone(clips.at(-1)), id: 'COPY', target_timerange: { start: 2.7e6, duration: 3e5 } }); });
+  inFile(({ cues }) => { cues.at(-1).text = 'last'; });
+  await correct();
+  assert.deepEqual(words().slice(-2), [['last', 2.4, 2.699, 27], ['four', 2.7, 3, 27]]);
+}, ['--lang', 'en']));
+
+test('a text of three words or outside the places of a caption is named with its time, and safe on a text track of its own', () => corrected(async L => {
+  const { inFile, inCapcut, correct, words } = L;
+  inFile(({ cues }) => { cues[0].text = 'won'; });
+  inCapcut((doc, clips) => {
+    const add = (id, start, from, to, y) => {
+      const text = structuredClone(wordsOf(doc, clips[3]));
+      Object.assign(text, { id: `${id}-TEXT`, content: text.content.replace(from, to) });
+      doc.materials.texts.push(text);
+      const copy = structuredClone(clips[3]);
+      copy.clip.transform.y = y;
+      clips.push(Object.assign(copy, { id, material_id: text.id, target_timerange: { start, duration: 5e5 } }));
+    };
+    add('LINE', 5e6, 'four', 'Follow for more', -.46);
+    add('HIGH', 6e6, 'four', 'wow', .8);
+  });
+  await refused(L, 'CAPTION_CLIP_OTHER', /not from the file: "Follow for more" at 5 s, "wow" at 6 s\. .*text track of its own/);
+  inCapcut((doc, clips) => { doc.tracks.unshift({ ...structuredClone(doc.tracks.at(-1)), id: 'OWN', name: '', segments: clips.splice(4, 2) }); });
+  await correct();
+  assert.deepEqual(words().map(w => w.slice(0, 2)), [['Follow for more', 5], ['wow', 6], ['won', .5], ['٥٠٪', 1.2], ['three', 1.6], ['four', 2]]);
+}));
+
+test('the words of another caption layer do not go into the file', () => corrected(async ({ inFile, inCapcut, correct, words }) => {
+  inCapcut((doc, clips) => { doc.tracks.unshift({ ...structuredClone(doc.tracks.at(-1)), id: 'SRT', name: 'captions', segments: [{ ...structuredClone(clips[0]), id: 'OTHER', target_timerange: { start: 3e6, duration: 4e5 } }] }); });
+  inFile(({ cues }) => { cues[0].text = 'won'; });
+  await correct();
+  assert.deepEqual(words().map(w => w[0]), ['won', '٥٠٪', 'three', 'four']);
+}));
+
+test('a file whose list of clips is damaged is refused, and an empty one is filled from the timeline', () => corrected(async L => {
+  const { file, run, inFile, correct, words } = L;
+  await run('ripple', '--from', '0', '--to', '0.4');
+  for (const clips of [null, 'abc', [], [null], [{ clip: 'x' }]]) {
+    inFile(value => { value.written.clips = clips; value.cues[0].text = 'won'; });
+    await refused(L, 'CAPTION_INPUT', /"written" in the file is damaged.*"cues" empty/);
+  }
+  inFile(value => { value.cues = []; });
+  await correct();
+  // A time that is no number is not counted with: the check of the cues names it.
+  for (const cue of [null, { id: 'x', start: '3', end: '4', text: 'x' }]) {
+    inFile(({ cues }) => { cues.push(cue); });
+    await assert.rejects(correct(), { code: 'CAPTION_TIMING' });
+    inFile(({ cues }) => { cues.pop(); });
+  }
+  const now = [['one', .1], ['50%', .8], ['three', 1.2], ['four', 1.6]];
+  assert.deepEqual(words().map(w => w.slice(0, 2)), now);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).cues.map(c => [c.text, c.start]), now);
+}, ['--lang', 'en']));
+
 test('CLI generation dry-run needs no ASR or source reads and writes nothing', async () => {
   const project=buildProject();let output='';const restore=setOutput(v=>{output+=v;return true;});
   try {await main(['captions','--project',project,'--dry-run']);assert.equal(JSON.parse(output).planOnly,true);

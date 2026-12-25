@@ -1,7 +1,10 @@
 """Standalone adapter contract."""
 import hashlib
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -45,6 +48,16 @@ class CaptionGenerationTests(unittest.TestCase):
         b = self.build(positioner=positioner)
         self.assertEqual([c['position'] for c in b['cues']], [50,50,50])
         self.assertEqual(b['placement']['backend'], 'apple-vision')
+
+    @unittest.skipUnless(shutil.which('ffmpeg'), 'needs ffmpeg')
+    def test_a_black_shot_is_a_frame_like_any_other(self):
+        """A plain picture is a file of under 512 bytes. It was dropped, and captions refused the video."""
+        from caption_engine.layout import extract_storyboard_frames
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / 'black.mp4'
+            subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=640x360:r=30:d=1', str(video)], check=True)
+            for exact in (True, False):
+                self.assertEqual(len(extract_storyboard_frames(video, [0.1, 0.5, 0.8], Path(tmp) / str(exact), exact=exact)), 3)
 
     def test_no_weak_asr_silently_accepted(self):
         from caption_generate import prepare_captions

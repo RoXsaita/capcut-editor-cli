@@ -317,9 +317,10 @@ Usage:
   capcutctl captions            --project NAME_OR_PATH [--cues FILE.json] [--script FILE.txt]
                                 [--track NAME|N] [--name ID] [--lang ar] [--replace] [--restyle]
                                 [--reposition] [--clamp] [--dry-run]
-                                generate Staging-style word cues from edited narration; insert editable text layers
+                                one editable text clip for each spoken word, heard in the edited voice
                                 --cues imports existing timeline-time cues; --dry-run without cues prints a plan
-                                no paid caption service; native visual parity remains experimental
+                                the report has the text to read and the file where you correct a word; with that
+                                file each word stays at the time and the place that it has on the timeline now
                                 --restyle puts every existing caption word in the one house style (Changa
                                 ExtraBold, size 28, white, black stroke); text, timing and position are kept
                                 --replace swaps every existing caption layer (captions:*, SRT, CapCut
@@ -367,6 +368,7 @@ Usage:
                         seams, music aligned to the graphics, loudness, duck, then the gate.
                         Graphics anchor to SOURCE words, so a recut rebuilds exactly; an
                         unchanged plan on an unchanged cut is a no-op. Exit 1 when the gate fails.
+                        Prints one line per stage, then the gate; --json has the whole record.
                         Replaced graphics, pops and seam cues keep their hand-set volume and fade.
                         Loudness holds the mix true peak at or under profile sound.peak by
                         lowering levels (never raising music); stages.peakLimit lists the changes.
@@ -495,10 +497,10 @@ Layouts are exact, measured geometry (presets/layouts.json) — not judgement:
   background    deletes any blurred face copy and puts the clear room plate under every circle scene
   screen        a centred rl2 window recording inside the indigo frame (layout screen)
 
-New projects clone "Preset 3" by default: leftover preset clips are parked 30s after
+New projects copy your draft "Preset 3" when you have one: its clips are parked 30s after
 the talking head (a parts bin — do not delete them). Follow/CTA is written on the
-talking head, never on that leftover. Use --blank for an empty timeline — it needs no
-local draft, so it works on a machine that has never made one.
+talking head, never on that leftover. Without that draft, or with --blank, a project
+starts from an empty timeline.
 
 The origin contract — every frame stays editable in CapCut:
   Enforced by add, replace-media, layout screen, and new --media.
@@ -722,8 +724,28 @@ function pauseList(value) {
   return [value].flat().filter(v => v != null && v !== true).flatMap(v => String(v).split(',')).map(Number).filter(Number.isFinite);
 }
 
+/** The same warning on 40 clips is one thing to know: each kind once, with how often. */
+function byKind(issues) {
+  const kinds = new Map();
+  for (const item of issues) {
+    const same = `${item.level} ${item.code} ${item.preexisting}`, first = kinds.get(same);
+    if (first) first.count++; else kinds.set(same, { ...item, count: 1 });
+  }
+  return [...kinds.values()];
+}
+
+// `--json` was typed: the caller wants the record and not the short form.
+let WHOLE = false;
+/** A write checks the project before and after: 100 KB of warnings on a real one. With `--json` it prints each of them. */
+function shortReport(key, value) {
+  if (key === 'validation' && Array.isArray(value)) return byKind(value);
+  if (key !== 'postDoctor' || !value?.issues) return value;
+  const said = new Set((this.validation || []).map(item => item.code));
+  return { errors: value.errors, warnings: value.warnings, issues: byKind(value.issues.filter(item => !said.has(item.code))) };
+}
+
 function print(value, asJson = false) {
-  if (asJson || typeof value !== 'string') emit(stableJson(value));
+  if (asJson || typeof value !== 'string') emit(`${JSON.stringify(value, WHOLE ? null : shortReport, 2)}\n`);
   else emit(`${value}\n`);
 }
 
@@ -737,7 +759,10 @@ function printDoctor(report, asJson) {
       + `${fix.details?.unmerged?.length ? `, ${fix.details.unmerged.length} conflicting id(s) left for you` : ''}.\n`);
   }
   emit(`Project: ${report.project}\nActive timeline: ${report.activeTimelineId || 'root only'}\nErrors: ${report.errors}  Warnings: ${report.warnings}\n`);
-  for (const item of report.issues) emit(`${item.level === 'error' ? 'ERROR' : 'WARN '} ${item.code}: ${item.message}\n`);
+  for (const item of report.issues) if (item.level === 'error') emit(`ERROR ${item.code}: ${item.message}\n`);
+  for (const { code, message, count } of byKind(report.issues.filter(item => item.level !== 'error'))) {
+    emit(`WARN  ${code}: ${message}${count > 1 ? ` (and ${count - 1} more of this kind: --json)` : ''}\n`);
+  }
   if (!report.issues.length) emit('OK: no issues found.\n');
 }
 
@@ -1225,6 +1250,7 @@ function mographParams(args) {
 
 export async function main(argv, dependencies = {}) {
   loadEnv();
+  WHOLE = argv.includes('--json');
   const command = argv[0];
   if (command === '--version' || command === 'version') {
     return print(readJson(path.join(HERE, '..', 'package.json')).version);
@@ -2305,11 +2331,11 @@ export async function main(argv, dependencies = {}) {
     const { gateText } = await import('./gate.mjs');
     const head = result.upToDate ? `build: up to date (${result.hash})${result.note ? `\nNOTE ${result.note}` : ''}`
       : `build: ${result.dryRun ? 'dry run' : 'applied'} (${result.hash})`;
-    // A skipped stage is named before the dump, where it cannot scroll past unread.
-    const skips = (result.skipped || []).map(s => `\nSKIPPED ${s.stage}${s.code ? ` (${s.code})` : ''}: ${s.reason}`).join('');
-    const stages = result.stages ? `\n${JSON.stringify(result.stages, null, 2)}` : '';
+    const { stageText } = await import('./build.mjs');
+    const rows = [stageText(result.stages), ...(result.skipped || []).map(s => `SKIPPED ${s.stage}${s.code ? ` (${s.code})` : ''}: ${s.reason}`),
+      ...(result.warnings || []).map(warning => `WARN ${warning}`)].filter(Boolean);
     const next = buildNextHint(result.gate, args.project);
-    return print(`${head}${skips}${stages}\n${gateText(result.gate)}${next ? `\n${next}` : ''}`);
+    return print([head, ...rows, gateText(result.gate), next].filter(Boolean).join('\n'));
   }
   if (command === 'mograph') {
     const sub = args._[1];
@@ -2402,9 +2428,9 @@ export async function main(argv, dependencies = {}) {
     const fingerprint = mograph.fingerprint(item.template, item.params, profile);
     const out = mograph.renderOut(dir, item.id, fingerprint);
     // The safe zones refuse with numbers: the box, each overlap and a centre to try.
-    const refuseUnsafe = box => {
+    const refuseUnsafe = (box, meta) => {
       if (item.allowUnsafe) return;
-      const advice = mograph.safeZoneAdvice(box, profile);
+      const advice = mograph.safeZoneAdvice(box, profile, meta.center);
       if (!advice.hits.length) return;
       throw new CapcutError(`${item.id} sits in the platform UI: ${mograph.safeZoneText(box, advice)}; `
         + 'move it (params center/layout) or pass --allow-unsafe.', { code: 'MOGRAPH_SAFE_ZONE', exitCode: 2, details: { box, ...advice } });
@@ -2414,7 +2440,7 @@ export async function main(argv, dependencies = {}) {
         file: `${out}.${item.format === 'png-still' ? 'png' : 'mov'}` }
       : await mograph.renderMograph({ template: item.template, params: item.params, out, format: item.format, profile,
         checkBox: refuseUnsafe });
-    refuseUnsafe(rendered.box);
+    refuseUnsafe(rendered.box, rendered.meta);
     const op = { op: 'mograph.place', id: item.id, template: item.template, file: rendered.file, format: item.format,
       at: item.at, duration: rendered.meta.duration, box: rendered.box, fingerprint, canvas,
       sfx: place.resolvePlacementSfx(item.sfx, rendered.meta.sfx, Boolean(args.noSfx)), sfxLead: 0,
@@ -2554,7 +2580,7 @@ export async function main(argv, dependencies = {}) {
     }
     const result = applySpec(projectDir, { version: 1, name: command, operations: ops }, options);
     if (args.json) return print({ score, result }, true);
-    return print(JSON.stringify({ ...result, music: score.musicPrepared || score.music }, null, 2));
+    return print({ ...result, music: score.musicPrepared || score.music });
   }
   if (command === 'layout') {
     const name = args._[1];

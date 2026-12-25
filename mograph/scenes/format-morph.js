@@ -130,8 +130,9 @@ SCENE.define({
     }
     const c = document.createElement('canvas').getContext('2d');
     c.font = K.font(700, 120);
-    if (labels.some(label => c.measureText(label.trim()).width > K.safe.w - 100)) {
-      throw new Error('SCENE_PARAM: format-morph label is too wide; shorten the copy');
+    for (const label of labels.map(value => value.trim())) {
+      const fits = Math.floor(label.length * (K.safe.w - 100) / c.measureText(label).width);
+      if (fits < label.length) throw new Error(`SCENE_PARAM: format-morph label "${label}" is too wide: about ${fits} letters fit, this has ${label.length}`);
     }
     const actions = p.actions === undefined ? ['Choose', 'Build', 'Share'] : p.actions;
     const hero = p.hero === undefined ? ['Your idea', 'Made real'] : p.hero;

@@ -189,6 +189,19 @@ test('preflight fails closed when a probe hangs or the drafts volume is full', (
   }
 });
 
+test('preflight finds the speech program where uv puts it, also when that folder is not on the PATH', () => {
+  const uv = path.join(os.homedir(), '.local', 'bin', 'mlx_whisper'), started = [];
+  const report = preflight({
+    root: tmpDir('capcutctl-preflight-uv-'),
+    binaryCheck: name => name !== 'mlx_whisper',
+    pythonCheck: () => [{ name: 'Python runtime', ok: true, detail: 'stub', interpreter: '/opt/declared/python3.12' }],
+    commandRunner: command => { started.push(command); return { ok: true, stdout: command === 'ffprobe' ? '2,2\n' : '' }; },
+    statfs: () => ({ bsize: 4096, bavail: 1024 * 1024 }),
+  });
+  assert.equal(report.checks.find(c => c.name === 'Whisper/MLX transcription')?.mlxReady, true);
+  assert.ok(started.includes(uv));
+});
+
 test('preflight requires the declared Python runtime even when mlx_whisper itself is runnable', () => {
   const root = tmpDir('capcutctl-preflight-python-');
   const report = preflight({
@@ -213,7 +226,7 @@ test('a machine without Whisper is ready: the row is optional and says who needs
   const run = error => {
     const report = preflight({
       root,
-      binaryCheck: name => name !== 'mlx_whisper',
+      binaryCheck: name => !name.endsWith('mlx_whisper'),
       pythonCheck: () => [{ name: 'Python runtime', ok: true, detail: 'stub', interpreter: '/opt/declared/python3.12' }],
       commandRunner: (command, args) => (args.includes('import whisper')
         ? { ok: false, detail: `exited with status 1: Traceback (most recent call last): File "<string>", line 1, in <module> ${error}` }
@@ -324,11 +337,9 @@ test('polish skips sounds this machine does not have instead of writing broken r
   }
 });
 
-test('new --blank works on a machine with no CapCut drafts at all', async () => {
-  // `--blank` is the documented route for someone building their own style, but it still cloned
-  // "Preset 3" for the document SHAPE — so on a fresh install, where no draft exists, it failed
-  // with NO_TEMPLATE and there was no way to create a project at all. The bundled skeleton is
-  // that shape, harvested from a real draft and stripped of its identity, media and segments.
+test('new works on a machine with no CapCut drafts at all', async () => {
+  // A fresh install has no draft to copy the document SHAPE from. The bundled skeleton is that
+  // shape, harvested from a real draft and stripped of its identity, media and segments.
   const { createProject } = await import('../src/create.mjs');
   const { readJson } = await import('../src/core.mjs');
 
@@ -336,10 +347,13 @@ test('new --blank works on a machine with no CapCut drafts at all', async () => 
   const media = path.join(root, 'face.mp4');
   fs.writeFileSync(media, 'face-bytes');
 
-  const created = createProject('fresh', {
-    root, blank: true, forceRunning: true, media,
-    scenes: '0:4,4:8', width: 1440, height: 2560, duration: 30,
-  });
+  const options = { root, forceRunning: true, media, scenes: '0:4,4:8', width: 1440, height: 2560, duration: 30 };
+  const planned = createProject('fresh', { ...options, dryRun: true });
+  assert.deepEqual([planned.blank, planned.carriedOver], [true, 'none: no draft called "Preset 3" here, so it starts from an empty timeline']);
+  assert.equal(createProject('asked', { ...options, blank: true }).carriedOver, 'none (--blank)');
+  const created = createProject('fresh', options);
+  assert.equal(created.carriedOver, planned.carriedOver);
+  assert.equal(readJson(path.join(created.project, '.capcutctl', 'created.json')).preserved, null);
 
   const doc = readJson(path.join(created.project, 'draft_info.json'));
   const content = doc.tracks.filter(t => t.type === 'video' && (t.segments || []).length);

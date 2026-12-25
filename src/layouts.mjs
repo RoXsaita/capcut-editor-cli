@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { principalTrack } from './polish.mjs';
+import { faceClips, isNamedFace, principalTrack, talkingTrack } from './polish.mjs';
+import { isOwnLabel } from './repair.mjs';
 import { assertOrigin, neutralVideoMaterial, stampOrigin } from './origin.mjs';
 import { setSpeed } from './pace.mjs';
-import { profileValue } from './profile.mjs';
+import { besideProfile, profileValue } from './profile.mjs';
 import { blurredBackgrounds, isBlurEffect } from './house-rules.mjs';
 import { CAMERA_PROPERTIES, maskVisibleRow } from './add.mjs';
 import { indexVerdict } from './video-index.mjs';
@@ -13,9 +14,9 @@ import { isBrollSegment } from './broll-lint.mjs';
 import { canvasShare, clipBox, clipOpacity, fillsCanvas } from './mograph-geometry.mjs';
 import { execFileSync } from 'node:child_process';
 import {
-  CapcutError, clone, seededId, allSegments, selectSegments, loadProject, loadPreset,
+  CapcutError, clone, seededId, allSegments, selectSegments, loadProject, loadWorkingDoc, loadPreset,
   expandHome, localizeMedia, stableJson, assetSearchRoots, preservedRange,
-  cloneExtraRefs, endWithFile, removeUnreferencedMaterials
+  cloneExtraRefs, endWithFile, placeBetween, removeUnreferencedMaterials
 } from './core.mjs';
 
 /**
@@ -354,9 +355,9 @@ function ensurePhotoMaterial(doc, basename, projectDir) {
 export function clearBackgroundPlate(doc, template, { id, target, renderIndex, desc, projectDir = null }) {
   const raw = profileValue('brand.background.plate');
   if (!raw) return null;
-  let file = expandHome(String(raw));
+  let file = besideProfile(raw);
   if (!fs.existsSync(file)) return null;
-  if (projectDir) file = localizeMedia(projectDir, path.resolve(file));
+  if (projectDir) file = localizeMedia(projectDir, file);
   let material = (doc.materials?.videos || []).find(m => m.path === file && m.type === 'photo');
   if (!material) {
     const out = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
@@ -828,8 +829,8 @@ export function clearBlurredBackgrounds(doc, context = {}) {
 export function plateStatus() {
   const raw = profileValue('brand.background.plate');
   if (!raw) return { ok: false, reason: 'brand.background.plate is not set' };
-  const file = expandHome(String(raw));
-  if (!fs.existsSync(file)) return { ok: false, reason: `${path.basename(file)} not found` };
+  const file = besideProfile(raw);
+  if (!fs.existsSync(file)) return { ok: false, reason: `${path.basename(file)} not found${/^[~/]/.test(raw) ? '' : ' beside profile.json'}` };
   return { ok: true, reason: null };
 }
 
@@ -1280,13 +1281,21 @@ export function describeScenes(projectDir, trackFilter = null, withTranscript = 
  * Turn `layout <name> --segments|--at` into a normal v1 spec, so layouts ride the
  * same transaction, snapshot, mirror-sync and doctor path as every other edit.
  */
-/** Resolve --segments / --at into concrete segment ids, refusing to guess. */
-function resolveIds(projectDir, opts = {}, required = true) {
-  const doc = activeDoc(projectDir);
+/** A recording of the edit: not a photo, and not a graphic, a plate, a logo or a bar that capcutctl lays over one. */
+const isRecording = (segment, media) => !(media?.type && media.type !== 'video') && !media?.capcutctl_mograph
+  && (segment.desc === SCREEN_RECORDING_DESC || !isOwnLabel(segment.desc));
+
+/**
+ * Resolve --segments / --at into concrete segment ids, refusing to guess. Where several clips lie
+ * over each other, `face` says which one is meant: only the talking head becomes a circle or a
+ * split, and only a recording beside it is B-roll or a screen.
+ */
+function resolveIds(projectDir, opts, { required = true, face }) {
+  const { doc } = loadWorkingDoc(projectDir);   // with the labels that a save in CapCut takes away
   const ids = [...(opts.segments || [])];
   for (const seconds of opts.at || []) {
     const us = Math.round(seconds * 1e6);
-    const hits = allSegments(doc).filter(({ segment, track, trackIndex }) =>
+    let hits = allSegments(doc).filter(({ segment, track, trackIndex }) =>
       track.type === 'video'
       && (opts.track == null || trackIndex === opts.track)
       && segment.target_timerange.start <= us
@@ -1296,10 +1305,18 @@ function resolveIds(projectDir, opts = {}, required = true) {
         { code: 'SELECTOR_EMPTY', exitCode: 2 });
     }
     if (hits.length > 1 && opts.track == null) {
-      throw new CapcutError(
-        `${hits.length} segments cover ${seconds}s (tracks ${hits.map(h => h.trackIndex).join(', ')}). Re-run with --track N.`,
-        { code: 'SELECTOR_AMBIGUOUS', exitCode: 2 }
-      );
+      const talking = talkingTrack(doc), faces = talking ? faceClips(doc, talking) : new Set();
+      const media = new Map((doc.materials.videos || []).map(m => [m.id, m]));
+      const recordings = hits.filter(({ segment: s }) => !faces.has(s) && isRecording(s, media.get(s.material_id)));
+      const meant = face ? hits.filter(h => faces.has(h.segment)) : recordings;
+      // One that is called a face, but is not on the track of the talking head: name or track is wrong, so somebody has to say it.
+      if (meant.length !== 1 || recordings.some(({ segment: s }) => isNamedFace(s, media))) {
+        throw new CapcutError(
+          `${hits.length} segments cover ${seconds}s: ${hits.map(h => `track ${h.trackIndex} "${h.track.name || h.segment.desc || ''}"`).join(', ')}. Re-run with --track NAME|N.`,
+          { code: 'SELECTOR_AMBIGUOUS', exitCode: 2 }
+        );
+      }
+      hits = meant;
     }
     ids.push(hits[0].segment.id);
   }
@@ -2007,24 +2024,26 @@ function upsertScreenRecording(doc, op, context, screen, origin = null) {
     { code: 'NO_MEDIA', exitCode: 2 });
   assertPortraitWindow(op.width == null ? screen.source.width : op.width,
     op.height == null ? screen.source.height : op.height, 'layout.screen');
-  const atUs = screenTime(op.at, '--at', { allowZero: true });
-  const durationUs = screenTime(op.duration, '--duration');
+  let atUs = screenTime(op.at, '--at', { allowZero: true });
+  let durationUs = screenTime(op.duration, '--duration');
   const sourceStartUs = screenTime(op.src == null ? 0 : op.src, '--src', { allowZero: true });
-  const sourceDurationUs = screenTime(op.srcDur == null ? op.duration : op.srcDur, '--src-dur');
+  let sourceDurationUs = screenTime(op.srcDur == null ? op.duration : op.srcDur, '--src-dur');
   const material = ensureScreenMaterial(doc, op, context, screen, sourceStartUs, sourceDurationUs, origin);
   const destination = screenTrackForRecording(doc, op.track);
+  const near = (a, b) => Math.abs(a - b) < 5e5 / (doc.fps || 30);
   const existing = (destination.track.segments || []).find(segment =>
     (op.id && segment.id === op.id)
     || (segment.desc === 'layout:screen-recording'
       && segment.material_id === material.id
-      && sameRange(segment.target_timerange, { start: atUs, duration: durationUs })));
+      && near(segment.target_timerange.start, atUs) && near(segment.target_timerange.duration, durationUs)));
   if (existing) return { segment: existing, track: destination.track, index: doc.tracks.indexOf(destination.track), created: destination.created };
-  const occupied = (destination.track.segments || []).find(segment => rangesOverlap(segment.target_timerange,
-    { start: atUs, duration: durationUs }));
-  if (occupied) {
-    throw new CapcutError(`layout.screen: recording overlaps ${occupied.id} on track "${destination.track.name || destination.track.id}".`,
+  const room = placeBetween(destination.track.segments, atUs, durationUs, { fps: doc.fps });
+  if (room.hit) {
+    throw new CapcutError(`layout.screen: recording overlaps ${room.hit.id} on track "${destination.track.name || destination.track.id}".`,
       { code: 'CLIP_OVERLAP', exitCode: 2 });
   }
+  sourceDurationUs = Math.round(sourceDurationUs * room.duration / durationUs);
+  ({ start: atUs, duration: durationUs } = room);
   const recording = clone(screenSegmentTemplate(doc));
   recording.id = op.id || mint(`screen:recording:${material.id}:${atUs}:${durationUs}:${sourceStartUs}:${sourceDurationUs}`);
   recording.material_id = material.id;
@@ -2331,7 +2350,7 @@ export function opLayoutScreen(doc, op = {}, context = {}) {
 
 export function buildLayoutSpec(projectDir, name, opts = {}) {
   if (name === 'screen') {
-    const ids = resolveIds(projectDir, opts, true);
+    const ids = resolveIds(projectDir, opts, { face: false });
     const pipSelector = selectorValue(opts.pipSelector || opts.pipSegmentId);
     return {
       version: 1,
@@ -2344,14 +2363,19 @@ export function buildLayoutSpec(projectDir, name, opts = {}) {
     };
   }
   if (name === 'background') {
+    const plate = plateStatus();
+    if (!plate.ok && !blurredBackgrounds(activeDoc(projectDir)).length) {
+      throw new CapcutError(`no room plate (${plate.reason}), so there is nothing to lay. Set brand.background.plate in your profile to a picture of the room.`,
+        { code: 'NO_ROOM_PLATE', exitCode: 2 });
+    }
     const base = opts.includeTemplate ? { op: 'layout.background', includeTemplate: true } : { op: 'layout.background' };
-    const ids = resolveIds(projectDir, opts, false);
+    const ids = resolveIds(projectDir, opts, { required: false, face: true });
     const operations = ids.length ? ids.map(id => ({ ...base, selector: { id } })) : [base];
     return { version: 1, name: 'layout-background', operations };
   }
   if (name === 'broll') {
     if (opts.row == null) throw new CapcutError('layout broll requires --row (the source row to frame on).', { exitCode: 2 });
-    const ids = resolveIds(projectDir, opts, true);
+    const ids = resolveIds(projectDir, opts, { face: false });
     return { version: 1, name: 'layout-broll',
              operations: ids.map(id => ({ op: 'layout.broll', selector: { id },
                                           row: Number(opts.row), scale: opts.scale ? Number(opts.scale) : undefined,
@@ -2370,7 +2394,7 @@ export function buildLayoutSpec(projectDir, name, opts = {}) {
     const known = [...new Set([...Object.keys(config.layouts), 'background', 'broll', 'screen', 'auto', 'audit'])];
     throw new CapcutError(`Unknown layout "${name}". Known: ${known.join(', ')}`, { code: 'UNKNOWN_LAYOUT', exitCode: 2 });
   }
-  const ids = resolveIds(projectDir, opts, true);
+  const ids = resolveIds(projectDir, opts, { face: true });
   return {
     version: 1,
     name: `layout-${name}`,

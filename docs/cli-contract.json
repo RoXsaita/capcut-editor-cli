@@ -732,7 +732,7 @@
     },
     "new": {
       "group": "start",
-      "summary": "Create a project (clone of Preset 3, --blank, or --from a draft).",
+      "summary": "Create a project: a copy of your draft \"Preset 3\", else an empty timeline (--blank), or --from a draft.",
       "example": "capcutctl new --project NAME --blank --dry-run",
       "options": [
         "--allow-ephemeral",

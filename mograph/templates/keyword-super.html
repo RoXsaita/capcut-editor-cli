@@ -38,7 +38,7 @@ MG.define({
   build(root, params, tokens, mg) {
     const text = String(params.text || '').trim();
     if (!text) throw new Error('MOGRAPH_PARAM: keyword-super needs params.text');
-    if (countWords(params) > 3) throw new Error('MOGRAPH_PARAM: keyword-super takes 1-3 words; the profile forbids repeating the sentence');
+    if (countWords(params) > 3) throw new Error(`MOGRAPH_PARAM: keyword-super takes 1-3 words, this has ${countWords(params)}: keep the words that matter, the captions carry the sentence`);
     mg.cssVars(root);
     const size = tokens.type.super;
     const lay = mg.layout(params, { margin: 28 + RISE * size });

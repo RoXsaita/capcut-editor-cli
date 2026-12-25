@@ -35,7 +35,7 @@ SCENE.define({
     const c = document.createElement('canvas').getContext('2d');
     c.font = K.font(700, 96);
     const w = text ? c.measureText(text).width + 120 : 0;
-    if (w > K.safe.w) throw new Error('SCENE_PARAM: seam-wipe text is too wide; shorten the label');
+    if (w > K.safe.w) throw new Error(`SCENE_PARAM: seam-wipe text is too wide: about ${Math.floor(text.length * (K.safe.w - 120) / (w - 120))} letters fit, this has ${text.length}`);
     return { text, w, transition };
   },
   draw(ctx, t, p, s, K) {

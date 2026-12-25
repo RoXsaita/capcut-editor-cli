@@ -10,7 +10,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import {
-  TEMPLATE_DIR, assetStamps, fingerprint, launch, listTemplates, loadPlaywright, renderFrames, renderMograph, safeZoneViolations,
+  TEMPLATE_DIR, assetStamps, fingerprint, launch, listTemplates, loadPlaywright, probeMograph, renderFrames, renderMograph, safeZoneAdvice,
+  safeZoneViolations,
   templateInput, templatePath,
 } from '../src/mograph.mjs';
 import { loadProfile } from '../src/profile.mjs';
@@ -289,7 +290,8 @@ test('Arabic is set by whole word in the bundled face, never a fallback', { conc
 test('template contracts', { concurrency: 3 }, async t => {
   const env = await sharedBrowser();
   if (env.skip) { t.skip(env.skip); return; }
-  const refuse = (template, params, code) => assert.rejects(renderFrames({ template, params, times: [0], profile }), e => e.code === code);
+  const refuse = (template, params, code, says = /./) => assert.rejects(renderFrames({ template, params, times: [0], profile }),
+    e => e.code === code && says.test(e.message));
 
   await t.test('callout-box sits exactly on params.box and refuses without one', async () => {
     const box = [200, 800, 500, 240];
@@ -311,6 +313,19 @@ test('template contracts', { concurrency: 3 }, async t => {
     await refuse('brand-chip', { name: 'ChatGPT', logo: `${logo}.missing` }, 'MOGRAPH_ASSET');
   });
 
+  await t.test('the centre that a refusal proposes is one that it accepts', async () => {
+    for (const [template, { params }] of Object.entries(CASES).filter(([name]) => name !== 'callout-box')) {
+      const low = await probeMograph({ template, params: { ...params, center: [486, 1440] }, profile });
+      assert.deepEqual(low.meta.center, [486, 1440], template);
+      const { hits, suggestCenter } = safeZoneAdvice(low.box, profile, low.meta.center);
+      assert.ok(hits.some(h => h.name === 'bottom-ui'), template);
+      const moved = await probeMograph({ template, params: { ...params, center: suggestCenter }, profile });
+      assert.deepEqual(safeZoneViolations(moved.box, profile), [], `${template} at ${suggestCenter}`);
+    }
+    const { meta } = await probeMograph({ template: 'callout-box', params: CASES['callout-box'].params, profile });
+    assert.equal(meta.center, null, 'it stands where its target is');
+  });
+
   await t.test('a checkBox refusal comes before any frame and writes no file', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-check-'));
     let seen = null;
@@ -323,7 +338,7 @@ test('template contracts', { concurrency: 3 }, async t => {
 
   await t.test('text templates refuse sentences and empty text', async () => {
     await refuse('hook-title', { text: 'واحد اثنان ثلاثة أربعة خمسة ستة' }, 'MOGRAPH_PARAM');
-    await refuse('keyword-super', { text: 'واحد اثنان ثلاثة أربعة' }, 'MOGRAPH_PARAM');
+    await refuse('keyword-super', { text: 'واحد اثنان ثلاثة أربعة' }, 'MOGRAPH_PARAM', /takes 1-3 words, this has 4/);
     await refuse('number-pop', { value: 'كثير' }, 'MOGRAPH_PARAM');
     await refuse('cta-card', {}, 'MOGRAPH_PARAM');
   });

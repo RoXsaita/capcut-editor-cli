@@ -362,6 +362,7 @@ def _word_meta(first_word_starts, index, label, span_meta):
             "start": start,
             "word": value.get("word", value.get("text", "")),
             "trustworthy": value.get("trustworthy", value.get("word_start_trustworthy", True)),
+            "index": value.get("index"),
         }
     return None
 
@@ -428,8 +429,9 @@ def lint(idx, spans, fps=30.0, first_word_starts=None, loud_threshold=SOFT):
         word = _word_meta(first_word_starts, i, lbl, span_meta)
         if word and first_word_clipped(a, word.get("start"), word.get("trustworthy", True), fps=fps):
             shown = str(word.get("word") or "first word").strip()
+            where = "" if word.get("index") is None else f" (words[{word['index']}] of the index)"
             f.append(f"{lbl} IN FIRST_WORD_CLIPPED  {a:.3f} starts "
-                     f"{a - float(word['start']):.3f}s after trusted {shown!r} at {float(word['start']):.3f}")
+                     f"{a - float(word['start']):.3f}s after trusted {shown!r} at {float(word['start']):.3f}{where}")
         # --- IN inside sound: a later clip that starts loud, with no quiet frame before it,
         # was cut mid-word (a recovery or snap that landed inside continuous speech). The
         # first clip is exempt: the video starting on speech is not a splice.
@@ -451,10 +453,17 @@ def lint(idx, spans, fps=30.0, first_word_starts=None, loud_threshold=SOFT):
             f.append(f"{lbl} OUT LOUD_BOUNDARY  {b:.3f}  {detail}")
         # --- the seam itself
         if i+1 < len(spans):
-            nl, na, _, _ = _span_fields(spans[i+1])
+            nl, na, _, next_meta = _span_fields(spans[i+1])
             tail, head = idx.tail_silence(b), idx.head_silence(na)
+            on = idx.onset_after(na)
+            word = _word_meta(first_word_starts, i+1, nl, next_meta)
+            if word and word.get("trustworthy", True) and word.get("start") is not None:
+                # The pause ends where a trusted word begins: its first consonant can be too quiet to count as sound.
+                # Without this the lint asked for an IN that FIRST_WORD_CLIPPED then refused.
+                spoken = max(na, float(word["start"]))
+                head = min(head, spoken - na)
+                on = spoken if on is None else min(on, spoken)
             if head > SEAM_HEAD_MAX_S:
-                on = idx.onset_after(na)
                 if on is None:
                     f.append(f"{lbl}->{nl} SEAM  {head:.2f}s dead air on the incoming side "
                              f"(tail {tail:.2f}s) -> no onset in 3s")
