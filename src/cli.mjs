@@ -80,10 +80,8 @@ Usage:
   capcutctl xray selftest
 
   capcutctl preflight [--root PATH] [--brief] [--json]   — will this work on this machine? deps, assets, tools, disk
-                      — Then the last 7 days from ~/.capcutctl/log.jsonl: what failed and how often, how the exports went,
-                        and what needs action (the lock of a dead export, a staged copy older than 3 days, less than 10 GB
-                        free, a crash). --brief is for a scheduled job: no output and exit 0 when nothing needs action,
-                        else at most 5 lines and exit 1. It says each crash once.
+                      — And what failed in the last 7 days (~/.capcutctl/log.jsonl), and what needs action now. --brief
+                        is for a scheduled job: silent and exit 0 when nothing needs action, else at most 5 lines and exit 1.
   capcutctl projects [--root PATH] [--json]
   capcutctl rm --project NAME [--dry-run] [--force-running]   — to .recycle_bin, registry entry dropped
   capcutctl close [--timeout MS] [--json]      — quit CapCut and wait for it to exit. A CapCut that an interrupted

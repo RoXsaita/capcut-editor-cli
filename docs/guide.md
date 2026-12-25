@@ -202,7 +202,7 @@ the transcript `cut` cached). No volume is changed. The gate runs at the end; ex
 
 | Goal | Command |
 |---|---|
-| Check whether this Mac is ready | `capcutctl preflight` |
+| Check whether this Mac is ready, and what failed in the last 7 days | `capcutctl preflight` |
 | List local CapCut projects | `capcutctl projects` |
 | Inspect structure and timeline | `capcutctl inspect --project NAME` |
 | Validate a project | `capcutctl doctor --project NAME` |
@@ -378,6 +378,18 @@ is in [docs/specs/agent-editor-survey-2026-09.md](specs/agent-editor-survey-2026
 Four of their best ideas are now commands here: QA on the rendered file (`check-export`),
 a reference reel measured into the profile's density numbers (`reference`), a scoped-edit
 proof (`diff --allow`), and a creative log that outlives a session (`notes`).
+
+## What failed in the last days
+
+The tool writes one line to `~/.capcutctl/log.jsonl` for each command that ends badly, and for each
+good export: the time, the command, the error code, the message, the exit code and the seconds. No
+project name, path or text of yours is in it. A short hash stands for the project, and a word of a
+message stays only when the tool's own source says it. The log stays at about 1 MB.
+
+`capcutctl preflight` shows the last 7 days, with the repeated failures first, and what needs action
+now: the lock of a dead export, a staged copy that nobody has touched for 3 days, less than 10 GB of
+free disk space, a crash. For a scheduled job, use `capcutctl preflight --brief`. It prints nothing
+and exits 0 when nothing needs action. Else it prints at most 5 lines and exits 1.
 
 ## Native export bridge (macOS)
 

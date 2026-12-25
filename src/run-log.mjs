@@ -2,22 +2,21 @@
  * The tool's own record of the runs that ended badly: ~/.capcutctl/log.jsonl, one line per run. For
  * `export` also the good runs, so that the share that fails is known. health.mjs reads it back.
  *
- * There is one hook, in bin/capcutctl.mjs, and every way out of a command passes it:
- *  - A normal return, a thrown error, and an exit code that a command set when it printed a FAIL: the
- *    `exit` event of the process comes last in all three.
- *  - A signal, a kill, no memory, a power cut: no code of ours runs then. So a run keeps a small file
- *    run-PID.json while it works, and the next command writes the line of a run that left its file
- *    behind. A signal listener is no way out: Node cannot call it while a command waits in spawnSync,
- *    and a program that listens does not stop on that signal any more. Ctrl-C would be dead.
+ * There is one hook, in bin/capcutctl.mjs. A normal return, a thrown error, and an exit code that a command
+ * set when it printed a FAIL, all end in the `exit` event of the process. A signal, a kill or a power cut
+ * does not. So a run keeps a small file run-PID.json while it works, and the next command writes the line
+ * of a run that left its file behind. A signal listener would be wrong: Node cannot call it while a command
+ * waits in spawnSync, and a program that listens no longer stops by itself, so Ctrl-C would be dead.
  *
- * Only the tool's own words go into the log (see `why`), never a project name, a path or a text of the
- * user. And the log never breaks a command: what goes wrong in here goes wrong in silence.
+ * Only the tool's own words go into the log (see `why`). And the log never breaks a command: what goes
+ * wrong in here goes wrong in silence.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getSystemErrorMap } from 'node:util';
 import { HELP, rawValueArg } from './cli.mjs';
+import { COMMAND_DOCS } from './command-docs.mjs';
 import { pidAlive, readJson, sha256, withProjectLock } from './core.mjs';
 import { STATE_DIR } from './export-guard.mjs';
 
@@ -40,7 +39,7 @@ export const quietly = (work, otherwise = null) => { try { return work(); } catc
  *   killed   stopped from outside: Ctrl-C, a time limit, a power cut
  */
 const BUSY = /^(CAPCUT_RUNNING|LOCKED|STAGE_UNSTABLE|EXPORT_(BUSY|SESSION_LOCKED|SCREEN_RECORDED|CAPCUT_IN_USE|WRONG_PROJECT))$/;
-const USAGE = /^(UNKNOWN|BAD|UNSUPPORTED)_|_(ARGS|SUBCOMMAND|REQUIRED)$|^(MISSING_PROJECT|FLAG_TAKES_NO_VALUE|DUPLICATE_FLAG|MULTIPLE_SEGMENTS)$/;
+const USAGE = /^(UNKNOWN|BAD|UNSUPPORTED)_|_(ARGS|SUBCOMMAND)$|(TRACK|SELECTOR|BRIEF)_REQUIRED$|^(MISSING_PROJECT|FLAG_TAKES_NO_VALUE|DUPLICATE_FLAG|MULTIPLE_SEGMENTS)$/;
 const NO_CODE = 'CAPCUTCTL_ERROR';       // a refusal without a code of its own: about the call when it names an option
 function kindOf(error, exit) {
   if (!error) return exit === 0 ? 'ok' : exit > 128 ? 'killed' : 'verdict';
@@ -55,9 +54,7 @@ export function watchRun(argv) {
   const run = { at: new Date(began).toISOString(), cmd: commandOf(argv), project: projectOf(argv) };
   let error = null;
   const failed = thrown => { error = thrown; };
-  quietly(() => fs.mkdirSync(STATE_DIR(), { recursive: true }));
-  quietly(buryKilled);
-  quietly(() => fs.writeFileSync(marker, JSON.stringify(run), { mode: 0o600 }));
+  quietly(() => { fs.mkdirSync(STATE_DIR(), { recursive: true }); buryKilled(); fs.writeFileSync(marker, JSON.stringify(run), { mode: 0o600 }); });
   process.on('uncaughtExceptionMonitor', failed);
   process.on('exit', exit => {
     quietly(() => fs.unlinkSync(marker));
@@ -99,10 +96,9 @@ export function readLog() {
 }
 
 /** The command and its subcommand, when they are words of the help text. A name typed there stays out. */
-function commandOf([command = 'help', sub]) {
-  const word = value => /^[a-z][a-z-]*$/.test(value ?? '');
-  if (!word(command) || !new RegExp(`(?<![\\w-])${command}(?![\\w-])`).test(HELP)) return '?';
-  return word(sub) && new RegExp(`\\n  capcutctl ${command} ${sub}(?![\\w-])`).test(HELP) ? `${command} ${sub}` : command;
+function commandOf([command = 'help', sub = '']) {
+  if (!Object.hasOwn(COMMAND_DOCS, command)) return '?';
+  return /^[a-z][a-z-]*$/.test(sub) && new RegExp(`\\n  capcutctl ${command} ${sub}(?![\\w-])`).test(HELP) ? `${command} ${sub}` : command;
 }
 
 /** Enough to see the same project again, not enough to read its name. */
@@ -126,20 +122,23 @@ const JS_SAYS = 'Cannot read properties of undefined null reading setting is not
  * Why it failed, in the tool's own words. A message can hold a project name, a path, a spoken word or
  * a piece of a file, with quotes or without. So the rule is the other way round: a word stays only
  * when it stands in our source around the places that threw, or is a number or the name of an option.
+ * Text in "double quotes" stays only when the source has it with the quotes; JavaScript itself uses single ones.
  */
 function why(error, args, kind) {
   const places = [...String(error?.stack).matchAll(/^ +at .*\/src\/([\w-]+\.mjs):(\d+):\d+\)?$/gm)].slice(0, 5);
   const source = places.map(([, name, line]) => quietly(() => fs.readFileSync(path.join(SRC, name), 'utf8')
     .split('\n').slice(Math.max(0, line - 13), Number(line) + 12).join('\n'), '')).join('\n');
-  const system = `${getSystemErrorMap().get(error?.errno)?.[1]} ${String(error?.syscall).split(' ')[0]}`;
-  const known = new Set(`${JS_SAYS} ${system} ${source}`.match(WORD));
+  const system = [getSystemErrorMap().get(error?.errno)?.[1], String(error?.syscall).split(' ')[0]];
+  const known = new Set([JS_SAYS, ...system, source].join(' ').match(WORD));
   const code = error?.code === NO_CODE ? undefined : error?.code;
   let text = String(error?.message ?? error).slice(0, 2000);
   if (text.startsWith(`${code}: `)) text = text.slice(code.length + 2);
   const values = args.map(arg => arg.replace(/^--[^=]*=?/, '')).filter(value => value.length > 3 && !NUMBER.test(value));
-  for (const value of values.sort((a, b) => b.length - a.length)) text = text.replaceAll(value, '…');
+  for (const value of values.sort((a, b) => b.length - a.length)) {      // whole: a project "project" is not in `--project`
+    text = text.replace(new RegExp(`(?<![\\w-])${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g'), '…');
+  }
   text = text
-    .replace(/"([^"\n]*)"|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu, (all, a, b) => (source.includes(a ?? b) || NUMBER.test(a ?? b) ? all : '…'))
+    .replace(/"([^"\n]*)"|(?<![\p{L}\p{N}])'([^'\n]*)'(?![\p{L}\p{N}])/gu, (all, a, b) => (source.includes(a == null ? b : all) || NUMBER.test(a ?? b) ? all : '…'))
     .replace(/(?<![\w.…])~?\/\S+/g, '…')
     .replace(WORD, word => (known.has(word) || NUMBER.test(word) || /^--[a-z][a-z-]*$/.test(word) ? word : '…'))
     .replace(/…(?:[^\p{L}\p{N}…]*…)+/gu, '…');

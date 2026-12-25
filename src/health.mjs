@@ -1,7 +1,6 @@
 /**
- * What `capcutctl preflight` says beside its machine check: what failed in the last 7 days, how the
- * exports went, and what on this Mac needs a hand now. It only reads: the log of run-log.mjs, the
- * export lock, the staged copies and the free disk space.
+ * What `capcutctl preflight` says beside its machine check: what failed in the last 7 days, how the exports
+ * went, and what needs a hand now. It reads the log, the export lock, the staged copies and the free disk space.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -82,13 +81,11 @@ export function healthText({ exports, failures, saidNo, action }) {
   ].filter(line => line != null);
 }
 
-/**
- * `preflight --brief`, for a scheduled job: no line, or at most 5. It says a crash once, so it notes in
- * the log that it looked. Everything else it says again until it is done.
- */
+/** `preflight --brief`: no line, or at most 5. It says a crash once, so it notes in the log that it looked. */
 export function briefText({ checks, health: { action } }) {
   const machine = checks.filter(check => !check.ok && check.blocking !== false).map(({ name, detail, fix }) => ({ what: `${name}: ${detail}.`, fix }));
-  if (action.some(item => item.crash)) quietly(() => append({ at: new Date().toISOString(), kind: 'look' }));
   const lines = [...machine, ...action].map(({ what, fix }) => `${what} Fix: ${fix}`.replace(/\s*\n\s*/g, ' '));
-  return lines.length > 5 ? [...lines.slice(0, 4), `and ${lines.length - 4} more: capcutctl preflight`] : lines;
+  if (lines.length > 5) return [...lines.slice(0, 4), `and ${lines.length - 4} more: capcutctl preflight`];
+  if (action.some(item => item.crash)) quietly(() => append({ at: new Date().toISOString(), kind: 'look' }));   // all of them were shown
+  return lines;
 }
