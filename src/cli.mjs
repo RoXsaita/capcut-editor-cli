@@ -1622,12 +1622,13 @@ export async function main(argv, dependencies = {}) {
     if (!report.ok) process.exitCode = 1;
     if (args.json) return print(report, true);
     const lines = [`capcutctl preflight — ${report.ok ? 'ready' : 'NOT ready'}`, ''];
+    const tilde = text => text.replaceAll(`${os.homedir()}/`, '~/');      // the home folder has the name of the user
     for (const c of report.checks) {
       const optional = c.blocking === false ? ' (optional)' : '';
-      lines.push(`${c.ok ? '  ok  ' : '  --  '} ${c.name}${optional}: ${c.detail}`);
+      lines.push(tilde(`${c.ok ? '  ok  ' : '  --  '} ${c.name}${optional}: ${c.detail}`));
       if (c.fix) lines.push(`         fix: ${c.fix}`);
     }
-    emit(`${[...lines, ...healthText(report.health)].join('\n')}\n`);
+    emit(`${[...lines, ...healthText(report.health).map(tilde)].join('\n')}\n`);
     return;
   }
   if (command === 'projects') return print(listProjects(root), args.json);
