@@ -1,9 +1,9 @@
 """One helper process for many files: it reads one path per line and answers one line per path.
 
-The list goes in as a file, never through `input=`. With more than about 16 KB of paths (200
-frames) both pipes fill up: the helper waits for us to read its answers while our write of the
-list waits for the helper, and Python's `timeout=` cannot end that. On 24 Dec 2026 it held every
-check of a video over 30 s for good.
+The list goes in as a file, never through `input=`. All pipes on a Mac share about 16 MB; once
+that is used up a new pipe holds 512 bytes and still reports room. Python then blocks inside its
+write while the helper blocks inside its answer, and `timeout=` cannot end that. On 24 Dec 2026,
+with many programs open, it held every check of a longer video for good.
 """
 import subprocess
 import tempfile
