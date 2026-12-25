@@ -202,6 +202,18 @@ test('a rerender renders to a new fingerprinted file; an unsafe one leaves the p
   assert.match(path.basename(second), /^g1-[0-9a-f]{16}\.mov$/);
   assert.equal(readJson(path.join(dir, 'mograph', 'g1.json')).file, second);
   assert.equal(sha(first), bytes, 'the old render is still intact for a restore');
+
+  // The id in the file is text from the draft, and a render is a file named by its id: only --id counts.
+  const sidecar = path.join(dir, 'mograph', 'g1.json');
+  fs.writeFileSync(sidecar, JSON.stringify({ ...readJson(sidecar), id: '../../elsewhere' }));
+  await cli(['mograph', 'rerender', '--project', dir, '--id', 'g1', '--params', JSON.stringify({ text: 'planted' })], { mograph });
+  assert.equal(path.dirname(placedFile(dir, 'g1')), path.join(dir, 'mograph'));
+  assert.equal(readJson(sidecar).id, 'g1');
+
+  // On a Mac the disk finds g1.json for G1 too: that is the same graphic, not a second one.
+  if (!fs.existsSync(path.join(dir, 'mograph', 'G1.json'))) return;
+  await cli(['mograph', 'rerender', '--project', dir, '--id', 'G1', '--params', JSON.stringify({ text: 'three' })], { mograph });
+  assert.deepEqual(doc(dir).tracks.flatMap(t => t.segments || []).map(s => s.desc).filter(d => /^mograph:g1$/i.test(d || '')), ['mograph:g1']);
 });
 
 test('a rerender keeps the graphic where it sits now and says it moved', async () => {

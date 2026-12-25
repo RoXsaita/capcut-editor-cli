@@ -219,6 +219,7 @@ function runPreflightCommand(command, args, {
   let result;
   try {
     result = runner(command, args, {
+      cwd: PACKAGE_ROOT,          // `python -c` looks for modules in the current folder first
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
@@ -1059,11 +1060,23 @@ export function resolveProject(input, root = DEFAULT_ROOT, { live = false } = {}
   if (!fs.existsSync(path.join(projectDir, 'draft_info.json'))) {
     throw new CapcutError(`CapCut project not found: ${input}`, { code: 'PROJECT_NOT_FOUND', exitCode: 2 });
   }
-  if (!live) {
-    const stage = activeStage(projectDir);
-    if (stage) return stage.stage;
+  const working = (!live && activeStage(projectDir)?.stage) || projectDir;
+  for (const dir of new Set([projectDir, working])) {
+    for (const own of ['.capcutctl', 'mograph', path.join('Resources', 'CapcutctlMedia')]) refuseLinks(dir, own);
   }
-  return projectDir;
+  return working;
+}
+
+/** capcutctl puts no links into its own folders. One that came with a draft would carry a write or a delete out of it. */
+function refuseLinks(projectDir, relative) {
+  const dir = managedFile(projectDir, relative);
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const child = path.join(relative, entry.name);
+    if (entry.isSymbolicLink()) managedFile(projectDir, child);
+    // Snapshots are only read, through managedFile; a long history is thousands of folders.
+    else if (entry.isDirectory() && child !== path.join('.capcutctl', 'history')) refuseLinks(projectDir, child);
+  }
 }
 
 export const STAGE_MARKER = path.join('.capcutctl', 'stage.json');
@@ -1077,6 +1090,17 @@ export function activeStage(projectDir) {
   try { marker = readJson(file); } catch { return null; }
   if (marker?.version !== 1 || typeof marker.stage !== 'string') return null;
   if (!fs.existsSync(path.join(marker.stage, 'draft_info.json'))) return null;
+  // `stage start` writes both halves: this marker, and a note in the copy that names this project. A
+  // marker without the other half came with a draft from someone else, or with a copied folder, and
+  // following it would edit another project.
+  const real = dir => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
+  let live = null;
+  try { live = readJson(path.join(marker.stage, STAGE_OF)).live; } catch { /* not a staged copy */ }
+  if (!path.isAbsolute(marker.stage) || typeof live !== 'string' || real(live) !== real(projectDir)) {
+    throw new CapcutError(`The stage marker of ${path.basename(projectDir)} names ${marker.stage}, which `
+      + (typeof live === 'string' ? `is the staged copy of ${live}. If you renamed the project, give it that name back and the stage works again. ` : 'is no staged copy. ')
+      + `If the project came from someone else, delete ${file}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
+  }
   return marker;
 }
 
@@ -4111,6 +4135,8 @@ export function commitProjectFiles(projectDir, { writes = [], removes = [] } = {
   let commitAttempted = false;
   try {
     if (check) check();
+    // A path from a staged copy stays inside the project, also through a linked folder.
+    for (const file of [...writes.map(write => write.file), ...removes]) managedFile(projectDir, path.relative(projectDir, file));
     // Legacy value errors the live project already had are not this commit's doing.
     let legacyBaseline = new Set();
     try { legacyBaseline = legacyValueKeys(loadProject(projectDir).groups); } catch { /* nothing to baseline */ }

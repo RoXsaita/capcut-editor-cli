@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -353,3 +354,15 @@ function solidPng(w, h, [r, g, b]) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
+
+test('a graphic takes its pictures from files, never from the network', async t => {
+  const { skip } = await sharedBrowser();
+  if (skip) return t.skip(skip);
+  let asked = 0;
+  const server = http.createServer((_, response) => { asked++; response.end(); });
+  await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => server.close());
+  const logo = `http://127.0.0.1:${server.address().port}/logo.png`;
+  await assert.rejects(renderFrames({ template: 'brand-chip', params: { name: 'جيميني', logo }, times: [0.5] }), /could not load image/);
+  assert.equal(asked, 0, 'its owner would learn that the file was opened, and from where');
+});
