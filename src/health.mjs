@@ -8,7 +8,7 @@ import path from 'node:path';
 import { STAGE_OF, STAGE_RENAMED, activeStage, readJson, shq } from './core.mjs';
 import { processStart } from './export-guard.mjs';
 import { DAY, append, quietly, readLog, stateFile } from './run-log.mjs';
-import { stageRoot } from './stage.mjs';
+import { stageDirFor, stageRoot } from './stage.mjs';
 
 const STAGE_DAYS = 3, FREE_GB = 10;      // CapCut needs 5 GB for an export, and one edit can take the rest
 
@@ -18,11 +18,13 @@ export function tilde(text) {
   return text.replace(new RegExp(`${home}(?![\\w.-]*\\w)`, 'g'), '~');      // `ann2` is another folder than `ann`
 }
 
-/** The same failure again: a crash by its place, else by the code, else by what it said. */
+/** What two lines of the same failure share: a crash its place, else the code, else what it said. */
+const sameFailure = ({ kind, where, code, msg }) => (kind === 'crash' && where) || code || msg || kind;
+
 function grouped(lines) {
   const groups = new Map();
-  for (const { code = null, kind, where, msg, fix, cmd, at } of lines) {
-    const same = (kind === 'crash' && where) || code || msg || kind, seen = groups.get(same) || { count: 0, commands: [] };
+  for (const line of lines) {
+    const { code = null, kind, where, msg, fix, cmd, at } = line, same = sameFailure(line), seen = groups.get(same) || { count: 0, commands: [] };
     groups.set(same, { code, kind, count: seen.count + 1, commands: [...new Set([...seen.commands, cmd])], last: at, where, msg, fix });
   }
   return [...groups.values()].sort((a, b) => b.count - a.count || b.last.localeCompare(a.last));
@@ -46,7 +48,7 @@ export function health({ now = Date.now(), statfs = fs.statfsSync, started = pro
 
 function deadExport(started) {
   const lock = quietly(() => readJson(stateFile('export.lock')));
-  return !lock || started(lock.pid) === lock.started ? []
+  return !lock || quietly(() => started(lock.pid) === lock.started, true) ? []      // when `ps` does not start, nobody knows
     : [{ what: `An export of "${lock.project}" died and left its lock.`, fix: 'capcutctl close' }];
 }
 
@@ -54,11 +56,12 @@ function oldStages(now) {
   return quietly(() => fs.readdirSync(stageRoot()), []).flatMap(name => quietly(() => {
     const stage = path.join(stageRoot(), name), { live, startedAt } = readJson(path.join(stage, STAGE_OF));
     const days = Math.floor((now - Math.max(Date.parse(startedAt), fs.statSync(path.join(stage, 'draft_info.json')).mtimeMs)) / DAY);
-    if (!(days >= STAGE_DAYS)) return [];
+    // Under another name it was put aside, by hand or after its commit: nothing to do, and `stage commit` is about another copy.
+    if (!(days >= STAGE_DAYS) || name !== path.basename(stageDirFor(live, ''))) return [];
     // The edits can exist only in the copy, so no advice here deletes it. And a new project that has the old
-    // name of the staged one does not count: `stage commit` finds no stage there.
+    // name of the staged one does not count: `stage commit` finds no stage there, or a copy of its own.
     const project = path.basename(live), idle = `Nobody has touched the staged copy of "${project}" for ${days} days`;
-    return [quietly(() => activeStage(live)) ? { what: `${idle}.`, fix: `capcutctl stage commit --project ${shq(project)}` }
+    return [quietly(() => activeStage(live))?.startedAt === startedAt ? { what: `${idle}.`, fix: `capcutctl stage commit --project ${shq(project)}` }
       : { what: `${idle}, and no project belongs to it. Only ${stage} has its edits.`, fix: STAGE_RENAMED }];
   }, []));
 }
@@ -68,12 +71,16 @@ function littleDisk(statfs) {
   return free == null || free >= FREE_GB ? [] : [{ what: `Only ${free.toFixed(1)} GB of disk space is free.`, fix: 'make room; an export stops below 5 GB' }];
 }
 
-/** The crashes after the last look, by their place in the file: a run that began before the look can end after it. */
+/** The crashes that no look after them has shown. After = by their place in the file: a run that began before a look can end after it. */
 function newCrashes(log) {
-  const fresh = log.slice(log.findLastIndex(line => line.kind === 'look') + 1).filter(line => line.kind === 'crash');
-  return grouped(fresh).map(({ count, commands, code, msg, where }) => ({ crash: true,
-    what: `capcutctl ${commands.join(', ')} crashed${count > 1 ? ` ${count} times` : ''}: ${code ? `${code} ` : ''}${msg}`,
-    fix: `repair the tool${where ? ` at src/${where}` : ''}` }));
+  const shown = new Set(), fresh = [];
+  for (const line of [...log].reverse()) {
+    if (line.kind === 'look') for (const crash of line.shown || []) shown.add(crash);
+    if (line.kind === 'crash' && !shown.has(sameFailure(line))) fresh.unshift(line);
+  }
+  return grouped(fresh).map(crash => ({ crash: sameFailure(crash),
+    what: `capcutctl ${crash.commands.join(', ')} crashed${crash.count > 1 ? ` ${crash.count} times` : ''}: ${[crash.code, crash.msg].filter(Boolean).join(' ')}`,
+    fix: `repair the tool${crash.where ? ` at src/${crash.where}` : ''}` }));
 }
 
 /** The lines at the end of `capcutctl preflight`. */
@@ -91,11 +98,12 @@ export function healthText({ exports, failures, saidNo, action }) {
 
 /**
  * `preflight --brief`: no line, or at most 5. It says a crash one time, and the rest each time until it is done.
- * So the crashes come first, and it notes in the log that it looked.
+ * So the crashes come first, and it notes in the log which ones it has shown.
  */
 export function briefText({ checks, health: { action } }) {
   const machine = checks.filter(check => !check.ok && check.blocking !== false).map(({ name, detail, fix }) => ({ what: `${name}: ${detail}.`, fix }));
-  const lines = [...action, ...machine].map(({ what, fix }) => `${tilde(what)} Fix: ${fix}`.replace(/\s*\n\s*/g, ' '));
-  if (action.some(item => item.crash)) quietly(() => append({ at: new Date().toISOString(), kind: 'look' }));
-  return lines.length > 5 ? [...lines.slice(0, 4), `and ${lines.length - 4} more: capcutctl preflight`] : lines;
+  const all = [...action, ...machine], lines = all.slice(0, all.length > 5 ? 4 : 5), shown = lines.flatMap(({ crash }) => crash ?? []);
+  if (shown.length) quietly(() => append({ at: new Date().toISOString(), kind: 'look', shown }));
+  return [...lines.map(({ what, fix }) => `${tilde(what)} Fix: ${fix}`.replace(/\s*\n\s*/g, ' ')),
+    ...(all.length > lines.length ? [`and ${all.length - lines.length} more: capcutctl preflight`] : [])];
 }

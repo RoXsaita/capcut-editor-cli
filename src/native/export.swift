@@ -321,6 +321,7 @@ class MacScreen: Screen {
             let by = now() + 1
             while now() < by, inFront() { wait(0.03) }
         }
+        if !inFront() { tell("BACK") }        // else nobody took it (his app has quit, or hangs), and CapCut is in front because of us
         keep(parent)
     }
 }

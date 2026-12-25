@@ -85,9 +85,9 @@ function timelineMedia(doc, projectDir) {
 }
 
 const failedBuildFile = projectDir => managedFile(projectDir, '.capcutctl/build-failed.json');
-/** What a project holds, wherever it is and however its path was typed. */
+/** What a project holds, wherever it is and however its path was typed: a command writes the path into the draft as it got it. */
 const draftHash = projectDir => crypto.createHash('sha256').update([real(projectDir), path.resolve(projectDir)]
-  .reduce((text, place) => text.replaceAll(place, ''), fs.readFileSync(path.join(projectDir, 'draft_info.json'), 'utf8'))).digest('hex');
+  .reduce((text, place) => text.replace(new RegExp(place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ''), fs.readFileSync(path.join(projectDir, 'draft_info.json'), 'utf8'))).digest('hex');
 
 /**
  * What an export must know of the last build. `running`: from before its first write; a build writes the
@@ -98,8 +98,10 @@ const draftHash = projectDir => crypto.createHash('sha256').update([real(project
 export function noteBuild(projectDir, error = null, { running = false } = {}) {
   const file = failedBuildFile(projectDir);
   if (!error && !running) { fs.rmSync(file, { force: true }); return; }
+  let started = null;
+  try { if (running) started = processStart(process.pid); } catch { /* a sandbox starts no `ps`, and a build needs none */ }
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...(running ? { pid: process.pid, started: processStart(process.pid) }
+  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...(running ? { pid: process.pid, started }
     : { code: error.code || null, message: String(error.message || error).split('\n')[0], draft: draftHash(projectDir) }) }));
 }
 
@@ -201,12 +203,28 @@ export async function macReady({ deadline = Infinity, check = bridgeCheck, statu
  * is the same in every language and time zone: another shell compares it with the one in a lock.
  */
 export function processStart(pid) {
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim() || null; } catch { return null; }
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }).trim() || null;
+  } catch (error) {
+    if (error.status === 1) return null;
+    // A sandbox starts no `ps`. "Gone" would be a guess that takes the lock of a living export away.
+    stop('PROCESS_LIST_REFUSED', `ps does not start here (${error.code || `exit ${error.status}`}), so nothing can tell if an export still runs. Run this command outside the sandbox.`);
+  }
 }
 
-/** The living export that holds the lock, or null. The lock of a dead one is taken away. */
+/**
+ * The export that holds the lock, or null. The lock of a dead one is taken away. When another command stops
+ * that for the moment, the dead one is still the holder: the caller waits, and its error says what is in the way.
+ */
 export function retireDeadLock({ started = processStart } = {}) {
-  const file = lockFile(), read = () => { try { return fs.readFileSync(file, 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+  const file = lockFile();
+  const read = () => {
+    try { return fs.readFileSync(file, 'utf8'); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ? '' : null;      // a link that leads nowhere takes the place too
+    }
+  };
   const text = read();
   if (text == null) return null;
   let holder = null;
@@ -216,7 +234,12 @@ export function retireDeadLock({ started = processStart } = {}) {
   // Two waiters can read the same dead lock, and one can have its turn before the other one acts. So they act one
   // by one, and only on the lock that they read. The lock of a living export must not leave its place, even for a
   // moment: a third waiter would take a turn beside it.
-  withProjectLock(STATE_DIR(), () => { if (read() === text && !living()) fs.unlinkSync(file); });
+  try {
+    withProjectLock(STATE_DIR(), () => { if (read() === text && !living()) fs.unlinkSync(file); }, { waitMs: 1000 });
+  } catch (error) {
+    if (error.code !== 'LOCKED') throw error;
+    return { project: 'an export that died', pid: null, ...holder, lock: error.message };
+  }
   return null;
 }
 
@@ -244,14 +267,16 @@ export async function withExportTurn(project, work, { waitSeconds = 900, sleep =
   return ending(work, () => { if (readJsonFile(file)?.pid === process.pid) fs.rmSync(file, { force: true }); });
 }
 
-/**
- * The export of another process that has its own CapCut open right now, or null: that CapCut closes by
- * itself. An export that still waits has none, whatever CapCut is open.
- */
-export function runningExport({ status = capcutProcess, started = processStart } = {}) {
+/** The export of another process that has its own CapCut open right now, or null. One that still waits has none, whatever CapCut is open. */
+function exportInCapcut({ status = capcutProcess, started = processStart } = {}) {
   const holder = readJsonFile(lockFile());
   return holder && holder.pid !== process.pid && started(holder.pid) === holder.started
     && ownCapcut({ status, started })?.by === holder.pid ? holder : null;
+}
+
+/** That export, for a command that can wait until its CapCut closes by itself. */
+export function runningExport(options) {
+  try { return exportInCapcut(options); } catch { return null; }      // `ps` does not start here: an open CapCut then refuses the write
 }
 
 /**
@@ -259,7 +284,7 @@ export function runningExport({ status = capcutProcess, started = processStart }
  * export never uses it, and a waiting export needs exactly that.
  */
 export function assertNoExportRunning(options) {
-  const holder = runningExport(options);
+  const holder = exportInCapcut(options);
   if (holder) stop('EXPORT_BUSY', `"${holder.project}" is exporting (pid ${holder.pid}); closing CapCut now would break it. It closes by itself when that export ends.`, holder);
 }
 

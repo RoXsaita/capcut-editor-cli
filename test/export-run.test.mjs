@@ -148,9 +148,9 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
   });
 
   // 25 Dec 2026: the export ended its CapCut under the hands of its user, after a good film and after an error.
-  // Here the bridge had the front too, for a click, and gave it back before it ended.
+  // Here the bridge had the front too, for a click, and another app had it again before the bridge ended.
   it('leaves its CapCut open when somebody is in it at the end, says so, and the next export waits for them', async t => {
-    const front = `echo FRONT >&2; echo '{"accessibility":true,"front":"com.lemon.lvoverseas"}' > "$LAB/mac.json"`;
+    const front = `echo FRONT >&2; echo BACK >&2; echo '{"accessibility":true,"front":"com.lemon.lvoverseas"}' > "$LAB/mac.json"`;
     const good = mac(t, { render: `${front}; ${RENDER}` }), bad = mac(t, { render: `${front}; echo "EXPORT_DIALOG_MISSING: no window" >&2; exit 2` });
     await Promise.all([[good, 0], [bad, 2]].map(async ([m, exit]) => {
       const { code, out, err } = await m.export().done, pid = m.pid();
@@ -337,7 +337,8 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
   // Found in review, 25 Dec 2026: the bridge had CapCut in front for a click, and the stopped export took that for its user.
   it('an export that is stopped while it has CapCut in front closes it; the CapCut that its user is in stays open', async t => {
     const front = `echo '{"accessibility":true,"front":"com.lemon.lvoverseas"}' > "$LAB/mac.json"`, work = ': > "$LAB/bridge"; exec sleep 30';
-    const [ours, crashed, theirs] = [`${front}; echo FRONT >&2; ${work}`, `${front}; echo FRONT >&2; kill -9 $$`, `${front}; ${work}`].map(render => mac(t, { render }));
+    // `kept`: the app that had the front is gone, so nobody took it when the bridge ended.
+    const [ours, crashed, kept, theirs] = [`${front}; echo FRONT >&2; ${work}`, `${front}; echo FRONT >&2; kill -9 $$`, `${front}; echo FRONT >&2; ${RENDER}`, `${front}; ${work}`].map(render => mac(t, { render }));
     const stopped = async m => {
       const run = m.export();
       await until(() => fs.existsSync(m.at('bridge')), () => `the bridge never started: ${run.err}`);
@@ -345,10 +346,10 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
       run.child.kill('SIGTERM');
       return run.done;
     };
-    const [a, b, c] = await Promise.all([stopped(ours), crashed.export().done, stopped(theirs)]);
-    assert.deepEqual([a.code, b.code, c.code], ['SIGTERM', 2, 'SIGTERM']);
+    const [a, b, c, good] = await Promise.all([stopped(ours), crashed.export().done, stopped(theirs), kept.export().done]);
+    assert.deepEqual([a.code, b.code, c.code, good.code], ['SIGTERM', 2, 'SIGTERM', 0]);
     assert.match(b.err, /^EXPORT_BRIDGE_FAILED: the bridge to CapCut failed: it ended with SIGKILL\. Export again\.$/m);
-    for (const m of [ours, crashed]) nothingLeft(m);
+    for (const m of [ours, crashed, kept]) nothingLeft(m);
     assert.match(c.err, /^CapCut stays open, because you are in it\./m);
     assert.deepEqual([alive(theirs.pid()), fs.existsSync(theirs.lock)], [true, false]);
   });

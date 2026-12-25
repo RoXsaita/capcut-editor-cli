@@ -9,6 +9,7 @@ import {
   BUNDLED_ASSET_DIR, assetSearchRoots, loadPreset, preflight, presetFile, hasBinary,
 } from '../src/core.mjs';
 import { tilde } from '../src/health.mjs';
+import { stageDirFor } from '../src/stage.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 /**
@@ -239,9 +240,10 @@ test('preflight checks the pictures of the preset in use, and its text does not 
   fs.mkdirSync(path.join(home, '.capcutctl'));      // more failures than the table has place for: it names the log file
   fs.writeFileSync(path.join(home, '.capcutctl', 'log.jsonl'), Array.from({ length: 9 }, (_, i) =>
     `${JSON.stringify({ at: new Date().toISOString(), cmd: 'add', kind: 'refused', code: `X${i}` })}\n`).join(''));
-  const stage = path.join(home, '.capcutctl', 'stage', 'demo', '.capcutctl');      // its project is gone: the report names the folder
+  const gone = path.join(home, 'drafts', 'demo');      // the project of this staged copy is gone: the report names the folder
+  const stage = path.join(stageDirFor(gone, path.join(home, '.capcutctl', 'stage')), '.capcutctl');
   fs.mkdirSync(stage, { recursive: true });
-  fs.writeFileSync(path.join(stage, 'stage-of.json'), JSON.stringify({ live: path.join(home, 'drafts', 'demo'), startedAt: '2024-01-01' }));
+  fs.writeFileSync(path.join(stage, 'stage-of.json'), JSON.stringify({ live: gone, startedAt: '2024-01-01' }));
   fs.writeFileSync(path.join(stage, '..', 'draft_info.json'), '{}');
   fs.utimesSync(path.join(stage, '..', 'draft_info.json'), 0, 0);
   const text = (HOME, ...args) => spawnSync(process.execPath, [new URL('../bin/capcutctl.mjs', import.meta.url).pathname, 'preflight', ...args],
@@ -252,7 +254,7 @@ test('preflight checks the pictures of the preset in use, and its text does not 
   assert.match(table, /CapCut drafts folder: ~\/drafts\n/);
   assert.match(table, /and 3 more in ~\/\.capcutctl\/log\.jsonl\n/);
   assert.match(bare, /free disk space: .* available at ~ \(/);
-  assert.match(brief, /^Nobody has touched .* Only ~\/\.capcutctl\/stage\/demo has its edits\. Fix: /);
+  assert.match(brief, /^Nobody has touched .* Only ~\/\.capcutctl\/stage\/demo-\w+ has its edits\. Fix: /);
   const shown = [...`${table}${bare}`.split('\n').filter(line => !/^ +fix: /.test(line)), ...brief.split('\n').map(line => line.split(' Fix: ')[0])];
   for (const line of shown) assert.ok(!line.includes(home), line);
   assert.equal(tilde(`${os.homedir()}2/x, ${os.homedir()}.`), `${os.homedir()}2/x, ~.`, 'the folder of another user is not ours');

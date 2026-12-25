@@ -1101,15 +1101,17 @@ export function activeStage(projectDir) {
   try { marker = readJson(file); } catch { return null; }
   if (marker?.version !== 1 || typeof marker.stage !== 'string') return null;
   if (!fs.existsSync(path.join(marker.stage, 'draft_info.json'))) return null;
-  // `stage start` writes both halves: this marker, and a note in the copy that names this project. A
-  // marker without the other half came with a draft from someone else, or with a copied folder, and
-  // following it would edit another project.
+  // `stage start` writes both halves: this marker, and a note in the copy that names this project and has the
+  // same time. A marker without the other half came with a draft from someone else, or with a copied folder. One
+  // with another time is from another project that had this name. Following it would edit another project.
   const real = dir => { try { return fs.realpathSync.native(dir); } catch { return path.resolve(dir); } };
-  let live = null;
-  try { live = readJson(path.join(marker.stage, STAGE_OF)).live; } catch { /* not a staged copy */ }
-  if (!path.isAbsolute(marker.stage) || typeof live !== 'string' || real(live) !== real(projectDir)) {
+  let live = null, startedAt = null;
+  try { ({ live, startedAt } = readJson(path.join(marker.stage, STAGE_OF))); } catch { /* not a staged copy */ }
+  const named = typeof live === 'string' && real(live) === real(projectDir);
+  if (!path.isAbsolute(marker.stage) || !named || startedAt !== marker.startedAt) {
     throw new CapcutError(`The stage marker of ${path.basename(projectDir)} names ${marker.stage}, which `
-      + (typeof live === 'string' ? `is the staged copy of ${live}. ${STAGE_RENAMED} ` : 'is no staged copy. ')
+      + (named ? 'is now the staged copy of another project that had this name. The copy of this project was put aside: swap the two folders and the stage works again. '
+        : typeof live === 'string' ? `is the staged copy of ${live}. ${STAGE_RENAMED} ` : 'is no staged copy. ')
       + `If the project came from someone else, delete ${file}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
   return marker;

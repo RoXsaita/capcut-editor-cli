@@ -64,7 +64,8 @@ export function watchRun(argv) {
     if (kind === 'verdict' && run.cmd === 'preflight') return;      // it reads this log; its own answer is no news
     // The words of the command itself may stay in the message. A command that is none can be a name.
     const typed = argv.slice(run.cmd === '?' ? 0 : run.cmd.split(' ').length);
-    quietly(() => append({ ...run, kind, ...(error && why(error, typed, kind)),
+    // `why` cannot search for a text that is too long for a pattern. A line without the message is still a line.
+    quietly(() => append({ ...run, kind, ...(error && quietly(() => why(error, typed, kind), { code: error.code })),
       exit, secs: Math.round((Date.now() - began) / 100) / 10, v: version() }));
   });
   return failed;
