@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { shq } from './cli.mjs';
-import { STAGE_OF, readJson } from './core.mjs';
+import { STAGE_OF, STAGE_RENAMED, activeStage, readJson } from './core.mjs';
 import { processStart } from './export-guard.mjs';
 import { DAY, append, quietly, readLog, stateFile } from './run-log.mjs';
 import { stageRoot } from './stage.mjs';
@@ -49,9 +49,12 @@ function oldStages(now) {
   return quietly(() => fs.readdirSync(stageRoot()), []).flatMap(name => quietly(() => {
     const stage = path.join(stageRoot(), name), { live, startedAt } = readJson(path.join(stage, STAGE_OF));
     const days = Math.floor((now - Math.max(Date.parse(startedAt), fs.statSync(path.join(stage, 'draft_info.json')).mtimeMs)) / DAY);
-    const project = path.basename(live);
-    return !(days >= STAGE_DAYS) ? [] : [{ what: `Nobody has touched the staged copy of "${project}" for ${days} days.`,
-      fix: fs.existsSync(live) ? `capcutctl stage commit --project ${shq(project)} (or stage discard)` : `its project is gone: delete ${stage}` }];
+    if (!(days >= STAGE_DAYS)) return [];
+    // The edits can exist only in the copy, so no advice here deletes it. And a new project that has the old
+    // name of the staged one does not count: `stage commit` finds no stage there.
+    const project = path.basename(live), idle = `Nobody has touched the staged copy of "${project}" for ${days} days`;
+    return [quietly(() => activeStage(live)) ? { what: `${idle}.`, fix: `capcutctl stage commit --project ${shq(project)}` }
+      : { what: `${idle}, and no project belongs to it.`, fix: `${STAGE_RENAMED} The edits are only in ${stage}` }];
   }, []));
 }
 

@@ -276,6 +276,10 @@ test('what needs action: the lock of a dead export, an old staged copy, little d
     const dir = path.join(b.state, 'stage', name);
     fs.mkdirSync(path.join(dir, '.capcutctl'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.capcutctl', 'stage-of.json'), JSON.stringify({ version: 1, live, startedAt }));
+    if (fs.existsSync(live)) {
+      fs.mkdirSync(path.join(live, '.capcutctl'), { recursive: true });
+      fs.writeFileSync(path.join(live, '.capcutctl', 'stage.json'), JSON.stringify({ version: 1, stage: dir, startedAt }));
+    }
     fs.writeFileSync(path.join(dir, 'draft_info.json'), '{}');
     fs.utimesSync(path.join(dir, 'draft_info.json'), new Date(touched), new Date(touched));
   };
@@ -295,8 +299,9 @@ test('what needs action: the lock of a dead export, an old staged copy, little d
   stage('old', b.project, ago(20), ago(4.5));
   stage('orphan', path.join(b.drafts, 'gone'), ago(9.5), ago(30));
   assert.deepEqual((await what()).sort(), [
-    'Nobody has touched the staged copy of "gone" for 9 days. its project is gone: delete ' + path.join(b.state, 'stage', 'orphan'),
-    'Nobody has touched the staged copy of "project" for 4 days. capcutctl stage commit --project project (or stage discard)']);
+    'Nobody has touched the staged copy of "gone" for 9 days, and no project belongs to it. If you renamed the project, '
+      + `give it that name back and the stage works again. The edits are only in ${path.join(b.state, 'stage', 'orphan')}`,
+    'Nobody has touched the staged copy of "project" for 4 days. capcutctl stage commit --project project']);
   fs.rmSync(path.join(b.state, 'stage'), { recursive: true });
 
   assert.deepEqual(await what({ statfs: () => ({ bavail: 9.94e6, bsize: 1000 }) }), ['Only 9.9 GB of disk space is free. make room; an export stops below 5 GB']);
@@ -304,6 +309,28 @@ test('what needs action: the lock of a dead export, an old staged copy, little d
 
   b.write({ at: ago(1), cmd: 'cut', kind: 'refused', code: 'X' }, { at: ago(1), cmd: 'add', kind: 'crash', msg: 'null is not iterable', where: 'add.mjs:12' });
   assert.deepEqual(await what(), ['capcutctl add crashed: null is not iterable repair the tool at src/add.mjs:12']);
+});
+
+test('the staged copy of a renamed project: the advice brings its edits back, and nothing says to delete them', async () => {
+  const b = box({ name: 'Demo' }), at = name => ['--root', b.drafts, '--project', name], renamed = path.join(b.drafts, 'Other');
+  const later = async () => (await b.health({ now: Date.now() + 5 * DAY })).action.map(({ what, fix }) => `${what} ${fix}`);
+  assert.equal(b.cli('stage', 'start', ...at('Demo')).status, 0);
+  assert.equal(b.cli('split', ...at('Demo'), '--at', '1').status, 0, 'an edit that is only in the copy');
+  assert.deepEqual(await later(), ['Nobody has touched the staged copy of "Demo" for 5 days. capcutctl stage commit --project Demo']);
+
+  fs.renameSync(b.project, renamed);
+  const wayBack = /If you renamed .*? works again\./.exec(b.cli('inspect', ...at('Other')).stderr)[0], told = await later();
+  assert.equal(told.length, 1);
+  assert.ok(told[0].includes(wayBack), told[0]);
+  assert.doesNotMatch(told[0], /delete|discard|capcutctl stage/);
+  writeCliProject(b.drafts, path.join(b.home, 'take.mp4'), { name: 'Demo' });
+  assert.deepEqual(await later(), told, 'a new project with the old name has no part in it');
+  fs.rmSync(b.project, { recursive: true });
+
+  fs.renameSync(renamed, b.project);
+  assert.equal(b.cli('stage', 'commit', ...at('Demo'), '--force-running').status, 0);
+  const draft = JSON.parse(fs.readFileSync(path.join(b.project, 'draft_info.json'), 'utf8'));
+  assert.equal(draft.tracks.find(track => track.name === 'content').segments.length, 3, 'the edit is in the project');
 });
 
 test('--brief: no line when nothing needs action, else at most 5; a crash one time, the rest until it is done', async () => {

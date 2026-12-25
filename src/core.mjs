@@ -1101,11 +1101,14 @@ export function activeStage(projectDir) {
   try { live = readJson(path.join(marker.stage, STAGE_OF)).live; } catch { /* not a staged copy */ }
   if (!path.isAbsolute(marker.stage) || typeof live !== 'string' || real(live) !== real(projectDir)) {
     throw new CapcutError(`The stage marker of ${path.basename(projectDir)} names ${marker.stage}, which `
-      + (typeof live === 'string' ? `is the staged copy of ${live}. If you renamed the project, give it that name back and the stage works again. ` : 'is no staged copy. ')
+      + (typeof live === 'string' ? `is the staged copy of ${live}. ${STAGE_RENAMED} ` : 'is no staged copy. ')
       + `If the project came from someone else, delete ${file}.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
   }
   return marker;
 }
+
+/** The way back to a staged copy without its project. `preflight` says it too (health.mjs). */
+export const STAGE_RENAMED = 'If you renamed the project, give it that name back and the stage works again.';
 
 /** A staged copy lives outside CapCut's drafts folder, so CapCut can neither see nor save it. */
 export function isStageDir(projectDir) {
