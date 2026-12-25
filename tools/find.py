@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import change_index
 from audio_index import _write_json_atomic, same_source, source_key, source_token
+from path_batch import run_on_paths
 
 CACHE = os.path.expanduser("~/Downloads/.video-index")
 OCR_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vision", "ocr")
@@ -404,10 +405,7 @@ def _ocr_frames(paths):
     if not paths:
         return []
     try:
-        result = subprocess.run(
-            [OCR_BIN, "--batch", "--languages", "en-US,ar"],
-            input="".join(f"{path}\n" for path in paths), capture_output=True, text=True,
-        )
+        result = run_on_paths([OCR_BIN, "--batch", "--languages", "en-US,ar"], paths)
     except OSError as error:
         raise SystemExit(f"could not run the Vision OCR helper: {error}") from None
     lines = (result.stdout or "").splitlines()
