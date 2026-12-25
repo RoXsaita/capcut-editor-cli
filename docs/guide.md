@@ -57,6 +57,22 @@ delivery format, so those findings read "proxy-only, verify on the full-rate exp
 failing. A scan at 24 fps or more keeps all of them at FAIL. Audio checks (peak, clipping, loudness)
 still judge the proxy's own audio.
 
+**Which clips show the talking head?** Captions, proof and still stretches are judged against them. The
+label of a clip (`desc`) settles it. Without one the gate takes a hint from the file name, and else the
+take that runs longest; `face-label` warns and names the clips when that can be wrong. Name every clip of
+the talking head `face …` and the others `scene: …`:
+
+```json
+{ "version": 1, "operations": [
+  { "op": "segment.patch", "selector": { "id": "SEGMENT-ID" }, "set": { "desc": "face line 1" } }
+] }
+```
+
+```sh
+capcutctl scenes --project "My Edit"                      # every clip with its id, label and file
+capcutctl apply  --project "My Edit" --spec labels.json
+```
+
 ## Motion graphics
 
 Kinetic type, counters, callouts and the CTA card are deterministic HTML/JS templates rendered in

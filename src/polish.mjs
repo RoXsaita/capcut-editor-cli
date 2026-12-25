@@ -8,6 +8,9 @@ import { carryLevels, snapshotLevels } from './levels.mjs';
 import { hasClipAnimations } from './animations.mjs';
 import { resolveClip } from './add.mjs';
 import { partForMedia, takeParts, vtInPart } from './rl2-take.mjs';
+import { canvasShare, clipBox, clipOpacity, hidesBelow, isSwitchedOff } from './mograph-geometry.mjs';
+import { seeThrough } from './alpha.mjs';
+import { isBrollSegment } from './broll-lint.mjs';
 import { isLayoutPlateDesc, readMetaRecord } from './repair.mjs';
 import { detachLibraryIdentity, localizeAudioFile, probeAudioDuration } from './local-audio.mjs';
 
@@ -75,7 +78,7 @@ function isVisibleBroll(doc, segment, track, trackIndex, principalIndex, videos 
   const markedScreen = isScreenRecording(segment);
   const belowPrincipal = trackIndex < principalIndex;
   const markedAbovePrincipal = trackIndex > principalIndex && markedScreen;
-  if (!track || track.type !== 'video' || track.flag === 0 || track.hidden === true || track.visible === false
+  if (!track || track.type !== 'video' || track.flag === 0 || clipOpacity(segment, track) <= 0
       || (!belowPrincipal && !markedAbovePrincipal)
       || isScreenHelper(segment) || desc.startsWith('sig:')) return false;
   const material = videos.get(segment.material_id);
@@ -84,15 +87,136 @@ function isVisibleBroll(doc, segment, track, trackIndex, principalIndex, videos 
   if (material.type && material.type !== 'video') return false;
   const file = String(material.path || '').toLowerCase();
   if (/\.(png|jpe?g|gif|webp|heic)$/.test(file)) return false;
-  if ((segment.clip?.alpha ?? 1) <= 0) return false;
-  const alphaGroups = (segment.common_keyframes || []).filter(group => group.property_type === 'KFTypeAlpha');
-  if (alphaGroups.length && alphaGroups.every(group => (group.keyframe_list || []).length > 0
-      && group.keyframe_list.every(keyframe => Array.isArray(keyframe.values)
-        && keyframe.values.length > 0 && keyframe.values.every(value => Number(value) <= 0)))) return false;
   return Boolean(segment.source_timerange && segment.target_timerange);
 }
 
 function r2(n) { return Math.round(n * 100) / 100; }
+
+const FACE_FILE = /(^|[^a-z])(face|twin|a-?roll|room)([^a-z]|$)/i;
+const RECORDING = /^(screen|b-?roll)\b/i;
+/** How a computer and a phone name a recording of their screen. */
+const RECORDING_FILE = /screen[ _-]?(record|cast)|screen-\d{6}|rpreplay/i;
+const hasFaceLabel = s => /(^|\s)face(\b|:)/i.test(s.desc || '') && !RECORDING.test(s.desc);
+const fileOf = (s, videos) => path.basename(videos.get(s.material_id)?.path || '') || String(s.material_id);
+/** `new` and `cut` number their clips: "scene 3" says as little as no label. */
+const NO_LABEL = /^(scene \d+)?$/;
+/** Is this clip a recording of a screen, by its label or its file? */
+const isRecording = (s, media) => RECORDING.test(s.desc || '') || RECORDING_FILE.test(path.basename(media?.path || '')) || isBrollSegment(s, media);
+/** Is this clip called a face, by its label or its file? "B-roll: hands over the face" is not. */
+export const isNamedFace = (s, videos) => hasFaceLabel(s) || (FACE_FILE.test(fileOf(s, videos)) && !isRecording(s, videos.get(s.material_id)));
+/** May this clip show a talking head? It is a film that we did not render, and nothing says what it is. */
+const mayBeFace = (s, media) => NO_LABEL.test(s.desc || '') && !['photo', 'gif'].includes(media?.type) && !media?.capcutctl_mograph && !isRecording(s, media);
+/**
+ * The clips of the main track that show the talking head; a build puts scenes, panels and screens there too. A label settles
+ * it. A file name only hints ("face-id-demo.mp4" is a recording): a take without a label that runs longer wins. Without
+ * any name the face is the take that runs longest, and every one at least half as long, for a head filmed line by line
+ * is many files. `everyTake` takes the short ones too. A clip with another label is what its label says.
+ */
+export function faceClips(doc, principal, videos = videosById(doc), { everyTake = false } = {}) {
+  const clips = principal?.track.segments || [], seconds = new Map();
+  const add = (key, s) => seconds.set(key, (seconds.get(key) || 0) + (s.target_timerange?.duration || 0));
+  const named = new Set(clips.filter(s => isNamedFace(s, videos)).map(s => fileOf(s, videos)));
+  for (const s of clips) {
+    const media = videos.get(s.material_id), file = fileOf(s, videos);
+    if (named.has(file)) add(named, s);
+    else if (mayBeFace(s, media)) add(file, s);
+  }
+  const byName = seconds.get(named) || 0;
+  seconds.delete(named);
+  const longest = Math.max(0, ...seconds.values());
+  if (!clips.some(hasFaceLabel) && longest > byName) for (const [file, t] of seconds) if (everyTake || t >= longest / 2) named.add(file);
+  return new Set(clips.filter(s => named.has(fileOf(s, videos))));
+}
+
+/**
+ * The track of the talking head, or null. principalTrack wants one without gaps; an edit in the style of a film takes the
+ * face away under full-frame scenes. Then the clips that are named as a face tell which track it is.
+ */
+export function talkingTrack(doc) {
+  const videos = videosById(doc), principal = optionalPrincipal(doc, null);
+  if (principal && [...faceClips(doc, principal, videos)].some(s => clipOpacity(s, principal.track) > 0)) return principal;
+  let best = null, most = 0;
+  for (const [index, track] of doc.tracks.entries()) {
+    if (track.type !== 'video') continue;
+    const seconds = (track.segments || []).filter(s => isNamedFace(s, videos) && !isLayoutOrPlate(doc, s, videos)
+      && videos.get(s.material_id)?.type !== 'photo' && clipOpacity(s, track) > 0)
+      .reduce((sum, s) => sum + (s.target_timerange?.duration || 0), 0);
+    if (seconds > most) { best = { index, track }; most = seconds; }
+  }
+  return best || principal;
+}
+
+/** Can nobody look through this clip? Its pixels say so. For a file that cannot be read its label has to do. */
+export function isSolid(segment, media, projectDir = null) {
+  const open = seeThrough(resolveMediaPath(media.path, projectDir) || media.path);
+  return open == null ? isRecording(segment, media) : !open;
+}
+
+/** The clips of the video tracks that a viewer can see, with their files, and a test that says which of them are on at a timeline second. */
+const shownClips = (doc, videos) => allSegments(doc).filter(({ segment: s, track }) => track.type === 'video' && s.target_timerange && clipOpacity(s, track) > 0)
+  .map(row => ({ ...row, media: videos.get(row.segment.material_id) }));
+const isOn = ({ segment: { target_timerange: r } }, t) => r.start <= US(t) && US(t) < r.start + r.duration;
+
+/** The clips above track `index` that show something else than the face: not another take of it, nor its own file once more. */
+function clipsOver(doc, index, faces, videos) {
+  const files = new Set([...faces].map(s => fileOf(s, videos)));
+  return shownClips(doc, videos).filter(({ segment: s, trackIndex, media }) => trackIndex > index && media && !isNamedFace(s, videos)
+    && !(NO_LABEL.test(s.desc || '') && files.has(fileOf(s, videos))));
+}
+
+/**
+ * A test for timeline seconds: does a scene or a recording above track `index` hide everything on it? With `everyTake`, not
+ * where it may be another take of the face.
+ */
+export function hiddenFromAbove(doc, index, faces, { videos = videosById(doc), projectDir = null, everyTake = false } = {}) {
+  const over = clipsOver(doc, index, faces, videos).filter(row => !(everyTake && mayBeFace(row.segment, row.media)));
+  return t => over.some(row => isOn(row, t) && hidesBelow(doc, row, row.media, t, { opaque: () => isSolid(row.segment, row.media, projectDir) }));
+}
+
+/**
+ * What the draft does not say about its face. `taken`: the files that count as the face. `open`: files that may show it too,
+ * and where they come first: a take that is only too short to count, and a full-frame film above it without a label. Not one
+ * in slow motion or much faster: nobody speaks like that, and all 2,993 named face clips of 299 real drafts run at speed 1.
+ */
+export function unnamedFaces(doc, { projectDir = null } = {}) {
+  const principal = talkingTrack(doc), videos = videosById(doc);
+  if (!principal) return { taken: [], open: [] };
+  const faces = faceClips(doc, principal, videos), takes = faceClips(doc, principal, videos, { everyTake: true });
+  const middle = ({ target_timerange: r }) => (r.start + r.duration / 2) / 1e6;
+  const clips = shownClips(doc, videos), short = clips.filter(({ segment: s }) => takes.has(s) && !faces.has(s));
+  const inserts = new Set(clips.filter(({ segment: s }) => s.speed < 0.95 || s.speed >= 1.5).map(({ segment: s }) => fileOf(s, videos)));
+  const over = clipsOver(doc, principal.index, faces, videos).filter(row => mayBeFace(row.segment, row.media)
+    && hidesBelow(doc, row, row.media, middle(row.segment), { opaque: () => isSolid(row.segment, row.media, projectDir) }));
+  const open = [...short, ...over].map(({ segment: s }) => ({ file: fileOf(s, videos), t: r2(s.target_timerange.start / 1e6) }))
+    .filter(c => !inserts.has(c.file)).sort((a, b) => a.t - b.t);
+  return { taken: [...new Set([...faces].map(s => fileOf(s, videos)))], open: open.filter((c, i) => open.findIndex(o => o.file === c.file) === i) };
+}
+
+/** A test for timeline seconds: does the frame show nothing but photos that do not move? */
+export function onlyStills(doc, { projectDir = null } = {}) {
+  const clips = shownClips(doc, videosById(doc));
+  const moves = s => hasClipAnimations(doc, s) || (s.common_keyframes || []).some(k => k.keyframe_list?.length > 1);
+  return t => {
+    const here = clips.filter(row => isOn(row, t)).sort((a, b) => a.trackIndex - b.trackIndex);
+    const base = here.findLastIndex(row => row.media && hidesBelow(doc, row, row.media, t, { opaque: () => isSolid(row.segment, row.media, projectDir) }));
+    return base >= 0 && here.slice(base).every(({ segment: s, media }) => media?.type === 'photo' && !moves(s));
+  };
+}
+
+/** Under this share of the frame a picture is a logo or a sticker, not something to look at instead of the face. */
+const PICTURE_SHARE = 0.05;
+
+/** A test for timeline seconds: does the viewer see only the talking head, with no recording, scene or panel? */
+export function onlyFace(doc, { projectDir = null } = {}) {
+  const principal = talkingTrack(doc);
+  if (!principal) return () => false;
+  const ctx = planCtx(doc, projectDir), faces = faceClips(doc, principal, ctx.videos), hidden = hiddenFromAbove(doc, principal.index, faces, { videos: ctx.videos, projectDir });
+  // Measured where it stands at that second: a panel rests outside the frame and its keyframes bring it in.
+  const large = ({ segment: s, media: m }, t) => !(m?.width > 0 && m?.height > 0) || canvasShare(clipBox(s, m, doc.canvas_config, t), doc.canvas_config) >= PICTURE_SHARE;
+  const own = shownClips(doc, ctx.videos).filter(({ segment: s, trackIndex: i }) => i === principal.index && !faces.has(s));
+  const above = shownClips(doc, ctx.videos).filter(({ segment: s, trackIndex: i }) => i > principal.index && /^(panel|graphics|broll|screen|scene)\b/i.test(s.desc || ''));
+  return t => !own.some(row => isOn(row, t)) && !above.some(row => isOn(row, t) && large(row, t)) && !hidden(t) && !coveringBroll(doc, t, principal.index, ctx);
+}
 
 /** The visible, in-content B-roll for one principal index, in allSegments order. */
 function brollList(doc, principalIndex, ctx) {
@@ -447,6 +571,10 @@ function isLayoutOrPlate(doc, segment, videos = videosById(doc)) {
  * So: skip plates and layout:* overlays, skip the empty main track, allow a single
  * continuous clip, pick the longest gapless-from-zero video track, and if several
  * share that span, the highest index (the face sits above the B-roll).
+ *
+ * A track that never shows a clip (opacity 0 all the time) is skipped too, but not where only
+ * it has sound: there it carries the voice under other pictures. A clip that our own screen
+ * layout hides is still the face.
  */
 export function principalTrack(doc, explicit = null) {
   if (explicit != null) {
@@ -459,7 +587,7 @@ export function principalTrack(doc, explicit = null) {
   for (const [index, track] of doc.tracks.entries()) {
     if (track.type !== 'video' || track.flag === 0) continue;
     const segs = [...(track.segments || [])]
-      .filter(s => s.target_timerange && !isLayoutOrPlate(doc, s, videos))
+      .filter(s => s.target_timerange && !isSwitchedOff(s, track) && !isLayoutOrPlate(doc, s, videos))
       .sort((a, b) => a.target_timerange.start - b.target_timerange.start);
     if (!segs.length) continue;
     let gap = false, cursor = segs[0].target_timerange.start;
@@ -470,7 +598,8 @@ export function principalTrack(doc, explicit = null) {
     if (gap) continue;
     if (segs[0].target_timerange.start > 20000) continue;
     const span = (cursor - segs[0].target_timerange.start) / 1e6;
-    candidates.push({ index, track, span });
+    candidates.push({ index, track, span, shown: segs.some(s => s.screen_layout_hidden === true || clipOpacity(s, track) > 0),
+      heard: segs.some(s => (s.volume ?? 1) > 0 && videos.get(s.material_id)?.has_audio !== false) });
   }
   if (!candidates.length) {
     throw new CapcutError(
@@ -478,9 +607,10 @@ export function principalTrack(doc, explicit = null) {
       + 'Transitions must ride one continuous track or CapCut drops them on load. Pass --track N to override.',
       { code: 'NO_PRINCIPAL_TRACK', exitCode: 2 });
   }
-  const longest = Math.max(...candidates.map(c => c.span));
-  const top = candidates.filter(c => longest - c.span < 0.05);
-  return top.at(-1);
+  const usable = candidates.filter(c => c.shown || (c.heard && !candidates.some(o => o.shown && o.heard)));
+  const pool = usable.length ? usable : candidates;
+  const longest = Math.max(...pool.map(c => c.span));
+  return pool.findLast(c => longest - c.span < 0.05);
 }
 
 /**
@@ -1277,9 +1407,10 @@ export function coldOpen(doc, { seconds = 5, projectDir = null } = {}) {
   const contentEnd = ctx.boundaryUs / 1e6;
   const sampleEnd = Math.min(t0 + seconds, contentEnd);
   let n = 0, covered = 0;
+  const bare = onlyFace(doc, { projectDir });
   for (let t = t0 + 0.2; t < sampleEnd; t += 0.5) {
     n++;
-    if (coveringBroll(doc, t, principal.index, ctx)) covered++;
+    if (!bare(t)) covered++;
   }
   if (!n) return null;
   if (covered / n >= 0.5) return null;

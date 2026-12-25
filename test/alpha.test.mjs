@@ -35,9 +35,75 @@ test('a straight-alpha overlay leaks colour; premultiplyFile removes it, keeps t
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
-import { alphaSampleTimes, projectAlphaLeaks } from '../src/alpha.mjs';
-import { gateReport } from '../src/gate.mjs';
+test('what ProRes rounds is not a leak: the file is left as it is', { skip: !hasFfmpeg }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alpha-'));
+  try {
+    const grey = (name, over) => {
+      const file = path.join(dir, name);
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=64x32:d=0.5,format=rgba',
+        '-vf', `geq=r=${100 + over}:g=${100 + over}:b=${100 + over}:a=100`, ...PRORES_ALPHA_ARGS, file]);
+      return file;
+    };
+    const rounded = grey('rounded.mov', 6), before = fs.readFileSync(rounded);
+    assert.equal(straightAlphaLeak(rounded).leak, 0);
+    assert.equal(premultiplyFile(rounded).changed, false);
+    assert.ok(before.equals(fs.readFileSync(rounded)), 'not written again');
+    assert.ok(straightAlphaLeak(grey('haze.mov', 10)).leak > 0, 'a faint haze is still found');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+import { alphaSampleTimes, paintedBox, projectAlphaLeaks, seeThrough } from '../src/alpha.mjs';
+import { captionsOnFace, gateReport } from '../src/gate.mjs';
 import { resolveMediaPath } from '../src/core.mjs';
+
+test('a graphic is judged where it is painted: not at its empty edge, not at its glow, and at every row it grows', { skip: !hasFfmpeg }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alpha-'));
+  try {
+    const media = { width: 64, height: 64 }, box = { x: 200, y: 200, w: 640, h: 640 };
+    const render = (name, solid) => { const level = `if(${solid},255,30)`;          // solid where asked, a glow all around it
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=1:r=30,format=rgba',
+        '-vf', `geq=r='${level}':g='${level}':b='${level}':a='${level}'`, ...PRORES_ALPHA_ARGS, path.join(dir, name)]);
+      return path.join(dir, name); };
+    const lower = 'between(X,16,47)*between(Y,32,47)', title = render('title.mov', lower);
+    const list = render('list.mov', `${lower}+between(X,16,47)*lte(Y,7)*gte(T,0.5)`);     // a second row, up in the top bar, after half a second
+    assert.deepEqual(paintedBox(title, media, box, [0.5]), { x: 360, y: 520, w: 320, h: 160 });
+    assert.deepEqual([paintedBox(list, media, box, [0.2]).y, paintedBox(list, media, box, [0.2, 0.8]).y], [520, 200]);
+    assert.equal(paintedBox(path.join(dir, 'gone.mov'), media, box, [0.5]), null);
+    const range = (start, duration) => ({ start: start * 1e6, duration: duration * 1e6 });
+    const zones = (name, { from = 0, length = 1, speed = 1 } = {}) => gateReport({ canvas_config: { width: 1080, height: 1920 },
+      materials: { videos: [{ id: 'F', type: 'video', path: '/x/face.mp4', width: 1080, height: 1920 },
+        { id: 'T', type: 'video', path: path.join(dir, name), ...media, capcutctl_mograph: { template: 'hook-title', box } }] },
+      tracks: [{ type: 'video', name: 'content', segments: [{ id: 'F', material_id: 'F', desc: 'face', target_timerange: range(0, 6), source_timerange: range(0, 6) }] },
+        { type: 'video', name: 'graphics', segments: [{ id: 'T', material_id: 'T', desc: 'mograph:t', target_timerange: range(1, length), source_timerange: range(from, length * speed), speed,
+          clip: { alpha: 1, scale: { x: 640 / 1080, y: 640 / 1080 }, transform: { x: 520 / 540 - 1, y: 1 - 520 / 960 } } }] }] }, { projectDir: dir }).checks.find(c => c.id === 'safe-zones').ok;
+    assert.equal(zones('title.mov'), true, 'its box starts at y 200, under the top bar; what is painted starts at y 520');
+    assert.equal(zones('gone.mov'), false, 'a file that cannot be read is judged by its box');
+    assert.equal(zones('list.mov'), false, 'the row that comes late is under the bar');
+    assert.equal(zones('list.mov', { length: 0.4 }), true, 'this clip ends before the row comes');
+    assert.equal(zones('list.mov', { length: 0.4, from: 0.55 }), false, 'this one starts after it');
+    assert.equal(zones('list.mov', { length: 0.45, speed: 2 }), false, 'and at double speed it comes after a quarter of a second');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 25 Dec 2026: a full-frame label with a transparent ground was called "B-roll", and hid the face from every check.
+test('a .mov hides the face when its pixels do, whatever its label says', { skip: !hasFfmpeg }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alpha-'));
+  try {
+    const render = (name, alpha) => { execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=90x160:d=0.5:r=30,format=rgba',
+      '-vf', `geq=r=200:g=0:b=0:a='${alpha}'`, ...PRORES_ALPHA_ARGS, path.join(dir, name)]); return path.join(dir, name); };
+    const label = render('label.mov', 'if(lt(Y,40),255,0)'), solid = render('solid.mov', '255');
+    assert.deepEqual([seeThrough(label), seeThrough(solid), seeThrough(path.join(dir, 'gone.mov'))], [true, false, null]);
+    const range = (start, duration) => ({ start: start * 1e6, duration: duration * 1e6 });
+    const words = (file, desc) => captionsOnFace({ canvas_config: { width: 1080, height: 1920 }, materials: { videos: [{ id: 'F', type: 'video', path: '/x/face.mp4', width: 1080, height: 1920 },
+      { id: 'O', type: 'video', path: file, width: 1080, height: 1920 }] }, tracks: [
+      { type: 'video', name: 'content', segments: [{ id: 'F', material_id: 'F', desc: 'face', target_timerange: range(0, 6), source_timerange: range(0, 6) }] },
+      { type: 'video', name: 'top', segments: [{ id: 'O', material_id: 'O', desc, target_timerange: range(0, 6), source_timerange: range(0, 6) }] },
+      { type: 'text', name: 'captions:x', segments: [{ id: 'C', material_id: 'T', target_timerange: range(1, 0.4), clip: { scale: { x: 1, y: 1 }, transform: { x: 0, y: 0 } } }] }] }, dir).length;
+    assert.equal(words(label, 'B-roll: a price tag'), 1);
+    assert.equal(words(solid, 'scene: the bill'), 0);
+    assert.equal(words(path.join(dir, 'gone.mov'), 'B-roll: a demo'), 0, 'for a file that cannot be read the label has to do');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 const probeStreams = file => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name',
   '-of', 'json', file], { encoding: 'utf8' })).streams.map(s => `${s.codec_type}:${s.codec_name}`);

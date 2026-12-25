@@ -1,10 +1,11 @@
 import fs from 'node:fs';
-import { CapcutError, contentEndUs } from './core.mjs';
+import { CapcutError, allSegments, contentEndUs } from './core.mjs';
 import { pictureChanges, planPolish, cutPoints, seamVariety, principalTrack, coldOpen } from './polish.mjs';
 import { renderTimeline } from './timeline.mjs';
 import { musicPrompt, musicCachePaths } from './music.mjs';
 import { scoreCrispness, crispnessLine } from './crispness.mjs';
 import { lintProjectBroll } from './broll-lint.mjs';
+import { isMusicSegment } from './loudness.mjs';
 
 const S = us => (us || 0) / 1e6;
 const r2 = n => Math.round(n * 100) / 100;
@@ -26,15 +27,15 @@ function transitionTimes(doc) {
 }
 
 function musicState(doc, projectDir) {
-  const track = (doc.tracks || []).find(t => t.type === 'audio' && t.name === 'finish-music');
-  const seg = track?.segments?.find(s => (s.desc || '') === 'finish:music');
+  const audios = new Map((doc.materials?.audios || []).map(m => [m.id, m]));
+  const seg = allSegments(doc).find(({ track, segment }) => track.type === 'audio' && segment.volume !== 0
+    && isMusicSegment(track, segment, audios.get(segment.material_id)))?.segment;
   const cache = projectDir ? musicCachePaths(projectDir) : null;
-  const material = (doc.materials?.audios || []).find(m => m.id === seg?.material_id);
   return {
     present: Boolean(seg),
     volume: seg?.volume ?? null,
     cached: Boolean(cache && fs.existsSync(cache.file)),
-    file: material?.path || null,
+    file: audios.get(seg?.material_id)?.path || null,
   };
 }
 
@@ -73,8 +74,8 @@ function countFaceZooms(doc) {
  * The opening proof is a safety gate for finalization. A plain `cut --keep` remains a
  * review/build stage; only finish/polish writes call the assertion below.
  */
-export function firstPictureProof(doc, { seconds = 5 } = {}) {
-  const miss = coldOpen(doc, { seconds });
+export function firstPictureProof(doc, { seconds = 5, projectDir = null } = {}) {
+  const miss = coldOpen(doc, { seconds, projectDir });
   return miss
     ? { ok: false, code: 'FIRST_PICTURE_NOT_PROOF', ...miss }
     : { ok: true, code: 'FIRST_PICTURE_PROOF' };
@@ -116,7 +117,7 @@ export function finishScorecard(doc, { projectDir = null, width = 64 } = {}) {
               || (t.name === 'sig-endcard' && !(s.desc || '').startsWith('sig:sfx')))
     .map(s => ({ at: r2(S(s.target_timerange.start)), desc: s.desc || t.name })));
   const timeline = renderTimeline(doc, { width });
-  const proof = firstPictureProof(doc);
+  const proof = firstPictureProof(doc, { projectDir });
   return {
     duration: r2(duration),
     timeline: timeline.text,
@@ -136,7 +137,7 @@ export function finishScorecard(doc, { projectDir = null, width = 64 } = {}) {
     faceZooms: countFaceZooms(doc),
     validationScope: 'Structural/edit-plan diagnostics only. Check picture and sound in CapCut before delivery.',
     brollHot: volumeOutliers(doc),
-    coldOpen: coldOpen(doc),
+    coldOpen: coldOpen(doc, { projectDir }),
     firstPictureProof: proof,
     crispness: scoreCrispness(doc, { projectDir }),
     brollLint: lintProjectBroll(doc, { projectDir }),

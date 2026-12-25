@@ -60,6 +60,7 @@ test('every export is X-rayed with its transcript and gated; Gemini only reviews
   assert.equal(result.gate.verdict, 'FAIL');
   assert.ok(result.gate.failed.includes('captions') && result.gate.failed.includes('ending') && result.gate.failed.includes('speech'));
   assert.equal(reviewed, false, 'a failing export is not sent to Gemini');
+  assert.match(result.review.skipped, /gate is FAIL/, 'and it says so');
   assert.ok(fs.existsSync(path.join(project, '.capcutctl', 'gate.json')));
 });
 

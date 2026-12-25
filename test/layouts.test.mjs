@@ -1263,6 +1263,21 @@ test('the gate fails a screen card with nothing under it and passes it over the 
   }, { plate });
 });
 
+test('a recording that fills the frame is background enough for a circle; bars and see-through files are not', () => withPlate(() => {
+  const f = fixture();
+  applySpec(f.project, buildLayoutSpec(f.project, 'circle', { segments: ['SUBJECT'] }), { forceRunning: true });
+  const over = (file, scale) => {
+    const doc = activeDoc(f), { target_timerange, source_timerange } = subjectOf(doc);
+    if (file) {
+      doc.materials.videos.push({ id: 'UNDER', type: 'video', path: file, duration: 10_000_000, width: 1080, height: 1920 });
+      doc.tracks[0].segments.push({ id: 'U', material_id: 'UNDER', desc: 'shot 3', target_timerange, source_timerange,
+        clip: { scale: { x: scale, y: scale }, transform: { x: 0, y: 0 }, rotation: 0, alpha: 1 } });
+    }
+    return gateReport(doc, { projectDir: f.project }).checks.find(c => c.id === 'card-background').ok;
+  };
+  assert.deepEqual([over(null), over('/x/shot.mp4', 1), over('/x/shot.mp4', 0.8), over('/x/graphic.mov', 1)], [false, true, false, false]);
+}, { plate: false }));
+
 test('scenes picks the keyed transcript whose token matches the take, never the first by name', () => {
   const f = fixture();
   const original = path.join(f.temp, 'Shared', 'face.mp4');

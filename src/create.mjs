@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import {
   CapcutError, DEFAULT_ROOT, LIVE_FILE_NAMES, PRESET_PARK_GAP_US, activeStage, assertCapcutClosed,
-  clone, copyTree, listProjects, loadPreset, readJson, resolveProject, stableJson, uuid, localizeMedia,
+  clone, copyTree, listProjects, loadPreset, readJson, resolveProject, shq, stableJson, uuid, localizeMedia,
   requireBinary, withProjectLock
 } from './core.mjs';
 import { STATE_DIR } from './native.mjs';
@@ -658,5 +658,5 @@ export function removeProject(name, options = {}) {
     return dropped;
   });
   return { removed: projectDir, recycled: dest, registryEntriesRemoved: removedEntries,
-           dryRun: Boolean(options.dryRun), restore: `mv "${dest}" "${projectDir}"` };
+           dryRun: Boolean(options.dryRun), restore: `mv ${shq(dest)} ${shq(projectDir)}` };
 }

@@ -58,7 +58,8 @@ test('edit plans refuse unknown keys and graphics without a time', () => {
 test('gate fails a static full-face edit and names why', () => {
   const report = gateReport(docOf(buildProject()));
   assert.equal(report.verdict, 'FAIL');
-  for (const id of ['hook', 'proof', 'max-static', 'first-picture']) assert.ok(report.failed.includes(id), `expected ${id} to fail`);
+  for (const id of ['hook', 'proof', 'max-static']) assert.ok(report.failed.includes(id), `expected ${id} to fail`);
+  assert.ok(!report.failed.includes('first-picture'), 'a face from the first frame is one fault: proof says it');
   assert.match(report.scope, /cannot see pixels/);
 });
 

@@ -13,13 +13,16 @@
  */
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { resolveMediaPath } from './core.mjs';
+import { allSegments, resolveMediaPath } from './core.mjs';
+import { classifyLoudnessRole, isKnownEffect, isSoundEffect } from './loudness.mjs';
 import { principalTrack } from './polish.mjs';
 import { isLayoutPlateDesc } from './repair.mjs';
 import { loadWords } from './anchors.mjs';
 import { findIndexForMaterial, shiftWords } from './video-index.mjs';
 
 export const CLIPPED_WITHIN_DB = 22;
+// The loud parts of real speech sit at -34 dB or more, room noise at -59 or less (221 projects, Dec 2026).
+const NO_SPEECH_DB = -45;
 const BIN_S = 0.01, EDGE_BINS = 3, CONTEXT_S = 2, RATE = 16000;
 const S = us => (us || 0) / 1e6;
 const r2 = n => Math.round(n * 100) / 100;
@@ -39,13 +42,19 @@ export function readLevels(file, from, to) {
   return { start, db };
 }
 
-/** How far the quieter side of source time `at` sits below the speech in `levels` (0 = at speech level). */
+/** The level of the speech in these steps, or null when they hold none. */
+function speechLevel(db) {
+  const level = [...db].sort((a, b) => a - b)[Math.floor(db.length * 0.9)];
+  return level >= NO_SPEECH_DB ? level : null;
+}
+
+/** How far the quieter side of source time `at` sits below the speech in `levels` (0 = at speech level, Infinity = no speech cut here). */
 export function belowSpeech(levels, at, { side }) {
   const cut = Math.round((at - levels.start) / BIN_S);
   const before = levels.db.slice(Math.max(0, cut - EDGE_BINS), cut), after = levels.db.slice(cut, cut + EDGE_BINS);
   if (!before.length || !after.length) return Infinity;      // the media starts or ends here
-  const speech = (side === 'out' ? levels.db.slice(0, cut) : levels.db.slice(cut)).sort((a, b) => a - b);
-  return speech[Math.floor(speech.length * 0.9)] - Math.min(Math.max(...before), Math.max(...after));
+  const speech = speechLevel(side === 'out' ? levels.db.slice(0, cut) : levels.db.slice(cut));
+  return speech == null ? Infinity : speech - Math.min(Math.max(...before), Math.max(...after));
 }
 
 /** Letters only, spelling variants folded, the joined Arabic "and" dropped: «وهون» repeats «هون». */
@@ -115,4 +124,28 @@ export function seamWords(doc, { projectDir = null, levelsFor = readLevels, word
     if (word) out.repeated.push({ t: r2(b.t), word });
   }
   return { ...out, unchecked: [...unchecked], noWords: [...noWords] };
+}
+
+/**
+ * The last voice clip that starts before `stop`, or null without one: { end, clipped, open }. `end` is its end on
+ * the timeline. `clipped`: the cut runs through a word. `open`: the file itself stops while the voice is loud.
+ * Read from the clip's own file, because music under the end of the mix sounds like a word cut open.
+ * An effect is not the voice, but a short sound that nobody calls one can be a line of it.
+ * `clipped` is null when the file cannot be read.
+ */
+export function lastVoice(doc, { projectDir = null, stop = Infinity, levelsFor = readLevels } = {}) {
+  const media = new Map([...(doc.materials?.audios || []), ...(doc.materials?.videos || [])].map(m => [m.id, m]));
+  const endOf = s => S(s.target_timerange.start + s.target_timerange.duration);
+  const last = allSegments(doc).filter(({ track, segment: s }) => media.get(s.material_id)?.path && s.source_timerange && s.target_timerange
+    && (s.volume ?? 1) > 0 && S(s.target_timerange.start) < stop - 0.05 && classifyLoudnessRole(track, s, media.get(s.material_id)) === 'speech'
+    && !(isSoundEffect(track, s) && isKnownEffect(s, media.get(s.material_id))))
+    .map(({ segment }) => segment).sort((a, b) => endOf(a) - endOf(b)).at(-1);
+  if (!last) return null;
+  const { path: from } = media.get(last.material_id), cut = S(last.source_timerange.start + last.source_timerange.duration);
+  const levels = levelsFor(resolveMediaPath(from, projectDir) || from, cut - CONTEXT_S, cut + 0.1);
+  const heard = levels?.db.slice(0, Math.round((cut - levels.start) / BIN_S));
+  if (!heard?.length) return { end: r2(endOf(last)), clipped: null, open: false };
+  const speech = speechLevel(heard), fileStops = heard.length >= levels.db.length;
+  return { end: r2(endOf(last)), clipped: belowSpeech(levels, cut, { side: 'out' }) < CLIPPED_WITHIN_DB,
+    open: fileStops && speech != null && speech - Math.max(...heard.slice(-EDGE_BINS)) < CLIPPED_WITHIN_DB };
 }

@@ -1,6 +1,6 @@
 import { CapcutError, clone, loadPreset, resolveMediaPath, seededId, contentEndUs } from './core.mjs';
 import { principalTrack } from './polish.mjs';
-import { classifyLoudnessRole, isMusicSegment } from './loudness.mjs';
+import { classifyLoudnessRole, isMusicSegment, isVoiceTrack } from './loudness.mjs';
 import { loadEnergy10, loadTranscript } from './stress.mjs';
 
 const US = s => Math.round(s * 1e6);
@@ -66,9 +66,9 @@ function speechRegions(doc, op, context, opts) {
   const materials = new Map([...(doc.materials?.videos || []), ...(doc.materials?.audios || [])].map(m => [m.id, m]));
   const clips = (track.segments || []).filter(s => s.volume !== 0
     && classifyLoudnessRole(track, s, materials.get(s.material_id)) === 'speech');
-  // An audio track named "voice" holds narration placed without a face (a re-voiced line under a
+  // A voice track holds narration placed without a face (a re-voiced line under a
   // full-screen shot): it is speech too, each clip read from its own source's cut cache.
-  for (const t of doc.tracks || []) if (t.type === 'audio' && t.name === 'voice') clips.push(...(t.segments || []).filter(s => s.volume !== 0));
+  for (const t of doc.tracks || []) if (isVoiceTrack(t)) clips.push(...(t.segments || []).filter(s => s.volume !== 0));
   // one take can sit behind several material ids (per-clip relinks); count files, not ids
   const takes = new Set(clips.map(s => materials.get(s.material_id)?.path || s.material_id));
   if (takes.size > 1 && (op.energy || op.transcript || op.words || op.wordsFile)) {

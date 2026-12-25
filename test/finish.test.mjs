@@ -199,6 +199,18 @@ test('finish scorecard flags same-screen cuts', () => {
   assert.ok(score.timeline.includes('▓'));
 });
 
+test('the scorecard knows music by its role, not only by the name that we give it', () => {
+  const heard = (name, volume = 1) => {
+    const d = slicedScreen();
+    d.materials.audios = [{ id: 'BED', type: 'sound', path: '/x/bed.wav' }];
+    d.tracks.push({ type: 'audio', name, segments: [{ id: 'BED', material_id: 'BED', desc: 'bed', volume, target_timerange: { start: 0, duration: US(9) } }] });
+    return finishScorecard(d).music;
+  };
+  assert.deepEqual([heard('Song').present, heard('Song').file], [true, '/x/bed.wav']);
+  assert.equal(heard('Song', 0).present, false, 'a muted bed is no music');
+  assert.equal(heard('Voice').present, false);
+});
+
 test('finish scorecard and music prompt use contentEnd instead of the parked draft tail', () => {
   const temp = tmpDir('capcutctl-finish-duration-');
   const sidecar = path.join(temp, '.capcutctl', 'created.json');

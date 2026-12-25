@@ -19,8 +19,10 @@ test('a caption under the apps\' own text is found: the old house line, not the 
   assert.deepEqual(under(27), []);
   assert.deepEqual(under(26), []);
   assert.deepEqual(under(67), []);
-  assert.deepEqual(under(90), ['top bar']);
-  assert.equal(captionsUnderPlatform([{ segments: [at(27, 1.6)] }], zones).length, 1, 'a bigger word reaches lower');
+  assert.deepEqual(under(81), []);
+  assert.deepEqual([under(24.5), under(82)], [[], []], 'the tail of a letter: seen in finished videos, and nothing was hidden');
+  assert.deepEqual([under(24), under(83)], [['bottom text'], ['top bar']], 'further out');
+  assert.equal(captionsUnderPlatform([{ segments: [at(27, 2)] }], zones).length, 1, 'a bigger word reaches lower');
 });
 
 test('the end card is lowered until it clears the top bar', () => {

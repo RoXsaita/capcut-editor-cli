@@ -41,10 +41,27 @@ class PathBatchTests(unittest.TestCase):
                   "for line in sys.stdin:\n"
                   "    print(line.strip(), 'x' * 300, flush=True)\n")
         paths = [f"/tmp/frames/{i:05d}.png" for i in range(2000)]
-        done = path_batch.run_on_paths([sys.executable, "-c", helper], paths, timeout=60)
+        done = path_batch.run_on_paths([sys.executable, "-c", helper], paths, helpers=1, timeout=60)
         said = done.stdout.splitlines()
         self.assertEqual(said[0], "True")
         self.assertEqual([line.split(" ")[0] for line in said[1:]], paths)
+
+    def test_several_helpers_share_the_list_and_the_answers_keep_its_order(self):
+        helper = "import os, sys\nfor line in sys.stdin:\n    print(line.strip() + '\\u2028', os.getpid(), flush=True)\n"
+
+        def run(paths, code=helper):
+            return path_batch.run_on_paths([sys.executable, "-c", code], paths, helpers=4, timeout=60)
+
+        for size, helpers in ((3, 1), (15, 1), (16, 2), (33, 4), (100, 4)):
+            paths = [f"/tmp/{i}.png" for i in range(size)]
+            lines = run(paths).stdout.split("\n")[:-1]
+            self.assertEqual([line.split("\u2028")[0] for line in lines], paths)
+            self.assertEqual(len({line.split(" ")[1] for line in lines}), helpers, size)
+        paths = [f"/tmp/{i}.png" for i in range(40)]
+        broken = run(paths, "import sys\nif '/tmp/3.png' in sys.stdin.read(): sys.exit('cannot read it')\n")
+        self.assertEqual((broken.returncode, broken.stderr.strip()), (1, "cannot read it"), "one that failed is not hidden")
+        short = run(paths, "import sys\nfor line in list(sys.stdin)[1:]: print(line.strip())\n")
+        self.assertEqual(len(short.stdout.split("\n")[:-1]), 36, "missing answers stay missing")
 
     def test_both_text_readers_use_it(self):
         with patch.object(find, "run_on_paths", return_value=subprocess.CompletedProcess([], 0, "[]\n[]\n")) as run:

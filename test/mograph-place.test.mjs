@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { applySpec, readJson } from '../src/core.mjs';
 import { main, setOutput } from '../src/cli.mjs';
 import { normalizePlan, runBuild } from '../src/build.mjs';
-import { placementFor, safeZoneAdvice, safeZoneViolations } from '../src/mograph-geometry.mjs';
+import { clipBox, placementFor, safeZoneAdvice, safeZoneViolations } from '../src/mograph-geometry.mjs';
 import { anchoredStart, liveMographStart, opMographPlace } from '../src/mograph-place.mjs';
 import { opRipple } from '../src/ripple.mjs';
 import { loadProfile } from '../src/profile.mjs';
@@ -52,10 +52,24 @@ test('placementFor maps a canvas box to CapCut clip scale and half-canvas transf
   assert.ok(Math.abs(placementFor({ x: 205, y: 1212, w: 582, h: 188 }, undefined, 2).scale - band.scale) < 1e-9);
 });
 
+test('clipBox reads the place back, also after the graphic was moved by hand', () => {
+  const near = (box, want) => Object.entries(want).forEach(([k, v]) => assert.ok(Math.abs(box[k] - v) < 1e-6, `${k}: ${box[k]} is not ${v}`));
+  for (const renderScale of [1, 2]) {
+    const geo = placementFor({ x: 205, y: 1212, w: 582, h: 188 }, undefined, renderScale);
+    const segment = { clip: { scale: { x: geo.scale, y: geo.scale }, transform: { x: geo.x, y: geo.y } } };
+    near(clipBox(segment, geo), { x: 205, y: 1212, w: 582, h: 188 });
+    segment.clip.transform.y += 0.5;
+    near(clipBox(segment, geo), { x: 205, y: 732, w: 582, h: 188 });
+  }
+});
+
 test('safe zones flag the platform UI bands', () => {
   assert.deepEqual(safeZoneViolations({ x: 100, y: 1180, w: 600, h: 200 }), []);
   assert.deepEqual(safeZoneViolations({ x: 100, y: 100, w: 600, h: 200 }), ['top-bar']);
   assert.ok(safeZoneViolations({ x: 900, y: 1400, w: 150, h: 200 }).includes('bottom-ui'));
+  const { h: bar } = loadProfile().safeZones.forbidden.find(z => z.name === 'top-bar');
+  const reach = px => safeZoneViolations({ x: 100, y: bar - px, w: 600, h: 200 }, undefined, { slack: 40 });
+  assert.deepEqual([reach(39), reach(41)], [[], ['top-bar']], 'with a slack, only what goes further counts');
 });
 
 test('mograph.place puts a generated clip on a top lane with exact geometry, and replaces itself', () => {

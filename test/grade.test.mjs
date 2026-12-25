@@ -313,6 +313,7 @@ test('draft-relative media paths resolve to the file on disk', () => {
     '/p/proj/Resources/CapcutctlMedia/x.mp4');
   assert.equal(resolveMediaPath('/abs/x.mp4', '/p/proj'), '/abs/x.mp4');
   assert.equal(resolveMediaPath('', '/p/proj'), null);
+  assert.equal(resolveMediaPath('##_draftpath_placeholder_ABC_##/Resources/x.mp4'), null, 'a path inside a project means nothing without the project');
 });
 
 /* ---- pooled measurement --------------------------------------------------- */

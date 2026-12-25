@@ -1,14 +1,16 @@
 /**
- * Pure geometry shared by the mograph renderer and the `mograph.place` op: where a rendered
- * box lands in CapCut's clip units, and whether it intrudes on the platform UI.
+ * Pure geometry shared by the mograph renderer, the `mograph.place` op and the gate: where a box
+ * lands in CapCut's clip units and back, whether it fills the frame, and whether it intrudes on the platform UI.
  */
+import { keyframeValue } from './easing.mjs';
 import { loadProfile } from './profile.mjs';
 
 const hits = (box, z) => box.x < z.x + z.w && box.x + box.w > z.x && box.y < z.y + z.h && box.y + box.h > z.y;
 
-/** Does a canvas box intersect any forbidden platform-UI zone? */
-export function safeZoneViolations(box, profile = loadProfile()) {
-  return (profile.safeZones?.forbidden || []).filter(z => hits(box, z)).map(z => z.name);
+/** The forbidden platform-UI zones a canvas box reaches into by more than `slack` px. */
+export function safeZoneViolations(box, profile = loadProfile(), { slack = 0 } = {}) {
+  const inner = { x: box.x + slack, y: box.y + slack, w: box.w - 2 * slack, h: box.h - 2 * slack };
+  return (profile.safeZones?.forbidden || []).filter(z => hits(inner, z)).map(z => z.name);
 }
 
 /**
@@ -64,4 +66,79 @@ export function placementFor(box, canvas = { width: 1080, height: 1920 }, render
     width: mw,
     height: mh,
   };
+}
+
+const keysOf = (segment, property) => ((segment.common_keyframes || []).find(k => k.property_type === property)?.keyframe_list || [])
+  .filter(k => Number.isFinite(k.values?.[0]));
+
+/** The microsecond of its file that a clip shows at timeline second `at`. Its keyframes stand on this clock too. */
+export const fileTimeUs = (segment, at) => (segment.source_timerange?.start || 0) + (at * 1e6 - (segment.target_timerange?.start || 0)) * (Number(segment.speed) || 1);
+
+/** What a clip's property is at timeline second `at`, or `rest` without keyframes. */
+function valueAt(segment, property, rest, at) {
+  const keys = keysOf(segment, property);
+  return keys.length ? keyframeValue([...keys].sort((a, b) => a.time_offset - b.time_offset), fileTimeUs(segment, at), rest) : rest;
+}
+
+/** Is this clip switched off in CapCut, alone or with its whole track? */
+export const isSwitchedOff = (segment, track = null) => segment.visible === false || track?.visible === false || track?.hidden === true;
+
+/** How much of a clip is seen, from 0 to 1: at timeline second `at`, or the most it ever shows. Our own screen layout can hide one too. */
+export function clipOpacity(segment, track = null, at = null) {
+  if (isSwitchedOff(segment, track) || segment.screen_layout_hidden === true) return 0;
+  const rest = Number(segment.clip?.alpha ?? 1), keys = keysOf(segment, 'KFTypeAlpha');
+  if (at != null) return valueAt(segment, 'KFTypeAlpha', rest, at);
+  return keys.length ? Math.max(...keys.map(k => k.values[0])) : rest;
+}
+
+/** Where a clip sits on the canvas, in canvas px: at rest (the way back from placementFor), or at timeline second `at` of its moves. */
+export function clipBox(segment, media, canvas = null, at = null) {
+  const { width: cw = 1080, height: ch = 1920 } = canvas || {};
+  const fit = Math.min(cw / media.width, ch / media.height);
+  const { scale, transform } = segment.clip || {};
+  const value = (property, rest) => (at == null ? rest : valueAt(segment, property, rest, at));
+  const kx = value('KFTypeScaleX', scale?.x ?? 1), ky = value('KFTypeScaleY', value('KFTypeScaleX', scale?.y ?? scale?.x ?? 1));
+  const w = media.width * fit * kx, h = media.height * fit * ky;
+  return { x: (cw / 2) * (1 + value('KFTypePositionX', transform?.x ?? 0)) - w / 2,
+    y: (ch / 2) * (1 - value('KFTypePositionY', transform?.y ?? 0)) - h / 2, w, h };
+}
+
+/** Does this box leave no canvas free? One percent on a side is an edge nobody sees. */
+export function fillsCanvas(box, canvas = null) {
+  const { width: cw = 1080, height: ch = 1920 } = canvas || {};
+  return box.x <= 0.01 * cw && box.y <= 0.01 * ch && box.x + box.w >= 0.99 * cw && box.y + box.h >= 0.99 * ch;
+}
+
+/** The share of the canvas that a box takes, 0 to 1. With `part`, only what lies in that part of the canvas counts. */
+export function canvasShare(box, canvas = null, part = null) {
+  const { width: cw = 1080, height: ch = 1920 } = canvas || {}, p = part || { x: 0, y: 0, w: cw, h: ch };
+  const w = Math.min(p.x + p.w, box.x + box.w) - Math.max(p.x, box.x), h = Math.min(p.y + p.h, box.y + box.h) - Math.max(p.y, box.y);
+  return Math.max(0, w) * Math.max(0, h) / (cw * ch);
+}
+
+/** Does a mask cut this clip? The switch alone (enable_video_mask) says nothing: CapCut leaves it on without a mask. */
+export function isMasked(doc, segment) {
+  return segment.enable_video_mask !== false
+    && (doc.materials?.common_mask || []).some(m => (segment.extra_material_refs || []).includes(m.id));
+}
+
+/**
+ * Does a full-frame clip still show what is under it: through a blend mode, a chroma key or a background that is taken out,
+ * or beside a crop or a turn? Nobody sees half a degree, and upside down it covers the same.
+ */
+function letsThrough(doc, segment, media, at) {
+  const refs = segment.extra_material_refs || [], { effects = [], chromas = [] } = doc.materials || {}, crop = media.crop || {};
+  return effects.some(m => m.type === 'mix_mode' && refs.includes(m.id)) || chromas.some(m => refs.includes(m.id)) || media.matting?.flag > 0
+    || crop.upper_left_x > 0.01 || crop.upper_left_y > 0.01 || crop.lower_right_x < 0.99 || crop.lower_right_y < 0.99
+    || Math.abs(valueAt(segment, 'KFTypeRotation', segment.clip?.rotation || 0, at) % 180) > 0.5;
+}
+
+/**
+ * Is nothing under this clip left to see at timeline second `at`? Not under a masked, faded or see-through one, and not
+ * beside a recording with bars. A .mov or .png can be see-through: `opaque()` answers for this one, and is asked last.
+ */
+export function hidesBelow(doc, { segment, track = null }, media, at, { opaque = () => false } = {}) {
+  return media?.width > 0 && media?.height > 0 && !isMasked(doc, segment) && clipOpacity(segment, track, at) >= 0.99
+    && fillsCanvas(clipBox(segment, media, doc.canvas_config, at), doc.canvas_config) && !letsThrough(doc, segment, media, at)
+    && (media.capcutctl_mograph?.scene === true || /\.(mp4|m4v|jpe?g|heic)$/i.test(media.path || '') || opaque());
 }

@@ -408,7 +408,7 @@ def _ocr_frames(paths):
         result = run_on_paths([OCR_BIN, "--batch", "--languages", "en-US,ar"], paths)
     except OSError as error:
         raise SystemExit(f"could not run the Vision OCR helper: {error}") from None
-    lines = (result.stdout or "").splitlines()
+    lines = (result.stdout or "").split("\n")[:-1]
     if result.returncode != 0 or len(lines) != len(paths):
         return [_ocr_frame(path) for path in paths]
     entries = []
