@@ -190,16 +190,17 @@ else
     skip "vision face helper" "swiftc -O -o tools/vision/face tools/vision/face.swift"
 fi
 
-stage "vision swift typecheck"
+stage "swift typecheck"
 # Each helper is its own program (each has top-level code), so typecheck them one at a time.
 if [ "$(uname -s)" != "Darwin" ]; then
-    printf 'SKIP vision swift typecheck — macOS only\n'
+    printf 'SKIP swift typecheck — macOS only\n'
 elif have swiftc; then
+    if swiftc -typecheck -parse-as-library src/native/flow.swift src/native/export.swift; then ok "export bridge"; else fail "swiftc -typecheck export bridge"; fi
     for helper in ocr face frames; do
         if swiftc -typecheck "tools/vision/$helper.swift"; then ok "$helper.swift"; else fail "swiftc -typecheck $helper.swift"; fi
     done
 else
-    skip "vision swift typecheck" "xcode-select --install"
+    skip "swift typecheck" "xcode-select --install"
 fi
 
 printf '\n'

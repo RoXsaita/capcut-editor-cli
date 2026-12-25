@@ -131,7 +131,7 @@ def prepare_captions(transcript, *, duration, scenes=(), script='', run_text=Non
 
 
 def text_callback():
-    """Explicit provider hook when set; otherwise the cheapest signed-in CLI (caption_text_llm)."""
+    """Explicit provider hook when set; otherwise the first signed-in CLI (caption_text_llm)."""
     raw = os.environ.get('CAPCUTCTL_CAPTION_TEXT_COMMAND')
     if not raw:
         from caption_text_llm import default_text_callback

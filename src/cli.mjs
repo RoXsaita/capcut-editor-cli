@@ -90,21 +90,31 @@ Usage:
   capcutctl status [--json] [--wait-for-close [--timeout MS]]
                                 report CapCut state; optionally request quit and return a branchable close result
   capcutctl export --project NAME --out FILE.mp4 [--overwrite] [--grid FILE.png] [--times 3,9,15] [--xray DIR]
-                   [--pause SECONDS] [--script FILE] [--review-model sonnet] [--no-review] [--no-gate]
-                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy] [--rulebook FILE] [--no-rulebook] [--as-is]
-                      — native macOS export. Checks the media, media panel and disk first; waits its turn when
-                        another export runs (--wait, default 900); starts CapCut when it is closed and then
-                        closes the one it started, never yours; tries once more when the screen got in the way.
+                   [--pause SECONDS] [--script FILE] [--gemini] [--review-model sonnet] [--no-review] [--no-gate]
+                   [--profile FILE] [--style NAME] [--wait SECONDS] [--review-copy] [--rulebook FILE]
+                   [--no-rulebook] [--as-is]
+                      — native macOS export. One call does it all: it checks the media, media panel and disk,
+                        then waits (--wait, default 900) for its turn, an unlocked screen, the end of a screen
+                        recording, and a CapCut you have open to be closed. It opens CapCut behind your apps, so
+                        you can go on working. It repeats any step CapCut did not react to, and closes the
+                        CapCut it opened, never yours, and not when you are in it at the end.
+                        Exit 2 = stopped, the message says what to do. Exit 3 = not now (another export, a build
+                        of this project, a locked Mac, a screen recording, your own CapCut): the same call works
+                        later. Exit 6 = a second export gives the same answer: a rulebook check refused the film
+                        (EXPORT_BLOCKED: fix the edit), or CapCut shows a window that only a person can answer
+                        (EXPORT_NOT_OFFERED, EXPORT_WINDOW_IN_WAY: open the project in CapCut).
                         --review-copy adds FILE-720p.mp4, under 18 MB. Verified before replacing output, then the
                         final gates: X-ray with the export's transcript (into --xray DIR, default FILE.xray),
-                        gate + X-ray, and — only if that passes — the Gemini watch-review (review-video).
+                        gate + X-ray. With --gemini, or "final": {"gemini": true} in your profile, Gemini then
+                        watches a film that passes (review-video): a small copy of it goes to the Gemini web
+                        app through \`claude\` and your own Chrome. --no-review leaves that out for one export.
                         Exit 1 when the gates fail; the export stays. --pause allows a deliberate pause;
                         --no-gate is for a render that is not a final (no X-ray unless --xray). The gate uses
                         the profile/style build recorded; --profile/--style override it. Refuses
                         (EXPORT_TAIL_PAST_CONTENT) a draft that runs past the edit's end. The final gates fold
                         in your rulebook (see gate); --rulebook FILE picks another, --no-rulebook skips it.
-                        Also refuses an empty project, and one whose last build failed: --as-is exports
-                        the version from before that build on purpose.
+                        Also refuses an empty project, one in which nothing can be heard, and one whose last
+                        build failed or was stopped: --as-is exports a silent film, or the project as it is.
   capcutctl export-grid --media FILE --out GRID.png [--times 3,9,15]
                       — fast labelled grid from an existing exported video; no CapCut UI.
   capcutctl check-export --media FILE.mp4 [--project NAME] [--target -14] [--peak -1] [--sheet FILE.png] [--json]
@@ -536,7 +546,7 @@ export const BOOLEAN_FLAGS = Object.freeze(new Set([
   'glow', 'plain', 'clear', 'reset', 'overwrite', 'ease', 'noEase', 'easePosition', 'stress', 'allowBoost', 'peakOnly', 'values',
   'faceDetail', 'replaceExisting', 'replace', 'record', 'allowUnsafe', 'markdown', 'brief', 'check', 'restyle',
   'reposition', 'clamp',
-  'resetRounds', 'noReview', 'noGate', 'reviewCopy', 'asIs', 'fix', 'all', 'noRulebook',
+  'resetRounds', 'gemini', 'noReview', 'noGate', 'reviewCopy', 'asIs', 'fix', 'all', 'noRulebook',
 ]));
 
 /** Value flags that may repeat; each occurrence is kept, in order. */
@@ -1473,7 +1483,7 @@ export async function main(argv, dependencies = {}) {
   if (command === 'export-grid') {
     if (!args.media || !args.out) throw new CapcutError('export-grid requires --media FILE --out GRID.png', { exitCode: 2 });
     const { exportGrid } = await import('./export.mjs');
-    return print(exportGrid(args.media, args.out, args.times), true);
+    return print(await exportGrid(args.media, args.out, args.times), true);
   }
   if (command === 'check-export' || command === 'reference') {
     if (!args.media) throw new CapcutError(`${command} requires --media FILE.`, { exitCode: 2 });
@@ -1521,13 +1531,7 @@ export async function main(argv, dependencies = {}) {
   if (command === 'export') {
     if (!args.project) throw new CapcutError('export requires --project NAME', { exitCode: 2 });
     const { exportProject } = await import('./export.mjs');
-    const liveDir = resolveProject(args.project, root, { live: true });
-    const { activeStage } = await import('./core.mjs');
-    if (activeStage(liveDir)) {
-      throw new CapcutError('This project has an active stage: CapCut would export the draft without its staged edits. '
-        + 'Run `capcutctl stage commit --project NAME` (or discard) first.', { code: 'STAGE_ACTIVE', exitCode: 2 });
-    }
-    const result = await exportProject(liveDir, args);
+    const result = await exportProject(resolveProject(args.project, root, { live: true }), args);
     if (result.gate?.verdict === 'FAIL') process.exitCode = 1;
     return print(result, true);
   }
@@ -2284,7 +2288,10 @@ export async function main(argv, dependencies = {}) {
     let result;
     try {
       const plan = readEditPlan(args.edit);
-      if (!args.dryRun) assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+      if (!args.dryRun) {
+        assertCapcutClosed({ forceRunning: Boolean(args.forceRunning) });
+        noteBuild(projectDir, null, { running: true });
+      }
       result = await runBuild(projectDir, plan, { dryRun: Boolean(args.dryRun), force: Boolean(args.force),
         forceRunning: Boolean(args.forceRunning), backup: !args.noBackup });
     } catch (error) {

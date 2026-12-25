@@ -5,6 +5,20 @@
 Transactional commands (marked **T**) snapshot, validate both documents and all mirrors, roll back on failure,
 refuse while CapCut is open, and take `--dry-run` (resolve, validate, report, write nothing).
 
+## Exit codes
+
+An error goes to stderr and starts with its code (`CAPCUT_RUNNING: …`); the message names what to do.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Done. |
+| 1 | Done, but a check says no (`gate`, `build`, `export`, `doctor`, `preflight`, `review-video`): read its rows. Also any unexpected error. |
+| 2 | Refused. The message says what to change. |
+| 3 | Not now: CapCut is open, or a preview would take too long. `export`: another export, a build of this project, a locked Mac, a screen recording, a CapCut somebody works in, or something over CapCut. The same call works later. |
+| 4 | Another command writes to this project (`LOCKED`): wait for it. |
+| 5 | `stage commit`: the live project changed after the stage started. |
+| 6 | `export`: a second export gives the same answer. A check refused the film itself (`EXPORT_BLOCKED`): fix the edit. CapCut shows a window that only a person can answer (`EXPORT_NOT_OFFERED`, `EXPORT_WINDOW_IN_WAY`): open the project in CapCut. |
+
 ## Start and inspect
 
 | Command | What it is for | Example |
@@ -166,7 +180,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `endcard`: `--at` `--dry-run` `--hold` `--no-sfx` `--project` `--scale` `--text`
 - `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--profile` `--project`
 - `evals`: `--cases` `--json` `--record`
-- `export`: `--as-is` `--grid` `--no-gate` `--no-review` `--no-rulebook` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--rulebook` `--script` `--style` `--times` `--wait` `--xray`
+- `export`: `--as-is` `--gemini` `--grid` `--no-gate` `--no-review` `--no-rulebook` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--rulebook` `--script` `--style` `--times` `--wait` `--xray`
 - `export-grid`: `--media` `--out` `--times`
 - `fade`: `--at` `--dry-run` `--in` `--out` `--plan` `--project` `--segments` `--track`
 - `find`: `--boxes` `--context` `--focus` `--kind` `--media` `--min-score` `--moments` `--refresh` `--region` `--says` `--settle` `--shows` `--strip`

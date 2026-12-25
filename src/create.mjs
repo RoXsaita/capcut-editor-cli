@@ -8,7 +8,7 @@ import {
   clone, copyTree, listProjects, loadPreset, readJson, resolveProject, stableJson, uuid, localizeMedia,
   requireBinary, withProjectLock
 } from './core.mjs';
-import { STATE_DIR } from './export-guard.mjs';
+import { STATE_DIR } from './native.mjs';
 import { assertOrigin, stampOrigin } from './origin.mjs';
 import { annotateMediaSource } from './add.mjs';
 import { cloneDraft } from './stage.mjs';

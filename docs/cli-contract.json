@@ -335,6 +335,7 @@
       "example": "capcutctl export --project NAME --out final.mp4 --review-copy",
       "options": [
         "--as-is",
+        "--gemini",
         "--grid",
         "--no-gate",
         "--no-review",

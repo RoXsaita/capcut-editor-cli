@@ -399,17 +399,55 @@ a log without failures.
 
 ## Native export bridge (macOS)
 
-`export` uses CapCut's real renderer through native accessibility controls and keyboard
-actions; it is not headless. CapCut must be open on Home or in the requested project. From
-Home it waits for the project cards, then scrolls the page until the card with the exact
-title is fully on screen; `EXPORT_PROJECT_NOT_ON_HOME` means no card has that title, and
-`EXPORT_HOME_SCROLL_STUCK` means Home has more cards but did not scroll. It clicks only
-when CapCut owns the point under the card; anything over it stops with
-`EXPORT_POINT_OCCLUDED`. Swift, macOS Accessibility/Automation permission, and brief app
-focus are required. The command uses the current native export settings, verifies the
-project, stages a unique MP4 in CapCut's configured export folder, checks duration and
-decoding, then publishes the requested file. Existing output needs `--overwrite`. Unknown
-controls or lost focus stop with a named error; no blind click loop is attempted.
+`export` uses CapCut's real renderer through native accessibility controls; it is not headless.
+One call does the whole job, so there is nothing to open, wait for or retry around it:
+
+1. **Before CapCut opens** it checks the media, the media panel, the disk and the edit's end. Then it
+   waits up to `--wait` seconds (900) for another export, a locked screen, a screen recording and a
+   CapCut that somebody works in. Each wait is named once on stderr. Right before CapCut opens it
+   reads the project again. It refuses a project while a build changes it, and a copy of a project
+   outside CapCut's drafts folder: CapCut would export the one that it shows under that name.
+2. **In CapCut** no step waits a fixed time. It does a thing, looks for the result, and does it
+   again only when nothing happened: find the card with the exact title, open it, open the Export
+   window, set MP4, switch the cloud copy off, start. CapCut stays behind your apps, and clicks and
+   keys go to CapCut alone, so you can go on working. Only when CapCut ignores them it comes to the
+   front, for about 10 seconds and after a notice on the screen (`quiet: false` in the result).
+3. **After the render** it ends the CapCut it opened, decodes every frame, runs your blocking
+   rulebook checks, and only then gives the file the name you asked for. `timings` in the result
+   says where the seconds went.
+
+| Exit | Meaning | What to do |
+|---|---|---|
+| 0 | Exported and checked | nothing |
+| 1 | Exported, but the gate fails | fix what it lists; the file stays |
+| 2 | Stopped: `CODE: what happened` | follow the message; `screen` in the details is what CapCut showed |
+| 2 | `EXPORT_DAMAGED`: the film cannot be played to its end | export again |
+| 2 | `EXPORT_CHECK_FAILED`: a rulebook check could not run | repair the check, then export again |
+| 3 | Not now: `EXPORT_BUSY`, `EXPORT_BUILD_RUNNING`, `EXPORT_SESSION_LOCKED`, `EXPORT_SCREEN_RECORDED`, `EXPORT_CAPCUT_IN_USE`, `EXPORT_POINT_OCCLUDED`, `EXPORT_FOCUS_LOST` | run the same export later |
+| 6 | `EXPORT_BLOCKED`: a rulebook check refused the film | fix the edit; exporting it again gives the same answer |
+| 6 | `EXPORT_NOT_OFFERED`, `EXPORT_WINDOW_IN_WAY`: CapCut shows a window of its own that only a person can answer | open the project in CapCut, answer that window, close CapCut |
+
+Until every check is done, the film is called `capcutctl-unchecked-….mp4`: never post a file with that
+name. After an error it stays in CapCut's export folder, and the message says where. The next export
+removes the ones that are older than a day.
+
+An export never ends a CapCut that you opened. A CapCut that you are in when the export ends stays open
+(`capcutClosed: false` in the result), and the next export waits until you close it. `capcutctl close`
+closes both. Ctrl-C closes the CapCut that the export opened, and removes its unfinished film. The time
+that the Mac sleeps does not count in any limit.
+
+A rulebook check with `blocks: true` answers with its exit code: 0 = the film is good, 1 = refused,
+2 or 3 = it could not check.
+
+**A second opinion from Gemini** is off until you switch it on: `--gemini` for one export, or
+`"final": {"gemini": true}` in your own profile for each one. Gemini then watches a film that passes
+the gate. For that, a small copy of the film goes to the Gemini web app, through `claude` and your own
+Chrome. `--no-review` leaves it out once. A project never switches it on: the profile that a build
+recorded in it only says how to judge the film.
+
+Swift (`xcode-select --install`) and macOS Accessibility permission for the app that runs the
+command are required. Existing output needs `--overwrite`.
+
 `export-grid` uses ffmpeg and the declared Python runtime to create labelled frames from
 an existing video. Grids verify picture; review relevant normal-speed sections for sound
 and motion. A new export requires an explicit user request.

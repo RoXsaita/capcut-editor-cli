@@ -100,7 +100,7 @@ that directory; after a change inside it, write the new hash and run the caption
 
 On by default. With no `CAPCUTCTL_CAPTION_TEXT_COMMAND`, `tools/caption_text_llm.py` sends the
 Staging prompt to the first signed-in CLI in `CAPCUTCTL_CAPTION_TEXT_CHAIN`
-(default `codex-luna,claude-haiku`), falling through on error or unparseable output.
+(default `claude-haiku,codex-luna`), falling through on error or unparseable output.
 Each runs with tools off from an empty temp directory; missing CLIs are skipped. `off` disables it.
 
 | Backend | Command | On the 119 cues of one edit |

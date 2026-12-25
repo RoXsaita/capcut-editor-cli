@@ -90,7 +90,7 @@ test('every way out is seen: a timer that throws, a lost promise, process.exit, 
   }
   assert.equal(b.lines().length, 5);
   assert.match(b.lines()[0].msg, /^Cannot read properties of null/);
-  for (const [code, kind] of [['TRACK_REQUIRED', 'usage'], ['EXPORT_ACCESSIBILITY_REQUIRED', 'refused'], ['EXPORT_BUSY', 'busy'], ['LOCKED', 'busy']]) {
+  for (const [code, kind] of [['TRACK_REQUIRED', 'usage'], ['EXPORT_ACCESSIBILITY_REQUIRED', 'refused'], ['EXPORT_BUSY', 'busy'], ['EXPORT_POINT_OCCLUDED', 'busy'], ['EXPORT_FOCUS_LOST', 'busy'], ['EXPORT_BUILD_RUNNING', 'busy'], ['EXPORT_WRONG_PROJECT', 'refused'], ['EXPORT_WINDOW_IN_WAY', 'refused'], ['LOCKED', 'busy']]) {
     b.run(['add'], `failed(Object.assign(new Error('x'), { name: 'CapcutError', code: '${code}' })); process.exitCode = 2;`);
     assert.equal(b.lines().at(-1).kind, kind, code);
   }
@@ -417,19 +417,20 @@ test('close takes the lock of a dead export away, and never the lock of one that
     return [status, stderr.split(':')[0], fs.existsSync(lock)];
   };
   const locked = (pid, started) => JSON.stringify({ pid, started, project: 'Demo' }), dead = spawnSync('true').pid;
-  const busy = [2, 'EXPORT_BUSY', true], closed = [0, '', false];
+  const itsCapcut = started => JSON.stringify({ pid: capcut.pid, started, by: process.pid });      // the export that lives opened it
+  const busy = [3, 'EXPORT_BUSY', true], closed = [0, '', false];
 
   fs.writeFileSync(lock, locked(dead, 'Mon Jan  1 00:00:00 2024'));
   fs.chmodSync(b.state, 0o555);
   try { assert.deepEqual(close(), [0, '', true], 'a lock that it cannot remove is no reason not to close'); } finally { fs.chmodSync(b.state, 0o755); }
   assert.deepEqual(close(), closed);
   fs.writeFileSync(lock, locked(process.pid, processStart(process.pid)));
-  fs.writeFileSync(opened, locked(capcut.pid, processStart(capcut.pid)));
+  fs.writeFileSync(opened, itsCapcut(processStart(capcut.pid)));
   for (const TZ of ['Asia/Tokyo', 'America/New_York']) assert.deepEqual(close({ TZ }), busy, `a shell in the time zone ${TZ}`);
 
   // An export begins at the worst moment: `close` has read the dead lock, and asks if that program still lives.
   fs.writeFileSync(lock, locked(dead, 'long ago'));
-  fs.writeFileSync(opened, locked(capcut.pid, 'now'));
+  fs.writeFileSync(opened, itsCapcut('now'));
   program('ps', `echo "$4" >> '${trace}'\ncase "$4" in\n${dead}) echo '${locked(process.pid, 'now')}' > '${lock}'; exit 1;;\n*) echo now;;\nesac`);
   assert.deepEqual(close(), busy);
 

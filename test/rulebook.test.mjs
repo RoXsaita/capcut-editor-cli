@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { applyRulebook, forbiddenHits, loadRulebook, normText } from '../src/rulebook.mjs';
+import { applyRulebook, forbiddenHits, loadRulebook, normText, runCheck } from '../src/rulebook.mjs';
 import { finaliseReport, gateText } from '../src/gate.mjs';
 
 const US = s => Math.round(s * 1e6);
@@ -57,6 +57,23 @@ test('check commands get the caption text; a non-zero exit fails, a WARN level o
   assert.equal(b.ok, false);
   assert.match(b.message, /exit 4: BLOCKED: 1 word/);
   assert.equal(r.verdict, 'WARN');
+});
+
+test('a long answer of a check keeps its first finding and its last line', () => {
+  const said = `FAIL 12.4 s: a caption over the face\n${'detail '.repeat(200)}\nTypeError: the reason of a crash`;
+  const { message } = runCheck({ run: ['bad'] }, {}, { spawn: () => ({ status: 1, stdout: said, stderr: '' }) });
+  assert.match(message, /^exit 1: FAIL 12\.4 s: a caption over the face/);
+  assert.match(message, / … .*TypeError: the reason of a crash$/s);
+  assert.ok(message.length < 430);
+});
+
+test('only a check that says no refuses a film; one that crashed, was stopped or says "I could not check" has no answer', () => {
+  const answer = r => { const { ok, notRun = false } = runCheck({ run: ['x'] }, {}, { spawn: () => ({ status: 1, stdout: '', stderr: '', ...r }) }); return ok ? 'yes' : notRun ? 'no answer' : 'no'; };
+  assert.deepEqual([0, 1, 4, 2, 3, 126, 127].map(status => answer({ status })), ['yes', 'no', 'no', ...Array(4).fill('no answer')]);
+  assert.equal(answer({ status: null, signal: 'SIGKILL' }), 'no answer');
+  assert.equal(answer({ stderr: 'Traceback (most recent call last):\n  File "x.py", line 1\nImportError: cv2' }), 'no answer');
+  assert.equal(answer({ stderr: 'x.mjs:1\nTypeError: x is not a function\n\nNode.js v22.22.3' }), 'no answer');
+  assert.equal(answer({ stderr: '12.4 s: a name on the screen' }), 'no');
 });
 
 test('a check that cannot run fails closed; an export check waits for the video', () => {
