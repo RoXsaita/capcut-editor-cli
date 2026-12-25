@@ -42,7 +42,27 @@ export function checkExport(probe, expectedDuration, staged = null) {
   return duration;
 }
 
-const ffprobeJson = async file => JSON.parse(await run('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file]));
+/**
+ * The parts of an MP4 say how long each one is. A film that is still written, or that lost its end, is shorter
+ * than they say, and ffprobe has no word for it: it gives the whole length, also when the sound is gone.
+ */
+function assertWhole(file) {
+  const film = fs.openSync(file, 'r'), { size } = fs.fstatSync(film), head = Buffer.alloc(16);
+  let at = 0;
+  try {
+    while (at < size) {
+      fs.readSync(film, head.fill(0), 0, 16, at);
+      const said = head.readUInt32BE(0), length = said === 1 ? Number(head.readBigUInt64BE(8)) : said || size - at;        // 0 = to the end
+      if (length < 8) break;
+      at += length;
+    }
+  } finally { fs.closeSync(film); }
+  if (at !== size) fail(`${file} has ${size} bytes, and its parts say ${at}.`);
+}
+const ffprobeJson = async file => {
+  assertWhole(file);
+  return JSON.parse(await run('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file]));
+};
 const fileSize = file => (fs.existsSync(file) ? fs.statSync(file).size : 0);
 
 /** A new file for what CapCut shows. It can hold names of projects: only its owner may read it, and the newest 20 are kept. */
@@ -298,12 +318,14 @@ export async function exportProject(projectDir, args) {
     // Every frame and sample must decode, and a rulebook check with `blocks: true` stops the file
     // here, with or without the gate. Both only read the file, so they run side by side.
     const [decoded, failures] = await Promise.all([
-      runAside('ffmpeg', ['-v', 'error', '-xerror', '-i', temp, '-f', 'null', '-'], { timeoutMs: 180000 + duration * 1000 }),
+      // Any word of ffmpeg counts as damage. With these two variables it also has words about itself.
+      runAside('ffmpeg', ['-v', 'error', '-xerror', '-i', temp, '-f', 'null', '-'],
+        { timeoutMs: 180000 + duration * 1000, env: { ...process.env, FFREPORT: undefined, AV_LOG_FORCE_COLOR: undefined } }),
       args.noRulebook ? [] : blockers(temp, projectDir, args, path.basename(out)),
     ]);
     if (decoded.error) failures.push({ id: 'decode', message: decoded.error.message, notRun: true });
     else if (decoded.status !== 0 || decoded.stderr.trim()) {          // ffmpeg 6.1 says what is broken, stops there, and ends with 0
-      stop('EXPORT_DAMAGED', `the film cannot be played to its end (${decoded.stderr.trim().split('\n').pop() || `ffmpeg ended with ${decoded.signal || decoded.status}`}). ${out} was not written. Export again.`, { staged });
+      stop('EXPORT_DAMAGED', `the film cannot be played to its end (${decoded.stderr.trim().split('\n').pop() || `ffmpeg ended with ${decoded.signal || decoded.status}`}). ${out} was not written. Export again.`, { staged, ...(failures.length ? { failures } : {}) });
     }
     blockExport(temp, out, failures, () => fs.rmSync(staged, { force: true }));
     try { if (args.overwrite) fs.renameSync(temp, out); else fs.linkSync(temp, out); } catch (error) { failed(error, 'to a free name, or with --overwrite'); }

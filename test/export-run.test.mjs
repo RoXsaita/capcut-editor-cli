@@ -37,8 +37,8 @@ const alive = pid => { try { process.kill(Number(pid), 0); return true; } catch 
 const until = async (what, why) => { for (let i = 0; i < 600; i++) { if (what()) return; await new Promise(r => setTimeout(r, 25)); } assert.fail(why()); };
 const files = dir => fs.readdirSync(dir).sort();
 
-/** One Mac. `screen` is what the bridge says about it, `film` what CapCut writes, `render` what its export does. */
-function mac(t, { screen = {}, film = 'film', render = RENDER } = {}) {
+/** One Mac. `screen` is what the bridge says about it, `film` what CapCut writes, `render` what its export does, `more` its environment. */
+function mac(t, { screen = {}, film = 'film', render = RENDER, more = {} } = {}) {
   const lab = fs.mkdtempSync(path.join(all, 'mac-')), at = (...names) => path.join(lab, ...names);
   const drafts = at('Movies', 'CapCut', 'User Data', 'Projects', 'com.lveditor.draft'), state = at('state');
   for (const folder of ['exports', 'out', 'state/bin']) fs.mkdirSync(at(folder), { recursive: true });
@@ -49,7 +49,7 @@ function mac(t, { screen = {}, film = 'film', render = RENDER } = {}) {
   fs.symlinkSync(path.join(all, `${film}.mp4`), at('film.mp4'));
   fs.writeFileSync(at('export.sh'), render);
   fs.writeFileSync(at('log'), '');
-  const env = { HOME: lab, LAB: lab, PATH: `${at('bin')}:${stubs}:/bin`, CAPCUTCTL_STATE_DIR: state, XDG_CONFIG_HOME: at('none'), NODE_OPTIONS: MAC };
+  const env = { HOME: lab, LAB: lab, PATH: `${at('bin')}:${stubs}:/bin`, CAPCUTCTL_STATE_DIR: state, XDG_CONFIG_HOME: at('none'), NODE_OPTIONS: MAC, ...more };
   const m = {
     at, project, folder: fs.realpathSync.native(project), out: at('out', 'final.mp4'), lock: at('state', 'export.lock'), owner: at('state', 'opened-capcut.json'),
     log: () => fs.readFileSync(at('log'), 'utf8').trim().split('\n').filter(Boolean),
@@ -96,6 +96,7 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(all, `${name}.mp4`)]);
     film('film', 3); film('short', 2);
     const hole = fs.readFileSync(path.join(all, 'film.mp4'));
+    fs.writeFileSync(path.join(all, 'cut.mp4'), hole.subarray(0, -10));
     fs.writeFileSync(path.join(all, 'hole.mp4'), hole.fill(0, Math.round(hole.length * 0.5), Math.round(hole.length * 0.7)));       // the length still reads as 3 s
   });
 
@@ -256,14 +257,23 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
     });
   }
 
-  // Found on GitHub, 25 Dec 2026: Ubuntu has that version, and a film with a hole got its final name there.
-  it('EXPORT_DAMAGED also with an ffmpeg that names the damage and ends with 0', async t => {
-    const m = mac(t);
-    fs.mkdirSync(m.at('bin'));
-    fs.writeFileSync(m.at('bin', 'ffmpeg'), '#!/bin/sh\necho "Error splitting the input into NAL units." >&2\n', { mode: 0o755 });
-    const { code, err } = await m.export().done;
-    assert.deepEqual([code, fs.existsSync(m.out)], [2, false], err);
-    assert.match(err, /^EXPORT_DAMAGED: .*Error splitting the input into NAL units/m);
+  // Found on GitHub, 25 Dec 2026: Ubuntu has the first one, and a film with a hole got its final name there.
+  for (const [what, body, text] of [['that names the damage and ends with 0', 'echo "Error splitting the input into NAL units." >&2', /Error splitting the input into NAL units/],
+    ['that is killed without a word', 'kill -9 $$', /ffmpeg ended with SIGKILL/]]) {
+    it(`EXPORT_DAMAGED also with an ffmpeg ${what}`, async t => {
+      const m = mac(t);
+      fs.mkdirSync(m.at('bin'));
+      fs.writeFileSync(m.at('bin', 'ffmpeg'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      const { code, err } = await m.export().done;
+      assert.deepEqual([code, fs.existsSync(m.out)], [2, false], err);
+      assert.match(err, /^EXPORT_DAMAGED: /);
+      assert.match(err, text);
+    });
+  }
+
+  it('a good film passes when ffmpeg is told to write a report and cannot', async t => {
+    const { code, err } = await mac(t, { more: { FFREPORT: `file=${path.join(all, 'none', 'report.log')}` } }).export().done;
+    assert.equal(code, 0, err);
   });
 
   it('without --overwrite a film that is there already ends the export before it begins', async t => {
@@ -276,7 +286,8 @@ describe('capcutctl export, from start to end', { concurrency: 8, timeout: 50_00
   });
 
   it('a CapCut that ends in the middle of the rendering is known at once, and a file that appeared under the name stays', async t => {
-    const crash = mac(t, { render: `echo half > "$LAB/exports/$3.mp4"; kill "$(cat "$LAB/pid")"; ${ANSWER}` }), taken = mac(t, { render: `echo theirs > "$LAB/out/final.mp4"; ${RENDER}` });
+    // `cut`: ffprobe reads all of its length, but its last bytes are not there.
+    const crash = mac(t, { film: 'cut', render: `cp "$LAB/film.mp4" "$LAB/exports/$3.mp4"; kill "$(cat "$LAB/pid")"; ${ANSWER}` }), taken = mac(t, { render: `echo theirs > "$LAB/out/final.mp4"; ${RENDER}` });
     const [a, b] = await Promise.all([crash.export().done, taken.export().done]);
     assert.equal(a.code, 2);
     assert.match(a.err, /^EXPORT_APP_CLOSED: .*Export again\./);
