@@ -32,7 +32,7 @@ const seg = (start, dur, srcStart = 0, extra = {}) => ({
 });
 const track = (type, segments) => ({ type, segments, id: 't' });
 
-/** The Hermes-agent shape: B-roll with a hole, a gapless face above it, plates on top. */
+/** The hand-cut shape: B-roll with a hole, a gapless face above it, plates on top. */
 function doc() {
   return {
     duration: US(30),
@@ -146,7 +146,7 @@ test('sliceAt refuses a keyframed segment rather than rescaling its animation', 
 });
 
 /**
- * GrokBuild-20260825 put the identical Horizontal Triptych + Woosh on 18 of its 24 seams,
+ * One edit put the identical Horizontal Triptych + Woosh on 18 of its 24 seams,
  * because every scene changed layout and `sweep` was exempt from the never-twice-running
  * rule. Identical seams are the loudest tell that a machine made the edit.
  */

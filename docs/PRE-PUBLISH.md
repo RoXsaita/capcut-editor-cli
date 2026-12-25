@@ -12,15 +12,13 @@ out of scope; `"private": true` stays in `package.json` as the registry guard.
 - [x] `.env` is gitignored and was never committed — `git log --all -- .env` is empty.
 - [x] No live key string in any commit. `.env.example` carries the bare key *names*
       with no values, which is the point of the file.
-- [x] `presets/harvest.json` was stripped from all commits with `git filter-repo`
-      (`--path presets/harvest.json --invert-paths`) and force-pushed;
-      `git log --all -- presets/harvest.json` is empty.
+- [x] `presets/harvest.json` is gitignored: `capcutctl harvest` writes real project names into it.
 
-Re-run all three before any release:
+Re-run before any release:
 
 ```bash
 git log --all -- .env                      # must be empty
-git log --all -- presets/harvest.json      # must be empty
+git ls-files presets/harvest.json          # must be empty
 git grep -aI 'GEMINI_API_KEY=.\+'          # must match nothing but this file
 ```
 

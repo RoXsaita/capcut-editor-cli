@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { createSnapshot, readJson, stableJson, PRESET_PARK_GAP_US } from '../src/core.mjs';
 import { createProject, parseScenes, probeMedia, removeProject, STILL_DURATION_US } from '../src/create.mjs';
@@ -286,6 +287,15 @@ test('--blank without media actually empties the timeline', () => {
   assert.equal(doc.tracks.flatMap(t => t.segments || []).length, 0);
   assert.equal(r.carriedOver, 'none (--blank)');
   assert.equal(readJson(path.join(r.project, '.capcutctl', 'created.json')).preserved, null);
+});
+
+test('new --blank leaves no temporary folder behind', () => {
+  const root = tmpDir('capcutctl-blank-root-'), temp = tmpDir('capcutctl-blank-temp-');
+  const bin = fileURLToPath(new URL('../bin/capcutctl.mjs', import.meta.url));
+  for (const more of [['--dry-run'], ['--force-running']]) {
+    execFileSync(process.execPath, [bin, 'new', '--project', 'demo', '--blank', '--root', root, ...more], { env: { ...process.env, TMPDIR: temp }, stdio: 'pipe' });
+  }
+  assert.deepEqual(fs.readdirSync(temp), []);
 });
 
 test('--blank --media keeps the new scenes and drops the template endcard', () => {

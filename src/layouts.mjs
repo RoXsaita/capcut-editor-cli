@@ -591,7 +591,7 @@ function removeOverlaysOver(doc, _trackIndex, span, keepId = null) {
 /**
  * Which layout each principal clip SHOULD have — a rule, not a judgement call. If moving
  * picture covers the moment from a lower track, he is sharing the frame: split screen.
- * If nothing does, he is alone in it: full face. Verified against grok-build-final, where
+ * If nothing does, he is alone in it: full face. Verified against a finished edit, where
  * this reproduces the eight split-screen beats and the two full-face ones exactly.
  */
 // Origins that mark a still as footage rather than a frame plate (see origin.mjs).

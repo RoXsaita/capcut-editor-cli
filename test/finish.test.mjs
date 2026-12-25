@@ -25,8 +25,8 @@ const seg = (start, dur, extra = {}) => ({
 });
 const track = (type, segments, extra = {}) => ({ type, segments, id: extra.id || 't', flag: extra.flag ?? 2, name: extra.name || '' });
 
-function grokLike() {
-  // 30s: b-roll files list 10-20 is THREE slices of the same desc (the grok-build bug)
+function slicedScreen() {
+  // 30s: b-roll files list 10-20 is THREE slices of the same desc (the old grouping bug)
   return {
     name: 'fixture',
     duration: US(30),
@@ -66,7 +66,7 @@ function grokLike() {
 }
 
 test('pictureChanges ignores A-roll splices over the same B-roll desc', () => {
-  const d = grokLike();
+  const d = slicedScreen();
   const hits = pictureChanges(d, { minGap: 0.5 });
   const times = hits.map(h => h.t);
   assert.ok(times.includes(6), `tab change: ${times}`);
@@ -77,10 +77,10 @@ test('pictureChanges ignores A-roll splices over the same B-roll desc', () => {
 });
 
 test('a reframed clip of the SAME file and desc is a new shot', () => {
-  // grok-build regression: three consecutive slices of one screen recording shared a
+  // A real regression: three consecutive slices of one screen recording shared a
   // desc, so `path|desc` read them as one continuous shot and --motivated dropped the
   // seams. Reframing is what the viewer actually sees change.
-  const d = grokLike();
+  const d = slicedScreen();
   const punched = { scale: { x: 5, y: 5 }, transform: { x: -1.02, y: 0.28 } };
   d.tracks[1].segments[3].clip = punched;   // 13-17 reframed ...
   d.tracks[1].segments[4].clip = punched;   // ... and 17-20 holds that same framing
@@ -93,7 +93,7 @@ test('a sweep means the layout class changed, not that the seam bar was re-cut',
   // The seam bar is re-cut at every split-screen B-roll boundary. Testing for a
   // `layout:seam-bar` segment START made every such cut claim to be a layout change and
   // take a Horizontal Triptych — 8 of 13 seams (62%) against a ~45% ceiling.
-  const d = grokLike();
+  const d = slicedScreen();
   d.tracks[3].segments = [
     seg(0, 6, { material_id: 'PLATE', desc: 'layout:seam-bar' }),
     seg(6, 4, { material_id: 'PLATE', desc: 'layout:seam-bar' }),
@@ -111,7 +111,7 @@ test('a sweep means the layout class changed, not that the seam bar was re-cut',
 });
 
 test('pictureChanges treats Split → Circle as a layout-class change', () => {
-  const d = grokLike();
+  const d = slicedScreen();
   d.materials.common_mask = [
     { id: 'MASK', name: 'Split', resource_type: 'line', type: 'mask' },
     { id: 'CIR', name: 'Circle', resource_type: 'circle', type: 'mask' },
@@ -141,7 +141,7 @@ test('finish --polish is a boolean flag, not a value option', () => {
 });
 
 test('motivated polish plans fewer seams than every-cut polish', () => {
-  const d = grokLike();
+  const d = slicedScreen();
   const all = planPolish(d, { motivated: false });
   const mot = planPolish(d, { motivated: true, minGap: 0.5 });
   assert.ok(mot.length < all.length, `motivated ${mot.length} vs all ${all.length}`);
@@ -149,7 +149,7 @@ test('motivated polish plans fewer seams than every-cut polish', () => {
 });
 
 test('timeline ASCII shows stacked tracks and a gap in B-roll', () => {
-  const view = renderTimeline(grokLike(), { width: 40 });
+  const view = renderTimeline(slicedScreen(), { width: 40 });
   assert.match(view.text, /▓/);
   assert.match(view.text, /█/);
   assert.match(view.text, /─/);
@@ -157,7 +157,7 @@ test('timeline ASCII shows stacked tracks and a gap in B-roll', () => {
 });
 
 test('finish scorecard reports per-segment peak upscale and warns above 1.5×', () => {
-  const d = grokLike();
+  const d = slicedScreen();
   d.canvas_config = { width: 1080, height: 1920 };
   d.materials.videos[1].width = 1920;
   d.materials.videos[1].height = 1080;
@@ -186,7 +186,7 @@ test('finish scorecard reports per-segment peak upscale and warns above 1.5×', 
 });
 
 test('finish scorecard reports B-roll seam lint without changing A-roll findings', () => {
-  const score = finishScorecard(grokLike());
+  const score = finishScorecard(slicedScreen());
   assert.ok(score.brollLint, 'JSON carries a brollLint field');
   assert.ok(score.brollLint.skipped.some(s => s.code === 'BROLL_IN_MOTION'));
   assert.ok(score.brollLint.skipped.some(s => s.code === 'BROLL_OUT_MIDWORD'));
@@ -194,7 +194,7 @@ test('finish scorecard reports B-roll seam lint without changing A-roll findings
 });
 
 test('finish scorecard flags same-screen cuts', () => {
-  const score = finishScorecard(grokLike());
+  const score = finishScorecard(slicedScreen());
   assert.ok(score.sameScreenCuts.length >= 1, score.sameScreenCuts);
   assert.ok(score.musicPrompt.includes('Instrumental'));
   assert.ok(score.timeline.includes('▓'));
@@ -208,7 +208,7 @@ test('finish scorecard and music prompt use contentEnd instead of the parked dra
     preserved: { start: US(20), end: US(38) },
     contentEnd: US(20),
   }));
-  const d = grokLike();
+  const d = slicedScreen();
   d.duration = US(48);
   try {
     const score = finishScorecard(d, { projectDir: temp });
@@ -226,10 +226,10 @@ test('finish scorecard and music prompt use contentEnd instead of the parked dra
 });
 
 test('finish scorecard flags a cold open and is quiet when the first seconds have B-roll', () => {
-  const covered = finishScorecard(grokLike());
+  const covered = finishScorecard(slicedScreen());
   assert.equal(covered.coldOpen, null);
   assert.equal(covered.firstPictureProof.ok, true);
-  const d = grokLike();
+  const d = slicedScreen();
   d.tracks[1].segments = [];
   d.tracks[2].segments = d.tracks[2].segments.map(s => ({ ...s, extra_material_refs: [] }));
   const score = finishScorecard(d);
@@ -242,7 +242,7 @@ test('finish scorecard flags a cold open and is quiet when the first seconds hav
 });
 
 test('finish scorecard reports existing same-screen transitions separately', () => {
-  const d = grokLike();
+  const d = slicedScreen();
   d.tracks[2].segments = [
     seg(0, 6, { refs: ['MASK'], id: 'f0' }),
     seg(6, 4, { refs: ['MASK'], id: 'f1' }),
@@ -289,7 +289,7 @@ test('opMusic places a local file on finish-music and is idempotent', () => {
   const mp3 = path.join(dir, 'bed.mp3');
   // tiny silent mp3-like file is enough if we pass duration; skip probe
   fs.writeFileSync(mp3, Buffer.alloc(64));
-  const d = grokLike();
+  const d = slicedScreen();
   d.materials.audios = [];
   const r1 = opMusic(d, { file: mp3, duration: 8, volume: 0.16, fadeIn: 0.4, fadeOut: 0.8, __seed: 'SEED' });
   assert.equal(r1.changed, 1);
@@ -311,7 +311,7 @@ test('opMusic localizes the bed and drops Hyperpop library identity', () => {
   const mp3 = path.join(projectDir, '.capcutctl', 'music.mp3');
   fs.mkdirSync(path.dirname(mp3), { recursive: true });
   fs.writeFileSync(mp3, Buffer.alloc(64));
-  const d = grokLike();
+  const d = slicedScreen();
   d.materials.audios = [{ id: 'OLD', name: 'finish-music', music_id: '7397496663592372260', path: '/cache/old.mp3' }];
   opMusic(d, { file: mp3, duration: 8, volume: 0.08, __seed: 'SEED' }, { projectDir });
   const mats = d.materials.audios.filter(a => a.name === 'finish-music');
@@ -327,7 +327,7 @@ test('opMusic ends the bed at the endcard, not the draft tail', () => {
   const dir = tmpDir('music-');
   const mp3 = path.join(dir, 'bed.mp3');
   fs.writeFileSync(mp3, Buffer.alloc(64));
-  const d = grokLike();
+  const d = slicedScreen();
   d.tracks.push(track('video', [
     seg(20, 10, { desc: 'sig:endcard', id: 'cta' }),
   ], { name: 'sig-endcard' }));
@@ -342,7 +342,7 @@ test('opMusic ignores a mid-timeline sig:endcard and uses the CTA near contentEn
   const dir = tmpDir('music-');
   const mp3 = path.join(dir, 'bed.mp3');
   fs.writeFileSync(mp3, Buffer.alloc(64));
-  const d = grokLike();
+  const d = slicedScreen();
   d.duration = US(56.6);
   d.tracks[2].segments.push(seg(30, 26.6, { id: 'f5' }));
   d.tracks.push(track('text', [
@@ -355,7 +355,7 @@ test('opMusic ignores a mid-timeline sig:endcard and uses the CTA near contentEn
 });
 
 test('cutPoints still sees every splice so the all-cuts plan remains available', () => {
-  const n = cutPoints(grokLike()).length;
+  const n = cutPoints(slicedScreen()).length;
   assert.ok(n >= 5, n);
 });
 

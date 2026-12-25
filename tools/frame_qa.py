@@ -2,7 +2,7 @@
 """frame_qa.py — render CapCut timeline frames outside CapCut, for rendered-pixel QA.
 
 Why this exists: capcutctl validates STRUCTURE (ids, refs, timing, mirrors, media).
-It cannot see the PICTURE. Two real defects in grok-build-gpt passed `doctor` clean:
+It cannot see the PICTURE. Two real defects in one edit passed `doctor` clean:
 a split that was 900/1020 instead of 960/960, and an indigo frame 47px off its card.
 This script resolves every segment to its on-canvas rect so those show up as numbers
 and as pixels.
@@ -11,8 +11,8 @@ CapCut geometry model (verified against the suheil-vertical preset to 1px):
     scale 1.0  == FIT the whole source inside the canvas (k0 = min(W/sw, H/sh))
     displayed  == (sw*k0*scale.x,  sh*k0*scale.y)
     centre     == (W/2 + tx*(W/2),  H/2 - ty*(H/2))      <- y is positive UP
-Z-order: track order (see --z). `render_index` is preserved by CapCut but in
-grok-build-gpt it disagrees with the visible result; normalise it if you rely on it.
+Z-order: track order (see --z). `render_index` is preserved by CapCut but can
+disagree with the visible result; normalise it if you rely on it.
 
 Usage:
     python3 frame_qa.py --project NAME --times 1.5,6,41.5 --out qa/
@@ -2638,7 +2638,7 @@ def _timeline_audio(proj, tl, tmp, duration_s, range_start=0.0, *, sources=None,
 
     The whole point of --preview is hearing the seams, and the music and SFX live on
     the audio tracks — reading only the principal video track dropped 28 segments and
-    13.5s of sound in GrokBuild-20260825 and made the seams silent.
+    13.5s of sound in one edit and made the seams silent.
     """
     idx = _material_index(tl)
     if sources is None:

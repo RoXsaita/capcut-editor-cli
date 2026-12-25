@@ -84,7 +84,7 @@ const addOp = (f, extra = {}) => ({
 
 test('localize copies two screen.mp4 takes under unique parent-prefixed names', () => {
   const f = fixture();
-  const dirA = path.join(f.temp, 'Hermes-20260829-123224');
+  const dirA = path.join(f.temp, 'take-20260829-123224');
   const dirB = path.join(f.temp, 'Google-Chrome-20260829-124818');
   fs.mkdirSync(dirA);
   fs.mkdirSync(dirB);
@@ -101,7 +101,7 @@ test('localize copies two screen.mp4 takes under unique parent-prefixed names', 
   const paths = broll.map(s => doc.materials.videos.find(m => m.id === s.material_id).path);
   assert.equal(paths.length, 2);
   assert.notEqual(paths[0], paths[1]);
-  assert.match(paths[0], /Resources\/CapcutctlMedia\/Hermes-20260829-123224__screen\.mp4$/);
+  assert.match(paths[0], /Resources\/CapcutctlMedia\/take-20260829-123224__screen\.mp4$/);
   assert.match(paths[1], /Resources\/CapcutctlMedia\/Google-Chrome-20260829-124818__screen\.mp4$/);
   assert.equal(fs.readFileSync(paths[0], 'utf8'), 'hermes-bytes-xxxxxxxxxxxxxxx');
   assert.equal(fs.readFileSync(paths[1], 'utf8'), 'chrome-bytes');
@@ -604,7 +604,7 @@ test('rule zero guards the VIDEO cover track, not the flag=0 audio and text lane
   const { loadProject } = await import('../src/core.mjs');
   const f = fixture();
   // CapCut writes flag=0 on every audio and text track by convention — verified across the
-  // hand-cut drafts (Hermes-agent, IKEA Refund, Content System, Higgsfield Refund). Guarding
+  // hand-cut drafts. Guarding
   // on flag===0 alone therefore made polish's own SFX lane, the music bed and the endcard
   // text unreachable: shift / volume / remove / fade all refused them as "the cover", so the
   // only way to nudge a sound was by hand in the CapCut UI.

@@ -28,7 +28,7 @@ test('caption-face passes position 20 on full face and the seam on a split', () 
   assert.deepEqual(captionsOnFace(doc([cap(1_000_000, -0.6), cap(6_000_000, 0)])), []);
 });
 
-test('caption-face skips a face clip at alpha 0: a full-frame shot hides it (Astra Phone Code, 19 Dec 2026)', () => {
+test('caption-face skips a face clip at alpha 0: a full-frame shot hides it (19 Dec 2026)', () => {
   const d = doc([cap(1_000_000, -0.36)]);
   d.tracks[1].segments[0].clip.alpha = 0;
   assert.deepEqual(captionsOnFace(d), []);

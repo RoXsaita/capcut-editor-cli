@@ -305,7 +305,7 @@ export function parkPresetLeftover(doc, context = {}, op = {}) {
   return { slid: delta, preserved: state.next };
 }
 
-/** Verified extra from Higgsfield Refund (video overlay) / IKEA Refund (audio). Not invented. */
+/** Read off real drafts (a video overlay and an audio clip). Not invented. */
 const AUDIO_FADE_TEMPLATE = {
   type: 'audio_fade',
   fade_type: 0,
@@ -717,9 +717,8 @@ const MAIN_TRACK = 'the main/cover track, which stays empty — move the clip to
  * empty. That is rule zero of this project's style, and nothing downstream re-checks.
  *
  * Rule zero is about the *video* cover track only. CapCut writes `flag=0` on every audio and
- * text track by convention (verified across the hand-cut drafts: Hermes-agent, IKEA Refund,
- * Content System, Higgsfield Refund) — so guarding on `flag === 0` alone made every SFX, music
- * and text cue unreachable, and polish's own sound lane could not be nudged or removed except
+ * text track by convention (verified across four hand-cut drafts) — so guarding on
+ * `flag === 0` alone made every SFX, music and text cue unreachable, and polish's own sound lane could not be nudged or removed except
  * by hand in the CapCut UI. Scope the refusal to video.
  */
 const isCoverTrack = t => t?.type === 'video' && t?.flag === 0;

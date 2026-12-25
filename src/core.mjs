@@ -1898,7 +1898,7 @@ export function documentSetIssues(groups, activeTimelineId) {
         }
       }
     }
-    // Hermes-agent puts all nine of its transitions on one track — the talking head — and
+    // A hand-cut edit puts all nine of its transitions on one track — the talking head — and
     // none anywhere else. Split across layers, each wipe only affects its own layer while
     // the others cut straight through, which is the difference between a polished cut and
     // a B-roll that dissolves under a face that jumps.
@@ -1915,7 +1915,7 @@ export function documentSetIssues(groups, activeTimelineId) {
     }
 
     // A frame plate above the cut is fine: a PNG or GIF swapping when the layout changes is
-    // the frame following the scene, and Hermes-agent — the reference — does exactly that at
+    // the frame following the scene, and the same hand-cut edit does exactly that at
     // four of its nine cuts. The fault is a higher track of MOVING PICTURE that cuts at the
     // same instant with no transition of its own: that layer hard-cuts through the wipe.
     const plates = new Set((doc.materials?.videos || [])
