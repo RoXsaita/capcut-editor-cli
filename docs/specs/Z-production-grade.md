@@ -68,7 +68,7 @@ than a motion quota:
 ### Skills
 - **P.** The CLI reference is generated from `capcutctl contract` at HEAD; CI fails on drift.
 - **Q.** Four skills become two: `capcut-editing` (judgement, grammar, authoring `edit.json`) and `capcut-cli` (generated reference + invariants), ≤ 1,200 lines on the happy path.
-- **R.** `suheil-capcut-edit-style` (account skill) is retired after its mapping and bbox rules are ported. No "hard cuts only" or "no captions" rule remains.
+- **R.** The older account skill with the edit style is retired after its mapping and bbox rules are ported. No "hard cuts only" or "no captions" rule remains.
 - **S.** `style.md` becomes provenance + a pointer to the profile.
 
 ### Cleanup

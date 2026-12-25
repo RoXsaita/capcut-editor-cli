@@ -5,7 +5,8 @@ Each backend runs a locally signed-in CLI from an empty temporary directory, so 
 context is read. claude runs with tools off, no MCP servers, no user or project settings
 (so no hooks or plugins), no session file, and without ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN
 or the parent Claude Code session's variables, so it bills the signed-in plan, not an API
-key. codex runs ephemeral in a read-only sandbox. opencode runs with its own configuration.
+key. codex runs ephemeral in a read-only sandbox. opencode runs with its
+own configuration and rights, so it is used only when the chain names it.
 The first backend whose answer parses as {"fixes": [...]} wins; the rest are fallbacks.
 
 Models also "fix" a word into a different word (Gmail -> email, dialect -> formal). A typo is a
@@ -13,7 +14,7 @@ small edit, so each fix is kept only if it changes at most 1 character, or 2 cha
 no more than 30% of the word, and adds no words. Anything else is dropped on its own instead of
 failing the whole batch.
 
-CAPCUTCTL_CAPTION_TEXT_CHAIN   comma list of backends, default "codex-luna,claude-haiku,opencode";
+CAPCUTCTL_CAPTION_TEXT_CHAIN   comma list of backends, default "codex-luna,claude-haiku";
                                "off" disables the pass.
 CAPCUTCTL_OPENCODE_MODEL       model for the opencode backend (default: opencode's own default).
 """
@@ -26,7 +27,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-DEFAULT_CHAIN = 'codex-luna,claude-haiku,opencode'
+DEFAULT_CHAIN = 'codex-luna,claude-haiku'
 TIMEOUT = 90
 # Kept out of the headless claude call; the same tuple as tools/watcher/watch.py.
 STRIP_ENV = ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT',

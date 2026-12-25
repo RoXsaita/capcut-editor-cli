@@ -5,12 +5,11 @@ import { DEFAULT_ROOT, readJson, stableJson } from './core.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_HARVEST = path.join(HERE, '..', 'presets', 'harvest.json');
-/** His usual projects. This is an ORDERING hint, not the list: harvest walks the root. */
-export const PREFERRED_SOURCES = ['IKEA Refund', 'Hermes-agent', 'Higgsfield Refund', 'Content System', 'Preset 3'];
+/** Read first. This is an ORDERING hint, not the list: harvest walks the root. */
+export const PREFERRED_SOURCES = ['Preset 3'];
 
 /**
- * Read-only. Hardcoding five names meant a draft he made this morning was invisible unless
- * he passed --projects, so enumerate the drafts root and merely sort the known five first.
+ * Read-only: every draft in the root, the preset first.
  */
 export function defaultSources(root = DEFAULT_ROOT) {
   let found;
@@ -130,7 +129,7 @@ export function harvestDrafts(root = DEFAULT_ROOT, names = defaultSources(root))
 
   if (!audioFade) {
     audioFade = {
-      source: 'Higgsfield Refund (verified shape)',
+      source: 'a real draft (verified shape)',
       extra: { type: 'audio_fade', fade_type: 0, fade_in_duration: 0, fade_out_duration: 166666 }
     };
   }

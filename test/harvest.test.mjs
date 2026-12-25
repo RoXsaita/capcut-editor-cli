@@ -10,7 +10,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 test('harvest catalogues transitions, fades and a Position+Scale block from a fake draft root', () => {
   const root = tmpDir('capcutctl-harvest-');
-  const project = path.join(root, 'IKEA Refund');
+  const project = path.join(root, 'Good Draft');
   fs.mkdirSync(project, { recursive: true });
   const doc = {
     id: 'TL', duration: 5_000_000,
@@ -36,8 +36,8 @@ test('harvest catalogues transitions, fades and a Position+Scale block from a fa
     }]
   };
   fs.writeFileSync(path.join(project, 'draft_info.json'), stableJson(doc));
-  const cat = harvestDrafts(root, ['IKEA Refund']);
-  assert.deepEqual(cat.scanned, ['IKEA Refund']);
+  const cat = harvestDrafts(root, ['Good Draft']);
+  assert.deepEqual(cat.scanned, ['Good Draft']);
   assert.equal(cat.transitions[0].name, 'Horizontal Triptych');
   assert.equal(cat.sfx[0].name, 'Woosh');
   assert.equal(cat.masks[0].name, 'Split');
@@ -71,38 +71,38 @@ test('catalogue counts names that coincide with Object prototype properties', ()
 test('one unparseable draft is skipped, not fatal — every other draft still catalogues', () => {
   const root = tmpDir('capcutctl-harvest-bad-');
   for (const [name, body] of [['Bad Draft', '{ this is not json'],
-                              ['IKEA Refund', stableJson(minimal('Pull In'))]]) {
+                              ['Good Draft', stableJson(minimal('Pull In'))]]) {
     fs.mkdirSync(path.join(root, name), { recursive: true });
     fs.writeFileSync(path.join(root, name, 'draft_info.json'), body);
   }
-  const cat = harvestDrafts(root, ['Bad Draft', 'IKEA Refund']);
-  assert.deepEqual(cat.scanned, ['IKEA Refund']);
+  const cat = harvestDrafts(root, ['Bad Draft', 'Good Draft']);
+  assert.deepEqual(cat.scanned, ['Good Draft']);
   assert.deepEqual(cat.failed.map(f => f.name), ['Bad Draft']);
   assert.equal(cat.transitions[0].name, 'Pull In');
 });
 
 test('a corrupt draft under Timelines/ is skipped too — the loader picks it by mtime', () => {
   const root = tmpDir('capcutctl-harvest-tl-');
-  const project = path.join(root, 'IKEA Refund');
+  const project = path.join(root, 'Good Draft');
   fs.mkdirSync(path.join(project, 'Timelines', 'TL'), { recursive: true });
   fs.writeFileSync(path.join(project, 'draft_info.json'), stableJson(minimal('Pull In')));
   const bad = path.join(project, 'Timelines', 'TL', 'draft_info.json');
   fs.writeFileSync(bad, 'not json either');
   const soon = new Date(Date.now() + 60_000);
   fs.utimesSync(bad, soon, soon);                     // newest by mtime, so it is the one read
-  const cat = harvestDrafts(root, ['IKEA Refund']);
+  const cat = harvestDrafts(root, ['Good Draft']);
   assert.deepEqual(cat.scanned, []);
-  assert.deepEqual(cat.failed.map(f => f.name), ['IKEA Refund']);
+  assert.deepEqual(cat.failed.map(f => f.name), ['Good Draft']);
   assert.deepEqual(cat.missing, []);
 });
 
 test('the default source list walks the drafts root, so a brand new draft is visible', () => {
   const root = tmpDir('capcutctl-harvest-scan-');
-  for (const name of ['Zulu Draft', 'IKEA Refund', 'Alpha Draft']) fs.mkdirSync(path.join(root, name));
+  for (const name of ['Zulu Draft', 'Preset 3', 'Alpha Draft']) fs.mkdirSync(path.join(root, name));
   fs.writeFileSync(path.join(root, 'loose.txt'), 'not a draft');
-  // the five known names sort first as a preference, then everything else alphabetically
-  assert.deepEqual(defaultSources(root), ['IKEA Refund', 'Alpha Draft', 'Zulu Draft']);
-  assert.deepEqual(defaultSources(path.join(root, 'nope')).length, 5);
+  // the preset first, then everything else alphabetically
+  assert.deepEqual(defaultSources(root), ['Preset 3', 'Alpha Draft', 'Zulu Draft']);
+  assert.deepEqual(defaultSources(path.join(root, 'nope')), ['Preset 3']);
 });
 
 test('harvest catalogues a real FreeCurveInOut block alongside the Line one', () => {
@@ -124,9 +124,9 @@ test('harvest catalogues a real FreeCurveInOut block alongside the Line one', ()
       { id: 'EASED', common_keyframes: [kf('KFTypePositionX', 'FreeCurveInOut'), kf('KFTypeScaleX', 'FreeCurveInOut')] }
     ] }]
   };
-  fs.mkdirSync(path.join(root, 'Higgsfield Refund'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'Higgsfield Refund', 'draft_info.json'), stableJson(doc));
-  const cat = harvestDrafts(root, ['Higgsfield Refund']);
+  fs.mkdirSync(path.join(root, 'Eased Draft'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Eased Draft', 'draft_info.json'), stableJson(doc));
+  const cat = harvestDrafts(root, ['Eased Draft']);
   assert.equal(cat.positionScale.segmentId, 'LINE');            // the existing Line block survives
   assert.equal(cat.positionScaleEased.segmentId, 'EASED');
   assert.ok(cat.positionScaleEased.common_keyframes

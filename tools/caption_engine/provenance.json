@@ -1,5 +1,5 @@
 {
-  "source": "RoXsaita/Openclaw dashboard/caption_engine",
+  "source": "the maintainer's dashboard, caption_engine",
   "purpose": "Pinned Staging snapshot; standalone adapter lives outside this directory. No dashboard runtime dependency.",
   "files": {
     "align.py": "6c44fe2b728cdb5ac778187e40812ed6968815595b8147d6889e0a01ea83d8a6",

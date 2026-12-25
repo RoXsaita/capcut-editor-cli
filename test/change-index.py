@@ -46,7 +46,7 @@ class SidecarDiscoveryTests(unittest.TestCase):
 
     def test_a_localized_take_is_matched_by_name_under_the_project(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = Path(tmp) / "Muse Spark"
+            project = Path(tmp) / "Some Edit"
             media = project / "Resources" / "CapcutctlMedia" / "windows-2-20260905__screen.mp4"
             media.parent.mkdir(parents=True)
             media.write_bytes(b"")

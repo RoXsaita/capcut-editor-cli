@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * This repository is public. Nothing tracked may carry a real home directory, a personal
- * address, a link into someone's Claude sessions, or a share-tracking parameter.
+ * address, a link into someone's Claude sessions, a share-tracking parameter, or the codes that
+ * CapCut writes into a draft to name the machine.
  *
  * The patterns are general on purpose; personal terms (a login, a draft title) do not belong
  * in a public test file, so an optional, gitignored scripts/.privacy-denylist adds them on the
@@ -28,6 +29,7 @@ const RULES = [
   { name: 'real Linux home', re: /\/home\/([A-Za-z0-9._-]+)/g, ok: m => LINUX_LOGINS.has(m[1].toLowerCase()) },
   { name: 'personal address', re: /[A-Za-z0-9._%+-]+@gmail\.com/gi },
   { name: 'Claude session link', re: /claude\.ai\/(?:chat|share|project|code\/session)s?\/[\w-]{8,}/g },
+  { name: 'machine code', re: /"(?:device_id|hard_disk_id|mac_address)"\s*:\s*"[0-9a-f]{16,}"/gi },
   { name: 'tracking parameter', re: /https?:\/\/[^\s)"'<>]*[?&](?:si|is)=[^\s)"'<>&]*/g },
 ];
 
@@ -61,7 +63,7 @@ export function scan(root, files, extra = denylist(root)) {
   return findings;
 }
 
-test('no tracked file carries a home path, personal address, session link or tracking parameter', t => {
+test('no tracked file carries a home path, personal address, session link, machine code or tracking parameter', t => {
   const inside = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: ROOT, encoding: 'utf8' });
   if (inside.status !== 0 || inside.stdout.trim() !== 'true') {
     t.skip('not a git checkout (an archive or npm pack); nothing tracked to scan');
@@ -81,6 +83,8 @@ test('the scan catches a planted home path and a denylisted term', t => {
   fs.writeFileSync(path.join(root, 'planted.md'), `see ${path.posix.join('/Users', login, 'Movies')}\n`);
   fs.writeFileSync(path.join(root, 'fine.md'), `${path.posix.join('/Users', 'x', 'Movies')} and ~/Movies\n`);
   fs.writeFileSync(path.join(root, 'title.md'), 'draft: Secret Draft Title\n');
+  fs.writeFileSync(path.join(root, 'draft.json'), `{"device_id": "", "mac_address": "${'0a'.repeat(16)}"}\n`);
+  assert.match(scan(root, ['draft.json'], []).join(), /^draft\.json:1: machine code: "mac_address"/);
   assert.deepEqual(scan(root, ['planted.md', 'fine.md'], []), [`planted.md:1: real macOS home: /Users/${login}`]);
   assert.equal(scan(root, ['title.md'], ['secret draft']).length, 1);
   assert.equal(scan(root, ['title.md'], []).length, 0);
