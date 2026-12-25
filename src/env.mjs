@@ -22,20 +22,15 @@ function parseEnv(text) {
 }
 
 /**
- * Load cli/.env then cwd/.env into process.env without overriding anything
- * already set. Call once at process start. Never logs values.
+ * Load the package's own .env into process.env without overriding anything already set. Never the
+ * current folder's: an agent stands in folders that came from someone else, and a name such as
+ * CAPCUTCTL_PYTHON in a file there would start that folder's program. Never logs values.
  */
 export function loadEnv() {
-  const files = [
-    path.join(HERE, '..', '.env'),
-    path.join(process.cwd(), '.env'),
-  ];
-  for (const file of files) {
-    if (!fs.existsSync(file)) continue;
-    const parsed = parseEnv(fs.readFileSync(file, 'utf8'));
-    for (const [k, v] of Object.entries(parsed)) {
-      if (process.env[k] == null || process.env[k] === '') process.env[k] = v;
-    }
+  const file = path.join(HERE, '..', '.env');
+  if (!fs.existsSync(file)) return;
+  for (const [k, v] of Object.entries(parseEnv(fs.readFileSync(file, 'utf8')))) {
+    if (process.env[k] == null || process.env[k] === '') process.env[k] = v;
   }
 }
 

@@ -692,8 +692,8 @@ export function loadBoxesAtTimes(media, times, { cacheDir } = {}) {
     'print(json.dumps({str(t): find.ocr_boxes(media, float(t), cache_dir=cache) for t in times}))',
   ].join('; ');
   const result = spawnSync(python.executable, [
-    '-c', script, tools, media, JSON.stringify(times), cacheDir || '',
-  ], { encoding: 'utf8', timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
+    '-c', script, tools, path.resolve(media), JSON.stringify(times), cacheDir ? path.resolve(cacheDir) : '',
+  ], { cwd: tools, encoding: 'utf8', timeout: 120_000, maxBuffer: 32 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'ocr_boxes failed').trim();
     throw new CapcutError(

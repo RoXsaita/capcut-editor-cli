@@ -128,9 +128,11 @@ export function templateInput(params, { profile = loadProfile(), fps } = {}) {
 /** Open a template page, wait for fonts, and return { page, meta, box } — shared by every entry point. */
 async function openTemplate(browser, template, params, { profile, fps, scale = 1 }) {
   const input = templateInput(params, { profile, fps });
+  // offline: a page is this package's own files. A picture address in someone's edit.json must not
+  // tell its owner that the file was opened, or from where.
   const context = await browser.newContext({
     viewport: { width: input.canvas.width, height: input.canvas.height },
-    deviceScaleFactor: scale,
+    deviceScaleFactor: scale, offline: true,
   });
   const page = await context.newPage();
   const errors = [];

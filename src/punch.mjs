@@ -427,8 +427,8 @@ export function loadOcrBoxes(media, t, { cacheDir } = {}) {
     'media, t, cache = sys.argv[2], float(sys.argv[3]), sys.argv[4] or None',
     'print(json.dumps(find.ocr_boxes(media, t, cache_dir=cache)))',
   ].join('; ');
-  const result = spawnSync(python.executable, ['-c', script, tools, media, String(t), cacheDir || ''], {
-    encoding: 'utf8', timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
+  const result = spawnSync(python.executable, ['-c', script, tools, path.resolve(media), String(t), cacheDir ? path.resolve(cacheDir) : ''], {
+    cwd: tools, encoding: 'utf8', timeout: 60_000, maxBuffer: 32 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
     const detail = String(result.stderr || result.error?.message || 'ocr_boxes failed').trim();

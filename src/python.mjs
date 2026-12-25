@@ -129,7 +129,7 @@ function atLeastMinimum(version) {
 export function probeInterpreter(candidate, { runner = spawnSync } = {}) {
   let result;
   try {
-    result = runner(candidate, ['-c', VERSION_PROBE], { encoding: 'utf8', timeout: 15_000 });
+    result = runner(candidate, ['-c', VERSION_PROBE], { cwd: PACKAGE_ROOT, encoding: 'utf8', timeout: 15_000 });
   } catch (error) {
     return { ok: false, candidate, detail: `could not start (${error.code || error.message})` };
   }
@@ -274,7 +274,10 @@ export function resolvePython({
 /** Forget the cached interpreter. Tests and `preflight --json` re-resolve from scratch. */
 export function resetPythonCache() { cached = null; }
 
-/** Which of `modules` this interpreter cannot import. One subprocess, not one each. */
+/**
+ * Which of `modules` this interpreter cannot import. One subprocess, not one each. Both probes run
+ * in the package folder: `python -c` looks for modules in the current folder first.
+ */
 export function missingImports(executable, modules, { runner = spawnSync } = {}) {
   const wanted = [...modules];
   if (!wanted.length) return [];
@@ -282,7 +285,7 @@ export function missingImports(executable, modules, { runner = spawnSync } = {})
     + 'print(json.dumps([m for m in sys.argv[1:] if u.find_spec(m) is None]))';
   let result;
   try {
-    result = runner(executable, ['-c', script, ...wanted], { encoding: 'utf8', timeout: 30_000 });
+    result = runner(executable, ['-c', script, ...wanted], { cwd: PACKAGE_ROOT, encoding: 'utf8', timeout: 30_000 });
   } catch {
     return wanted;
   }

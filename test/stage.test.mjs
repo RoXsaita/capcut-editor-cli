@@ -170,6 +170,35 @@ test('stage: new media and paths written on the stage are swapped in pointing at
   assert.equal(doctor(fx.project).errors, 0);
 });
 
+test('stage: a draft from someone else cannot use a marker or a snapshot to write into another folder', () => {
+  const fx = fixture(), other = path.join(fx.root, 'Other Edit'), marker = path.join(fx.project, '.capcutctl', 'stage.json');
+  writeDraft(other, fx.doc);
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, stableJson({ version: 1, stage: other }));
+  assert.throws(() => resolveProject('Hook Edit', fx.root), error => error.code === 'STAGE_MISMATCH' && error.message.includes(marker));
+  fs.rmSync(marker);
+
+  // A folder in the draft is a link to a folder outside: the swap must not write through it.
+  const outside = path.join(fx.temp, 'outside'), linked = path.join(fx.project, 'Resources');
+  fs.mkdirSync(outside);
+  const { stage } = startStage(fx.project, { root: fx.stages, repair: false });
+  fs.mkdirSync(path.join(stage, 'Resources'), { recursive: true });
+  fs.writeFileSync(path.join(stage, 'Resources', 'new.txt'), 'from the draft');
+  fs.symlinkSync(outside, linked);
+  assert.throws(() => commitStage(fx.project, { processProbe: CLOSED }), error => /symlink|outside/.test(error.message));
+  assert.deepEqual(fs.readdirSync(outside), []);
+  fs.rmSync(linked);
+
+  // A snapshot of the staged copy names a file outside itself.
+  const history = path.join(stage, '.capcutctl', 'history', 'planted');
+  fs.mkdirSync(history, { recursive: true });
+  fs.writeFileSync(path.join(stage, '.capcutctl', 'history', 'note.txt'), 'planted');
+  fs.writeFileSync(path.join(history, 'manifest.json'), stableJson({ version: 1, files: [{ relative: '../note.txt' }] }));
+  const done = commitStage(fx.project, { processProbe: CLOSED });
+  assert.equal(done.committed, true);
+  assert.equal(fs.existsSync(path.join(fx.project, '.capcutctl', 'history', 'note.txt')), false);
+});
+
 test('stage: a second start is refused while one is active', () => {
   const fx = fixture();
   startStage(fx.project, { root: fx.stages });

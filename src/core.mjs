@@ -218,6 +218,7 @@ function runPreflightCommand(command, args, {
   let result;
   try {
     result = runner(command, args, {
+      cwd: PACKAGE_ROOT,          // `python -c` looks for modules in the current folder first
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
@@ -1056,6 +1057,13 @@ export function activeStage(projectDir) {
   try { marker = readJson(file); } catch { return null; }
   if (marker?.version !== 1 || typeof marker.stage !== 'string') return null;
   if (!fs.existsSync(path.join(marker.stage, 'draft_info.json'))) return null;
+  // `stage start` never puts a copy among the drafts. A marker that says so came with a draft from
+  // someone else, and following it would edit another project.
+  const drafts = path.dirname(path.resolve(projectDir)) + path.sep;
+  if (!path.isAbsolute(marker.stage) || path.resolve(marker.stage).startsWith(drafts)) {
+    throw new CapcutError(`The stage marker of ${path.basename(projectDir)} points into the drafts folder, so \`stage start\` did not write it. `
+      + `Delete ${file} to work on the project itself.`, { code: 'STAGE_MISMATCH', exitCode: 2 });
+  }
   return marker;
 }
 
@@ -4090,6 +4098,8 @@ export function commitProjectFiles(projectDir, { writes = [], removes = [] } = {
   let commitAttempted = false;
   try {
     if (check) check();
+    // A path from a staged copy stays inside the project, also through a linked folder.
+    for (const file of [...writes.map(write => write.file), ...removes]) managedFile(projectDir, path.relative(projectDir, file));
     // Legacy value errors the live project already had are not this commit's doing.
     let legacyBaseline = new Set();
     try { legacyBaseline = legacyValueKeys(loadProject(projectDir).groups); } catch { /* nothing to baseline */ }

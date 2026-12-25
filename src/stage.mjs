@@ -22,7 +22,7 @@ import path from 'node:path';
 
 import {
   CapcutError, LIVE_FILE_NAMES, STAGE_MARKER, STAGE_OF, activeStage, commitProjectFiles, copyTree, isStageDir,
-  readJson, repairProject, sha256, stableJson,
+  managedFile, readJson, repairProject, sha256, stableJson,
 } from './core.mjs';
 
 const BIG_FILE = 8 * 1024 * 1024;
@@ -286,8 +286,8 @@ export function carryHistory(stage, liveDir) {
     try {
       const manifest = readJson(manifestFile);
       for (const item of manifest.files || []) {
-        const source = path.join(from, entry.name, item.relative);
-        const file = path.join(temp, item.relative);
+        const source = managedFile(path.join(from, entry.name), item.relative);
+        const file = managedFile(temp, item.relative);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const bytes = isText(item.relative)
           ? Buffer.from(rewritePaths(fs.readFileSync(source, 'utf8'), stage, liveDir), 'utf8')

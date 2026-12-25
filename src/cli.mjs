@@ -2313,9 +2313,9 @@ export async function main(argv, dependencies = {}) {
       const prev = readJson(sidecar);
       const params = args.params || args.paramsFile ? { ...prev.params, ...mographParams(args) } : prev.params;
       // Where the graphic sits NOW (a ripple or a hand move in CapCut), not where it was rendered.
-      const live = place.liveMographStart(doc, prev.id);
+      const live = place.liveMographStart(doc, args.id);
       const at = live ?? prev.at;
-      item = { id: prev.id, template: prev.template, scene: prev.scene || null, params, format: prev.format, at, anchor: prev.anchor,
+      item = { id: args.id, template: prev.template, scene: prev.scene || null, params, format: prev.format, at, anchor: prev.anchor,
         // the placement's own choices: a "no cue" (null) and an accepted unsafe box carry over
         sfx: args.noSfx ? null : prev.sfx, allowUnsafe: Boolean(args.allowUnsafe || prev.allowUnsafe),
         ...(live != null && prev.at != null && r3(live) !== r3(prev.at) ? { moved: { from: prev.at, to: live } } : {}) };

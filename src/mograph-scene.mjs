@@ -78,7 +78,7 @@ export function sceneFingerprint(scene, params, profile = loadProfile()) {
 async function openScene(browser, scene, params, { profile, fps }) {
   scenePath(scene);
   const input = sceneInput(scene, params, { profile, fps });
-  const context = await browser.newContext({ viewport: { width: input.canvas.width, height: input.canvas.height }, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: { width: input.canvas.width, height: input.canvas.height }, deviceScaleFactor: 1, offline: true });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));

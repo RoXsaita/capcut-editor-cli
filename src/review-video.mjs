@@ -217,7 +217,9 @@ export async function runClaudeDriver({ prompt, cwd, run, model = 'sonnet', time
   // Read is what lets file_upload take the proxy: Claude in Chrome uploads only files the session may read.
   const tools = ['ToolSearch', `Read(${cwd}/**)`, ...['tabs_context_mcp', 'tabs_create_mcp', 'navigate', 'javascript_tool', 'find', 'file_upload', 'tabs_close_mcp']
     .map(t => `mcp__claude-in-chrome__${t}`)];
-  const child = spawn(claude, ['-p', '--chrome', '--model', model, '--output-format', 'stream-json', '--verbose',
+  // --restricted and --strict-mcp-config: it runs next to the video, and a .claude folder that came
+  // with that video must not start a program.
+  const child = spawn(claude, ['-p', '--chrome', '--restricted', '--strict-mcp-config', '--model', model, '--output-format', 'stream-json', '--verbose',
     '--allowedTools', tools.join(','), '--add-dir', cwd, '--disallowedTools', 'Bash,Edit,Write,WebFetch,WebSearch,Agent'],
   { cwd, env: driverEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.end(prompt);   // on stdin: the tool lists are variadic and would swallow a trailing prompt
