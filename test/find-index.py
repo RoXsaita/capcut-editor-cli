@@ -15,6 +15,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import find  # noqa: E402
+import path_batch  # noqa: E402
+import xray_text  # noqa: E402
 
 
 def write_ocr(cache, media, frames, duration):
@@ -24,6 +26,28 @@ def write_ocr(cache, media, frames, duration):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record))
     return path
+
+
+class PathBatchTests(unittest.TestCase):
+    def test_a_long_list_reaches_the_helper_as_a_file_and_never_as_a_pipe(self):
+        # Two full pipes (the list going in, the answers coming out) held each other for ever.
+        helper = ("import os, stat, sys\n"
+                  "print(stat.S_ISREG(os.fstat(0).st_mode))\n"
+                  "for line in sys.stdin:\n"
+                  "    print(line.strip(), 'x' * 300, flush=True)\n")
+        paths = [f"/tmp/frames/{i:05d}.png" for i in range(2000)]
+        done = path_batch.run_on_paths([sys.executable, "-c", helper], paths, timeout=60)
+        said = done.stdout.splitlines()
+        self.assertEqual(said[0], "True")
+        self.assertEqual([line.split(" ")[0] for line in said[1:]], paths)
+
+    def test_both_text_readers_use_it(self):
+        with patch.object(find, "run_on_paths", return_value=subprocess.CompletedProcess([], 0, "[]\n[]\n")) as run:
+            self.assertEqual(len(find._ocr_frames(["a.png", "b.png"])), 2)
+        self.assertEqual(run.call_args.args[1], ["a.png", "b.png"])
+        with patch.object(xray_text, "run_on_paths", return_value=subprocess.CompletedProcess([], 0, '{"path": "a.png"}\n')) as run:
+            self.assertEqual(xray_text.run_vision("helper", ["a.png"]), {"a.png": {"path": "a.png"}})
+        self.assertEqual(run.call_args.args[1], ["a.png"])
 
 
 class FindIndexTests(unittest.TestCase):
