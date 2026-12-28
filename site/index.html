@@ -1,370 +1,459 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>capcutctl: AI-edited CapCut projects</title>
-<meta name="description" content="capcutctl lets an AI agent edit real CapCut projects that stay editable: transactional edits, native drafts, ready-to-post checks. Open source, macOS.">
-<meta property="og:title" content="capcutctl: your AI agent edits real CapCut projects">
-<meta property="og:description" content="A raw take and a screen recording in, a native, still-editable CapCut project out.">
-<meta property="og:image" content="https://roxsaita.github.io/capcut-editor-cli/media/poster-main.jpg">
+<title>capcutctl: let a coding agent edit your CapCut project</title>
+<meta name="description" content="A command line tool for the Mac. Your coding agent cuts the raw take, places screen recordings, graphics and captions, and checks the result. You get a normal CapCut project, not a flat video.">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F1ECE3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#232327" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://roxsaita.github.io/capcut-editor-cli/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="An agent makes the edit. You open it in CapCut.">
+<meta property="og:description" content="capcutctl is a command line tool for the Mac. It lets a coding agent edit real CapCut projects.">
+<meta property="og:url" content="https://roxsaita.github.io/capcut-editor-cli/">
+<meta property="og:image" content="https://roxsaita.github.io/capcut-editor-cli/media/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="An agent makes the edit. You open it in CapCut. Below it, a strip of a raw take with the bad parts crossed out, and the short edit that was made from it.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141416'/%3E%3Cpath d='M5 9h9v6H5zM17 9h10v6H17zM5 18h15v6H5zM23 18h4v6h-4z' fill='%23F1ECE3'/%3E%3C/svg%3E">
 <style>
-  :root {
-    --bg: #F6F7F8;
-    --surface: #FFFFFF;
-    --ink: #0B0B14;
-    --muted: #3D3F4A;
-    --line: #C9CCD3;
-    --brand: #4040FE;
-    --on-brand: #FFFFFF;
-    --accent: #FFD84D;
-    --on-accent: #0B0B14;
-    --code-bg: #0B0B14;
-    --code-ink: #F4F4F6;
-    --link: #2A2AD6;
-    --focus: #0B0B14;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #0B0B14;
-      --surface: #161622;
-      --ink: #F4F4F6;
-      --muted: #C3C5CE;
-      --line: #3A3B4A;
-      --link: #B9BAFF;
-      --code-bg: #000000;
-      --focus: #FFD84D;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #0B0B14;
-    --surface: #161622;
-    --ink: #F4F4F6;
-    --muted: #C3C5CE;
-    --line: #3A3B4A;
-    --link: #B9BAFF;
-    --code-bg: #000000;
-    --focus: #FFD84D;
-  }
+/* Headline font: Changa ExtraBold, cut down to Latin letters. Copyright 2018 The Changa Project Authors,
+   SIL Open Font License 1.1: https://github.com/RoXsaita/capcut-editor-cli/blob/main/tools/caption_engine/fonts/OFL-Changa.txt */
+@font-face{font-family:Changa;font-weight:800;font-display:swap;src:url(data:font/woff;base64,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) format("woff")}
+:root{
+  --bg:#F1ECE3;--sheet:#FBF7EF;--fg:#141416;--mute:#5A544A;--rule:#C9BFAE;
+  --ink:#141416;--ink2:#242428;--paper:#F1ECE3;--dim:#B5AD9F;--red:#B80000;
+  --head:Changa,"Arial Black","Helvetica Neue",Arial,sans-serif;
+  --text:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --wide:1240px;--pad:clamp(16px,5vw,56px)
+}
+@media (prefers-color-scheme:dark){:root{--bg:#232327;--sheet:#2E2E33;--fg:#F1ECE3;--mute:#B9B2A5;--rule:#4A4A51}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 var(--text)}
+h1,h2,h3,p,ol,ul,pre,figure{margin:0}
+ol,ul{padding:0;list-style:none}
+h1,h2,h3{font-family:var(--head);font-weight:800;line-height:1.08;letter-spacing:-.012em;text-wrap:balance}
+h1{font-size:clamp(2.5rem,5vw,4.5rem);line-height:1.04}
+h1 span{display:block;text-wrap:balance}
+h2{font-size:clamp(2rem,4vw,3.25rem)}
+h3{font-size:clamp(1.375rem,2.1vw,1.75rem);line-height:1.18}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:.08em}
+a:hover{text-decoration-thickness:.16em}
+:focus-visible{outline:3px solid var(--fg);outline-offset:3px;border-radius:3px}
+.edit :focus-visible,footer :focus-visible{outline-color:#F1ECE3}
+.copy button:focus-visible{outline-color:#F1ECE3;outline-offset:2px}
+code,pre{font-family:var(--mono);font-size:.9em}
+.wrap{max-width:calc(var(--wide) + 2*var(--pad));margin:0 auto;padding:0 var(--pad)}
+.skip{position:absolute;left:-999px}.skip:focus{left:var(--pad);top:8px;background:var(--fg);color:var(--bg);padding:8px 14px;z-index:9}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
-  }
-  img, iframe { max-width: 100%; display: block; }
-  img { height: auto; }
-  a { color: var(--link); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 2px; }
-  a:focus-visible, button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 4px; }
-  code, pre { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
-  :not(pre) > code { font-size: .9em; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: .05em .35em; }
+header.wrap{display:flex;align-items:baseline;justify-content:space-between;gap:24px;padding-top:22px;padding-bottom:22px}
+header b{font:800 1.5rem/1 var(--head)}
+nav{display:flex;gap:clamp(16px,2.6vw,34px)}
+nav a{text-decoration:none}nav a:hover{text-decoration:underline}
 
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
-  section { padding: 64px 0; border-top: 1px solid var(--line); }
-  h1, h2, h3 { line-height: 1.15; letter-spacing: -.015em; margin: 0 0 .5em; }
-  h1 { font-size: clamp(2.1rem, 6vw, 3.6rem); font-weight: 800; }
-  h2 { font-size: clamp(1.6rem, 4vw, 2.3rem); font-weight: 800; }
-  h3 { font-size: 1.15rem; font-weight: 750; }
-  p { margin: 0 0 1em; }
-  .lede { font-size: 1.2rem; color: var(--muted); max-width: 38em; }
-  .eyebrow { display: inline-block; font-weight: 700; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+.top{display:grid;grid-template:"h film" "p film" "go film" "fine film" 1fr/minmax(0,1fr) clamp(236px,22.5vw,306px);column-gap:clamp(28px,5vw,80px);padding-top:clamp(12px,2vw,26px)}
+.top h1{grid-area:h;padding-top:clamp(0px,2.4vw,34px)}
+.top p{grid-area:p;max-width:37rem;font-size:clamp(1.0625rem,1.5vw,1.25rem);line-height:1.55;margin-top:26px}
+.go{grid-area:go;display:flex;flex-wrap:wrap;align-items:center;gap:14px 28px;margin-top:30px}
+.reel{grid-area:film;margin-bottom:40px}
+.reel div{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:14px;margin-top:10px;font-size:1rem;line-height:1.4}
+.reel b{grid-column:1;font-weight:600}.reel span{grid-column:1/-1;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reel button{grid-row:1;grid-column:2;margin:-8px -10px;padding:8px 10px;font:600 1rem/1.4 var(--text);color:inherit;background:none;border:0;border-radius:4px;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+.btn{display:inline-block;background:var(--fg);color:var(--bg);font-weight:600;text-decoration:none;padding:14px 24px;border-radius:4px}
+.btn:hover{text-decoration:underline}
+.top .fine{grid-area:fine;font-size:1rem;color:var(--mute);margin:22px 0 44px}
 
-  /* Header */
-  header { padding: 18px 0; }
-  header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .logo { font: 800 1.15rem/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); text-decoration: none; }
-  .logo span { background: var(--brand); color: var(--on-brand); padding: 2px 6px; border-radius: 4px; margin-right: 2px; }
-  nav { display: flex; gap: 18px; flex-wrap: wrap; font-weight: 600; font-size: .95rem; }
-  nav a { color: var(--ink); }
+/* The edit, opened up. One scale for both rows: the raw take is 100% wide, the edit is as long as it really is. */
+.edit{background:var(--ink);color:var(--paper);--strip:clamp(46px,6.41cqi,82px);--gap:62px;--lane:22px;--share-l:calc(45.455*1cqi)}
+.edit .wrap{padding-top:44px;padding-bottom:48px}
+.edit h2{font-size:clamp(1.75rem,3vw,2.5rem);margin-bottom:20px}
+.edit .box{container-type:inline-size}
+.cap{display:flex;justify-content:space-between;gap:20px;color:var(--dim);font-size:1rem;line-height:1.4}
+.cap span+span{white-space:nowrap}
+.cap b{color:var(--paper);font-weight:600}
+.strip{position:relative;height:var(--strip);margin-top:12px;cursor:pointer}
+.strip img{display:block;width:100%;height:100%}
+.strip svg,.join svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.join{position:relative;height:var(--gap)}
+.under{display:grid;grid-template-columns:calc(var(--share-l) + 232px) minmax(0,1fr);column-gap:clamp(20px,3vw,44px)}
+.lanes{position:relative;touch-action:pan-y}
+.lane{display:grid;grid-template-columns:var(--share-l) 1fr;column-gap:20px;align-items:center;margin-bottom:9px}
+.lane>div{position:relative;height:var(--lane);cursor:pointer}
+.lane i{position:absolute;top:0;bottom:0;background:var(--paper);border-radius:2px}
+.lane.face>div{height:var(--strip)}
+.lane.face i{background:url(media/raw-strip.webp) var(--at) 0/var(--full) 100%;border-radius:3px;box-shadow:inset 0 0 0 1.5px var(--paper)}
+.lane.screen i{background:var(--ink2);box-shadow:inset 0 0 0 1.5px var(--dim);color:var(--paper);font:.75rem/var(--lane) var(--mono);padding-left:7px;overflow:hidden;font-style:normal;white-space:nowrap}
+.lane.frame i{background:none;box-shadow:inset 0 0 0 1.5px var(--dim)}
+.lane.graph i{box-shadow:0 0 0 1.5px var(--ink)}
+.lane.sound i{border-radius:50% 50% 2px 2px}
+.lane span{line-height:1.25;color:var(--dim)}.lane span b{color:var(--paper);font-weight:600}
+.head,.lead{position:absolute;pointer-events:none}
+.head{top:0;bottom:0;width:0}
+.head::before{content:"";position:absolute;top:0;bottom:0;left:-2.5px;width:5px;background:var(--red);border:1px solid var(--paper);border-width:0 1px}
+.join line{stroke:var(--red);stroke-width:3}.join #lead{stroke:var(--paper);stroke-width:5}
+.lanes .rail{position:absolute;top:0;bottom:0;left:0;width:var(--share-l);pointer-events:none}
+.ctl{display:flex;align-items:center;gap:18px;margin-top:16px}
+.ctl button{font:600 1rem/1 var(--text);min-width:86px;padding:12px 16px;color:var(--ink);background:#F1ECE3;border:0;border-radius:4px;cursor:pointer}
+.ctl input{flex:0 1 320px;min-width:90px;height:28px;accent-color:#F1ECE3;cursor:pointer}
+.ctl span{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--dim)}
+.say{font:800 clamp(1.25rem,1.8vw,1.625rem)/1.16 var(--head);color:#8E877B;text-wrap:balance}
+.say li{display:none}.say li.on{display:block}
+.say .now{color:#fff}
+.reel video,.film video{display:block;width:100%;height:auto;aspect-ratio:9/16;background:var(--ink2);border-radius:10px}
+.film video{border-radius:6px}
+.side{display:grid;grid-template-columns:163px minmax(0,1fr);gap:22px;align-items:start}
+.true{color:var(--dim);max-width:62rem;margin-top:28px;font-size:1rem;line-height:1.5}
+.true b{color:var(--paper);font-weight:600}
 
-  /* Hero */
-  .hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 48px; align-items: center; padding-top: 40px; padding-bottom: 72px; }
-  .hero h1 mark { background: var(--accent); color: var(--on-accent); padding: 0 .12em; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-  .ctas { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 14px; }
-  .btn { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1rem; padding: 13px 20px; border-radius: 10px; text-decoration: none; border: 2px solid var(--ink); }
-  .btn.primary { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
-  .btn.secondary { background: transparent; color: var(--ink); }
-  .meta { font-size: .9rem; color: var(--muted); }
-  figure { margin: 0; }
-  figcaption { font-size: .9rem; color: var(--muted); margin-top: 10px; }
-  .media-frame { background: #0B0B14; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); }
-  .ba-labels { display: grid; grid-template-columns: 1fr 1fr; font-weight: 700; font-size: .85rem; text-align: center; margin-top: 10px; }
+section.plain{padding-top:clamp(64px,9vw,128px)}
+.lede{max-width:38rem;margin-top:16px}
+.steps{margin-top:clamp(36px,5vw,64px);display:grid;gap:clamp(56px,7vw,96px)}
+.steps>li{display:grid;grid-template-columns:minmax(0,4.4fr) minmax(0,7.6fr);gap:24px clamp(28px,5vw,72px);align-items:start}
+.steps p{margin-top:12px;max-width:34rem}
+.sheet{background:var(--sheet);padding:clamp(16px,2.4vw,30px);border-radius:4px}
+.sheet li{display:grid;grid-template-columns:3.3rem 1fr;gap:0 10px;padding:9px 0;line-height:1.42}
+.sheet li>span{font-variant-numeric:tabular-nums;color:var(--mute)}
+.sheet .no q{color:var(--mute);text-decoration:line-through;text-decoration-thickness:2px}
+.sheet .yes q{font-weight:600}
+.sheet q{quotes:none}
+.from{font-size:1rem;color:var(--mute);margin-top:12px!important;max-width:none!important}.from+.t{margin-top:22px}
+.sheet em{font-style:normal;color:var(--mute);display:block}
+pre{overflow-x:auto;background:var(--ink);color:#D8D2C6;padding:clamp(16px,2.2vw,26px);border-radius:4px;line-height:1.65;font-size:.875rem;tab-size:2}
+pre.t{white-space:pre-wrap;overflow-wrap:anywhere}
+pre b{color:#fff;font-weight:700}
+pre.t b{white-space:pre-wrap}pre.t span{white-space:nowrap}
+pre mark{background:var(--red);color:#fff;font-weight:700;padding:.1em .45em;border-radius:2px}
+.plan{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,42%);gap:12px;margin-bottom:12px}
+.plan pre{align-content:center}
+.plan img{display:block;width:100%;height:100%;object-fit:cover;border-radius:4px}
 
-  /* Demo */
-  .demo { display: grid; grid-template-columns: minmax(0, 360px) 1fr; gap: 48px; align-items: start; }
-  .short { aspect-ratio: 9 / 16; width: 100%; border: 0; border-radius: 14px; background: #000; }
-  table.facts { width: 100%; border-collapse: collapse; font-size: .95rem; }
-  .facts th, .facts td { text-align: left; vertical-align: top; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); }
-  .facts th { font-weight: 700; width: 9em; }
-  .facts .tag { display: inline-block; font-size: .72rem; font-weight: 800; letter-spacing: .06em; padding: 1px 6px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
-  .tag.before { border: 2px solid var(--ink); color: var(--ink); }
-  .tag.after { background: var(--ink); color: var(--bg); border: 2px solid var(--ink); }
+.ledger{margin-top:clamp(28px,4vw,48px);border-top:3px solid var(--fg)}
+.ledger>div{display:grid;grid-template-columns:minmax(0,4.4fr) minmax(0,7.6fr);gap:8px clamp(28px,5vw,72px);padding:26px 0;border-bottom:1px solid var(--rule)}
+.ledger p{max-width:38rem}
+.not{margin-top:clamp(28px,4vw,48px);columns:2;column-gap:clamp(28px,5vw,72px)}
+.not li{break-inside:avoid;padding:0 0 26px;max-width:34rem}
+.not b{display:block;font-weight:600}
 
-  /* Examples */
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
-  .card img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; background: #0B0B14; }
-  .card .body { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
-  .card .body p { font-size: .93rem; color: var(--muted); margin: 0; }
-  .card .links { margin-top: auto; padding-top: 8px; font-weight: 700; font-size: .93rem; display: flex; gap: 14px; flex-wrap: wrap; }
-  .pill { align-self: flex-start; font-size: .72rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; border: 2px solid var(--ink); border-radius: 999px; padding: 1px 8px; }
+.start{margin-top:clamp(28px,4vw,48px);display:grid;gap:44px}
+.start>li{display:grid;grid-template-columns:minmax(0,4.4fr) minmax(0,7.6fr);gap:18px clamp(28px,5vw,72px);align-items:start}
+.start p{margin-top:10px;max-width:32rem}
+.copy{position:relative}
+.copy pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.copy button{position:absolute;right:12px;top:12px;font:600 .9375rem/1 var(--text);padding:10px 14px;border:0;border-radius:4px;background:#F1ECE3;color:#141416;cursor:pointer}
+footer{margin-top:clamp(72px,10vw,140px);background:var(--ink);color:var(--dim)}
+footer .wrap{padding-top:44px;padding-bottom:52px;display:grid;grid-template-columns:auto 1fr;gap:26px 28px;align-items:center}
+footer img{width:52px;height:52px;display:block}
+footer b{color:var(--paper);font:800 1.5rem/1.2 var(--head);display:block}
+footer a{color:var(--paper)}
+footer .legal{grid-column:1/-1;max-width:52rem;line-height:1.55}
 
-  /* Steps */
-  ol.steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; counter-reset: step; }
-  .steps li { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px; counter-increment: step; }
-  .steps li::before { content: counter(step); display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--ink); color: var(--bg); font-weight: 800; margin-bottom: 12px; }
-  .steps p { color: var(--muted); font-size: .95rem; margin: 0; }
-
-  /* Why */
-  .why { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px 40px; }
-  .why div { border-left: 4px solid var(--ink); padding-left: 16px; }
-  .why p { color: var(--muted); margin: 0; }
-  .levels { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; font-size: .85rem; }
-  .levels li { border: 2px solid var(--ink); border-radius: 6px; padding: 2px 8px; }
-  .levels b { margin-right: 4px; }
-
-  /* Install */
-  .code { position: relative; background: var(--code-bg); color: var(--code-ink); border-radius: 12px; padding: 46px 18px 18px; overflow-x: auto; font-size: .9rem; line-height: 1.7; margin: 0 0 16px; border: 1px solid var(--line); }
-  .code .c { color: #A9ABB8; }
-  .copy { position: absolute; top: 10px; right: 10px; font: 700 .8rem/1 inherit; font-family: inherit; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 6px; padding: 7px 10px; cursor: pointer; }
-  .install { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr); gap: 40px; align-items: start; }
-  ul.plain { padding-left: 1.1em; margin: 0; }
-  ul.plain li { margin-bottom: 8px; }
-
-  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; font-size: .9rem; color: var(--muted); }
-  footer p { max-width: 52em; }
-
-  .term { display: grid; gap: 36px; }
-  .term figure { margin: 0; }
-  .term img { width: 100%; max-width: 820px; border-radius: 12px; border: 1px solid var(--line); background: #0B0B14; }
-  .term h3 { margin-bottom: .35em; }
-  .term p { color: var(--muted); max-width: 46em; margin: 0 0 14px; }
-  @media (max-width: 900px) {
-    .hero, .demo, .install { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-    .grid { grid-template-columns: repeat(2, 1fr); }
-    ol.steps, .why { grid-template-columns: 1fr; }
-    .demo .short { max-width: 360px; margin: 0 auto; }
-  }
-  @media (max-width: 520px) {
-    body { font-size: 16px; }
-    section { padding: 48px 0; }
-    .grid { grid-template-columns: 1fr; }
-    .card img { aspect-ratio: 4 / 5; }
-    nav { gap: 12px; }
-    .facts th { width: 6.5em; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .gif { display: none; }
-    .gif-still { display: block !important; }
-  }
+@media (max-width:1180px){
+  .under{grid-template-columns:minmax(0,1fr)}
+  .side{grid-template-columns:200px minmax(0,1fr);gap:26px;margin-top:26px}
+  .say{font-size:clamp(1.625rem,3.4vw,2.25rem)}
+}
+@media (max-width:820px){
+  body{font-size:1rem}
+  nav a.opt{display:none}
+  .edit{--gap:36px;--lane:16px}
+  .lane{column-gap:14px;margin-bottom:7px}.lane span{font-size:.9375rem}
+  .lane.screen i{font-size:0;padding:0}
+  .steps>li,.ledger>div,.start>li{grid-template-columns:minmax(0,1fr)}
+  .not{columns:1}
+  pre{font-size:.8125rem}pre.t{white-space:pre-line}
+  .plan{grid-template-columns:minmax(0,1fr)}
+  .copy pre{padding-bottom:58px}.copy button{top:auto;bottom:12px}
+}
+@media (max-width:640px){
+  .edit{--strip:clamp(46px,14.06cqi,82px)}
+  .lane.face i{background-image:url(media/raw-strip-small.webp)}
+  .top{grid-template:"h" "p" "go" "fine" "film"/minmax(0,1fr)}
+  .top .fine{margin-bottom:0}
+  .reel{margin-top:30px;margin-bottom:34px}
+  .side{grid-template-columns:42% minmax(0,1fr);gap:18px;margin-top:22px}
+  .say{font-size:1.375rem}
+}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.nb{white-space:nowrap}
 </style>
+<noscript><style>#film,#reel,.reel button{display:none}.say li{display:block;font-size:1.25rem;line-height:1.4}.ctl,.head,.join line{display:none}</style></noscript>
 </head>
 <body>
-
-<header>
-  <div class="wrap">
-    <a class="logo" href="#top" aria-label="capcutctl home"><span>cc</span>capcutctl</a>
-    <nav aria-label="Main">
-      <a href="#examples">Examples</a>
-      <a href="#terminal">In the terminal</a>
-      <a href="#how">How it works</a>
-      <a href="#install">Install</a>
-      <a href="https://github.com/RoXsaita/capcut-editor-cli">GitHub</a>
-    </nav>
-  </div>
+<a class="skip" href="#main">Skip to the text</a>
+<header class="wrap">
+  <b>capcutctl</b>
+  <nav aria-label="Main">
+    <a class="opt" href="#how">How it works</a>
+    <a class="opt" href="#not">What it does not do</a>
+    <a href="#start">Start</a>
+    <a href="https://github.com/RoXsaita/capcut-editor-cli">GitHub</a>
+  </nav>
 </header>
 
-<main id="top">
-  <div class="wrap hero">
-    <div>
-      <span class="eyebrow">Open source · macOS · CapCut Desktop</span>
-      <h1>Your AI agent edits <mark>real CapCut projects</mark>. They stay editable.</h1>
-      <p class="lede">Give a coding agent a raw talking-head take and a screen recording. Through <code>capcutctl</code> it cuts, lays out, captions, animates and checks the edit, then hands back a native CapCut project you can still change clip by clip.</p>
-      <div class="ctas">
-        <a class="btn primary" href="#install">Get started</a>
-        <a class="btn secondary" href="https://github.com/RoXsaita/capcut-editor-cli">View on GitHub</a>
-      </div>
-      <p class="meta">MIT licensed. Unofficial: not affiliated with ByteDance or CapCut.</p>
-    </div>
-    <figure>
-      <div class="media-frame">
-        <img class="gif" src="media/before-after.gif" width="540" height="516" alt="Left, labelled BEFORE: the raw talking-head take, a man speaking to camera in a plain room. Right, labelled AFTER: the same words in the finished short, with the face in the lower half, three icons labelled Prompt, Skill and Agent landing one per word above it, and word-by-word Arabic captions.">
-        <img class="gif-still" src="media/poster-main.jpg" alt="The finished short: icons labelled Agent, Skill and Prompt above the speaker, with an Arabic caption." style="display:none">
-      </div>
-      <figcaption>The same 4 seconds: the raw take, and the finished short an agent built from it.</figcaption>
-    </figure>
+<main id="main">
+<div class="wrap top">
+  <h1><span>An agent makes the edit.</span> <span>You open it in CapCut.</span></h1>
+  <p>capcutctl is a command line tool for the Mac. Your coding agent uses it to cut the raw take, place the screen recordings, add graphics and captions, and check the result. What you get is a normal CapCut project, not a flat video.</p>
+  <div class="go"><a class="btn" href="#start">Set it up</a><a href="https://github.com/RoXsaita/capcut-editor-cli">Read the code on GitHub</a></div>
+  <p class="fine">Free and open source. Mac only. Not made by CapCut or ByteDance.</p>
+  <div class="reel"><video id="reel" src="media/reel.mp4" poster="media/reel-poster.webp" width="720" height="1280" muted playsinline loop preload="metadata" aria-label="Clips from finished videos" aria-describedby="shown"></video><noscript><video src="media/reel.mp4" poster="media/reel-poster.webp" width="720" height="1280" muted playsinline controls preload="metadata" aria-label="Clips from finished videos" aria-describedby="shown"></video></noscript>
+    <div><b>Edited with capcutctl</b><button type="button" id="hold">Pause</button> <span id="now" aria-hidden="true">Clips from finished videos</span></div>
+    <p class="sr" id="shown">Eight clips from finished videos, 16 seconds, without sound. All of them were edited with capcutctl, and their captions are Arabic. An old man pours tea on a roof, a scene made with AI. Two faces side by side, one of them an AI twin. A 3D drawing of a coffee machine that grinds, tamps and brews. A speaker, and an AI room that takes the place of the real one behind them. A graphic of a folding phone over a screen recording. A game that fills the frame. A website that scrolls above a speaker. Paper cards and stamps that come with the spoken words.</p>
   </div>
+</div>
 
-  <section id="demo" aria-labelledby="demo-title">
-    <div class="wrap demo">
-      <iframe class="short" src="https://www.youtube-nocookie.com/embed/ZZ6nCUMYYPE" title="Prompt vs skill vs agent, a short edited with capcutctl (YouTube)" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+<div class="edit" id="edit">
+  <div class="wrap"><div class="box">
+    <h2>One real edit, opened up</h2>
+    <p class="cap"><span><b>The raw take.</b> The crossed-out parts were cut.</span><span>45.4&nbsp;s</span></p>
+    <div class="strip" id="strip">
+      <picture><source media="(max-width:640px)" srcset="media/raw-strip-small.webp"><img src="media/raw-strip.webp" width="2340" height="150" decoding="sync" draggable="false" alt="The raw take as a row of small pictures of the drawn host."></picture>
+      <svg viewBox="0 0 45.467 1" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H6.1V1H0Z" fill="var(--ink)" fill-opacity=".74"/><path d="M0 1L6.1 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/><path d="M9.7 0H15.233V1H9.7Z" fill="var(--ink)" fill-opacity=".74"/><path d="M9.7 1L15.233 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/><path d="M18.1 0H20.033V1H18.1Z" fill="var(--ink)" fill-opacity=".74"/><path d="M18.1 1L20.033 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/><path d="M23.233 0H29.3V1H23.233Z" fill="var(--ink)" fill-opacity=".74"/><path d="M23.233 1L29.3 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/><path d="M33.233 0H34.9V1H33.233Z" fill="var(--ink)" fill-opacity=".74"/><path d="M33.233 1L34.9 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/><path d="M38.467 0H40.233V1H38.467Z" fill="var(--ink)" fill-opacity=".74"/><path d="M38.467 1L40.233 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/><path d="M43.733 0H45.467V1H43.733Z" fill="var(--ink)" fill-opacity=".74"/><path d="M43.733 1L45.467 0" stroke="#F1ECE3" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>
+      <div class="head" data-raw></div>
+    </div>
+    <div class="join" aria-hidden="true">
+      <svg viewBox="0 0 45.467 1" preserveAspectRatio="none"><path d="M6.1 0H9.7L3.6 1H0Z" fill="#F1ECE3" fill-opacity=".22"/><path d="M15.233 0H18.1L6.467 1H3.6Z" fill="#F1ECE3" fill-opacity=".22"/><path d="M20.033 0H23.233L9.667 1H6.467Z" fill="#F1ECE3" fill-opacity=".22"/><path d="M29.3 0H33.233L13.6 1H9.667Z" fill="#F1ECE3" fill-opacity=".22"/><path d="M34.9 0H38.467L17.167 1H13.6Z" fill="#F1ECE3" fill-opacity=".22"/><path d="M40.233 0H43.733L20.667 1H17.167Z" fill="#F1ECE3" fill-opacity=".22"/><line class="lead" id="lead" y1="0" y2="1" vector-effect="non-scaling-stroke"/><line class="lead" id="lead2" y1="0" y2="1" vector-effect="non-scaling-stroke"/></svg>
+    </div>
+    <div class="under">
       <div>
-        <span class="eyebrow">A real, posted video</span>
-        <h2 id="demo-title">Prompt vs skill vs agent</h2>
-        <p>Edited end to end by Claude Code agents with <code>capcutctl</code> and the capcut-skills, then posted on 2026-10-20. It is in Levantine Arabic; the captions are the ones the edit shipped with.</p>
-        <table class="facts">
-          <tbody>
-            <tr><th scope="row">Footage</th><td><span class="tag before">BEFORE</span>one 157.7 s face take with retakes, plus screen recordings<br><span class="tag after">AFTER</span>a 57.7 s 1080×1920 short</td></tr>
-            <tr><th scope="row">A-roll</th><td>40 spoken beats down to the last clean take of each line, cut on acoustic boundaries by <code>capcutctl cut</code></td></tr>
-            <tr><th scope="row">Picture</th><td>split screens, full-frame scenes with a circle PiP, proof shots from the real session</td></tr>
-            <tr><th scope="row">Text</th><td>113 editable word-by-word caption clips</td></tr>
-            <tr><th scope="row">Checks</th><td><code>doctor</code> 0 errors · draft <code>gate</code>: warnings, no FAIL · export loudness −14.3 LUFS</td></tr>
-          </tbody>
-        </table>
-        <p style="margin-top:16px"><a href="https://www.youtube.com/watch?v=ZZ6nCUMYYPE">Watch on YouTube</a> · <a href="https://www.instagram.com/reel/DeuTTy2n1i3/">Watch on Instagram</a></p>
+        <div class="lanes" id="lanes">
+          <div class="lane face"><div><i style="left:0%;width:17.419%;--full:1262.96%;--at:14.570%"></i><i style="left:17.419%;width:13.873%;--full:1585.86%;--at:35.758%"></i><i style="left:31.292%;width:15.484%;--full:1420.83%;--at:47.397%"></i><i style="left:46.776%;width:19.031%;--full:1156.03%;--at:70.545%"></i><i style="left:65.806%;width:17.26%;--full:1274.65%;--at:83.294%"></i><i style="left:83.066%;width:16.935%;--full:1299.05%;--at:95.869%"></i></div><span><b>6</b> pieces of the take, 20.7&nbsp;s</span></div>
+          <div class="lane screen"><div><i style="left:0%;width:17.419%">status</i><i style="left:17.419%;width:13.873%">cut</i><i style="left:31.292%;width:15.484%">build</i><i style="left:46.776%;width:19.031%">gate</i><i style="left:65.806%;width:17.26%">timeline</i></div><span><b>5</b> screen clips</span></div>
+          <div class="lane frame"><div><i style="left:0%;width:17.419%"></i><i style="left:17.419%;width:13.873%"></i><i style="left:31.292%;width:15.484%"></i><i style="left:46.776%;width:19.031%"></i><i style="left:65.806%;width:17.26%"></i></div><span><b>5</b> layout parts</span></div>
+          <div class="lane graph"><div><i style="left:0.968%;width:10.969%"></i><i style="left:9.484%;width:7.582%"></i><i style="left:24.518%;width:6.774%"></i><i style="left:59.55%;width:6.131%"></i><i style="left:75.435%;width:6.615%"></i></div><span><b>5</b> graphics</span></div>
+          <div class="lane words"><div><i style="left:0.227%;width:0.518%"></i><i style="left:0.968%;width:1.229%"></i><i style="left:2.419%;width:1.326%"></i><i style="left:3.968%;width:1.035%"></i><i style="left:5.226%;width:1.621%"></i><i style="left:8.647%;width:0.518%"></i><i style="left:9.387%;width:0.358%"></i><i style="left:9.968%;width:0.939%"></i><i style="left:11.129%;width:1.713%"></i><i style="left:13.065%;width:3.073%"></i><i style="left:17.55%;width:0.421%"></i><i style="left:18.194%;width:0.648%"></i><i style="left:19.065%;width:0.745%"></i><i style="left:20.032%;width:0.842%"></i><i style="left:21.097%;width:1.815%"></i><i style="left:24.373%;width:0.469%"></i><i style="left:25.065%;width:1.04%"></i><i style="left:26.453%;width:0.324%"></i><i style="left:27%;width:0.648%"></i><i style="left:27.871%;width:1.911%"></i><i style="left:31.355%;width:0.648%"></i><i style="left:32.226%;width:0.842%"></i><i style="left:33.29%;width:1.519%"></i><i style="left:35.032%;width:1.132%"></i><i style="left:36.387%;width:0.552%"></i><i style="left:37.161%;width:1.331%"></i><i style="left:40.002%;width:0.421%"></i><i style="left:40.645%;width:0.552%"></i><i style="left:41.419%;width:0.939%"></i><i style="left:42.581%;width:1.035%"></i><i style="left:43.839%;width:1.331%"></i><i style="left:46.921%;width:0.469%"></i><i style="left:47.613%;width:1.423%"></i><i style="left:49.258%;width:0.745%"></i><i style="left:50.226%;width:1.524%"></i><i style="left:53.502%;width:0.373%"></i><i style="left:54.097%;width:0.842%"></i><i style="left:55.161%;width:1.132%"></i><i style="left:56.516%;width:1.04%"></i><i style="left:59.308%;width:0.469%"></i><i style="left:60%;width:1.229%"></i><i style="left:61.452%;width:0.552%"></i><i style="left:62.226%;width:1.331%"></i><i style="left:66.034%;width:0.421%"></i><i style="left:66.677%;width:0.455%"></i><i style="left:67.355%;width:1.035%"></i><i style="left:68.613%;width:0.648%"></i><i style="left:69.484%;width:0.455%"></i><i style="left:70.161%;width:0.842%"></i><i style="left:71.226%;width:1.718%"></i><i style="left:75.082%;width:0.373%"></i><i style="left:75.677%;width:0.648%"></i><i style="left:76.548%;width:0.358%"></i><i style="left:77.129%;width:2.197%"></i><i style="left:79.548%;width:1.718%"></i><i style="left:83.323%;width:0.939%"></i><i style="left:84.484%;width:1.229%"></i><i style="left:85.935%;width:0.648%"></i><i style="left:86.806%;width:0.939%"></i><i style="left:87.968%;width:1.81%"></i><i style="left:90%;width:0.648%"></i><i style="left:90.871%;width:0.842%"></i><i style="left:91.935%;width:1.234%"></i><i style="left:94.776%;width:0.324%"></i><i style="left:95.323%;width:0.552%"></i><i style="left:96.097%;width:0.552%"></i><i style="left:96.871%;width:1.331%"></i><i style="left:96%;width:4.002%"></i></div><span><b>67</b> caption words, <b>1</b> title</span></div>
+          <div class="lane sound"><div><i style="left:9.484%;width:1.065%"></i><i style="left:24.532%;width:1.065%"></i><i style="left:59.565%;width:1.065%"></i><i style="left:75.435%;width:1.065%"></i><i style="left:96%;width:1.065%"></i></div><span><b>5</b> sounds</span></div>
+          <div class="rail"><div class="head" data-edit></div></div>
+        </div>
+        <div class="ctl"><button type="button" id="play">Play</button><input type="range" id="seek" min="0" max="20.667" step="0.05" value="5.9" aria-label="Position in the edit"><span id="time" aria-hidden="true">5 of 20 s</span></div>
+      </div>
+      <div class="side">
+        <div class="film"><video id="film" src="media/edit.mp4" poster="media/edit-poster.webp" width="540" height="960" muted playsinline loop preload="metadata" aria-label="The finished edit" aria-describedby="heard"></video><noscript><video src="media/edit.mp4" poster="media/edit-poster.webp" width="540" height="960" muted playsinline controls preload="metadata" aria-label="The finished edit" aria-describedby="heard"></video></noscript></div>
+        <ol class="say" id="say" aria-hidden="true">
+          <li data-a="0"><span data-a="0.047" data-b="0.2">An</span> <span data-a="0.2" data-b="0.5">agent</span> <span data-a="0.5" data-b="0.82">edited</span> <span data-a="0.82" data-b="1.08">this</span> <span data-a="1.08" data-b="1.787">video,</span> <span data-a="1.787" data-b="1.94">and</span> <span data-a="1.94" data-b="2.06">it</span> <span data-a="2.06" data-b="2.3">never</span> <span data-a="2.3" data-b="2.7">opened</span> <span data-a="2.7" data-b="3.6">CapCut.</span></li>
+          <li data-a="3.6"><span data-a="3.627" data-b="3.76">It</span> <span data-a="3.76" data-b="3.94">read</span> <span data-a="3.94" data-b="4.14">my</span> <span data-a="4.14" data-b="4.36">raw</span> <span data-a="4.36" data-b="5.037">take,</span> <span data-a="5.037" data-b="5.18">and</span> <span data-a="5.18" data-b="5.467">kept</span> <span data-a="5.467" data-b="5.58">the</span> <span data-a="5.58" data-b="5.76">good</span> <span data-a="5.76" data-b="6.467">lines.</span></li>
+          <li data-a="6.467"><span data-a="6.48" data-b="6.66">Then</span> <span data-a="6.66" data-b="6.88">one</span> <span data-a="6.88" data-b="7.24">command</span> <span data-a="7.24" data-b="7.52">built</span> <span data-a="7.52" data-b="7.68">the</span> <span data-a="7.68" data-b="8.267">edit,</span> <span data-a="8.267" data-b="8.4">with</span> <span data-a="8.4" data-b="8.56">the</span> <span data-a="8.56" data-b="8.8">screen</span> <span data-a="8.8" data-b="9.06">above</span> <span data-a="9.06" data-b="9.667">me.</span></li>
+          <li data-a="9.667"><span data-a="9.697" data-b="9.84">If</span> <span data-a="9.84" data-b="10.18">something</span> <span data-a="10.18" data-b="10.38">is</span> <span data-a="10.38" data-b="11.057">missing,</span> <span data-a="11.057" data-b="11.18">the</span> <span data-a="11.18" data-b="11.4">gate</span> <span data-a="11.4" data-b="11.68">says</span> <span data-a="11.68" data-b="12.257">no,</span> <span data-a="12.257" data-b="12.4">and</span> <span data-a="12.4" data-b="12.7">names</span> <span data-a="12.7" data-b="12.86">the</span> <span data-a="12.86" data-b="13.6">fix.</span></li>
+          <li data-a="13.6"><span data-a="13.647" data-b="13.78">You</span> <span data-a="13.78" data-b="13.92">do</span> <span data-a="13.92" data-b="14.18">not</span> <span data-a="14.18" data-b="14.36">get</span> <span data-a="14.36" data-b="14.5">a</span> <span data-a="14.5" data-b="14.72">flat</span> <span data-a="14.72" data-b="15.517">video,</span> <span data-a="15.517" data-b="15.64">you</span> <span data-a="15.64" data-b="15.82">get</span> <span data-a="15.82" data-b="15.94">a</span> <span data-a="15.94" data-b="16.44">CapCut</span> <span data-a="16.44" data-b="17.167">project.</span></li>
+          <li data-a="17.167"><span data-a="17.22" data-b="17.46">Every</span> <span data-a="17.46" data-b="17.76">clip</span> <span data-a="17.76" data-b="17.94">and</span> <span data-a="17.94" data-b="18.18">every</span> <span data-a="18.18" data-b="18.6">caption</span> <span data-a="18.6" data-b="18.78">is</span> <span data-a="18.78" data-b="19">still</span> <span data-a="19" data-b="19.587">there,</span> <span data-a="19.587" data-b="19.7">for</span> <span data-a="19.7" data-b="19.86">you</span> <span data-a="19.86" data-b="20.02">to</span> <span data-a="20.02" data-b="20.667">change.</span></li>
+        </ol>
       </div>
     </div>
-  </section>
+    <p class="true"><b>The host is drawn. The edit is real.</b> We drew the take, then edited it with capcutctl: 94 clips on 9 tracks, and CapCut stayed closed. The moving picture comes from <code>capcutctl preview</code>, not from CapCut. The preview does not draw CapCut’s own text, so this page writes the captions here.</p>
+    <p class="sr" id="heard">The finished edit, 20.7 seconds, without sound. A drawn host speaks under a terminal that shows the real commands. The host says: An agent edited this video, and it never opened CapCut. It read my raw take, and kept the good lines. Then one command built the edit, with the screen above me. If something is missing, the gate says no, and names the fix. You do not get a flat video, you get a CapCut project. Every clip and every caption is still there, for you to change.</p>
+  </div></div>
+</div>
 
-  <section id="terminal" aria-labelledby="terminal-title">
-    <div class="wrap">
-      <span class="eyebrow">What the agent runs</span>
-      <h2 id="terminal-title">Real output from the same project</h2>
-      <p class="lede">Each clip replays the command's own text. Only the passing gate checks are collapsed into one line.</p>
-      <div class="term">
-        <figure>
-          <h3><code>build</code> turns a cut into an edit, and it is still a CapCut project</h3>
-          <p>The timeline right after the A-roll cut, then after the build: proof shots, split and full-frame scenes, graphics, sound, music and captions, each on its own native track.</p>
-          <img src="media/cli-timeline.gif" width="820" height="480" loading="lazy" alt="Terminal: capcutctl timeline on the project after the A-roll cut shows a single content track of face clips. After the build, the same command shows tracks for proof, content, split and full-frame scenes, graphics, sound effects, motion graphics, music and captions.">
-        </figure>
-        <figure>
-          <h3><code>gate</code> refuses to call it done</h3>
-          <p>On the cut alone it fails, and every FAIL names what is missing (the hook, the proof, captions, the ending) and how to fix it. Exit 1 stops the agent.</p>
-          <img src="media/cli-gate.gif" width="820" height="560" loading="lazy" alt="Terminal: capcutctl gate prints gate: FAIL with FAIL lines for hook, proof, first-picture, max-static, captions and ending, warn lines for opening density, graphic cadence, a parked tail and no music, and exit 1.">
-        </figure>
-        <figure>
-          <h3><code>xray</code> measures the real export, every frame and every sample</h3>
-          <p>On the posted short it passes loudness (−14.3 LUFS), freezes and flashes, and flags a −0.6 dBTP true peak and three short black runs to check frame by frame.</p>
-          <img src="media/cli-xray.gif" width="820" height="580" loading="lazy" alt="Terminal: capcutctl xray scan on the posted export lists pass verdicts for the frame ledger, white flash, glitches, stutter, freezes, loudness, clipping and silence, FAIL for black frames and true peak, and look for audio clicks. It ends on a sheet of twelve exact frames from the short, each labelled with its frame number and time.">
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <section id="examples" aria-labelledby="examples-title">
-    <div class="wrap">
-      <span class="eyebrow">Examples</span>
-      <h2 id="examples-title">One edit, three openings, all native</h2>
-      <p class="lede">The main post and two other openings of the same edit, posted as Instagram trial reels. Plus a look inside the edit.</p>
-      <div class="grid">
-        <article class="card">
-          <img src="media/poster-main.jpg" width="540" height="960" loading="lazy" alt="Hook A: icons labelled Agent, Skill and Prompt above the speaker.">
-          <div class="body">
-            <span class="pill">Hook A · main post</span>
-            <h3>“Prompt, skill and agent: what's the difference?”</h3>
-            <p>Three icons land, one per spoken word.</p>
-            <div class="links"><a href="https://www.youtube.com/watch?v=ZZ6nCUMYYPE">YouTube</a><a href="https://www.instagram.com/reel/DeuTTy2n1i3/">Instagram</a></div>
-          </div>
-        </article>
-        <article class="card">
-          <img src="media/poster-hook-b.jpg" width="540" height="960" loading="lazy" alt="Hook B: an AI badge and a speech bubble under the label Every week, above the speaker.">
-          <div class="body">
-            <span class="pill">Hook B · trial reel</span>
-            <h3>“Explaining it all again every week?”</h3>
-            <p>The same body after a different opening line.</p>
-            <div class="links"><a href="https://www.instagram.com/reel/DeuTcbxiGGj/">Instagram</a></div>
-          </div>
-        </article>
-        <article class="card">
-          <img src="media/poster-hook-c.jpg" width="540" height="960" loading="lazy" alt="Hook C: an Agent badge and a Skill page under a yellow label, above the speaker.">
-          <div class="body">
-            <span class="pill">Hook C · trial reel</span>
-            <h3>“Everyone talks about skills and agents”</h3>
-            <p><code>capcutctl variant</code> makes a duplicate like this from a signed-off edit in one command.</p>
-            <div class="links"><a href="https://www.instagram.com/reel/DeuTlEKlAJt/">Instagram</a></div>
-          </div>
-        </article>
-        <article class="card">
-          <img class="gif" src="media/proof-split.gif" width="300" height="533" loading="lazy" alt="Split screen: the agent's session shows Launching skill capcut-cli and Read aroll.md, then the aroll.md page with a paragraph highlighted, over the speaker.">
-          <img class="gif-still" src="media/poster-main.jpg" alt="" style="display:none">
-          <div class="body">
-            <span class="pill">Inside the edit</span>
-            <h3>Proof from the real session</h3>
-            <p>The screen recording plays at 1×, punched in so the text reads on a phone.</p>
-            <div class="links"><a href="media/scene-skill.gif">See a scene on a word</a></div>
-          </div>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section id="how" aria-labelledby="how-title">
-    <div class="wrap">
-      <span class="eyebrow">How it works</span>
-      <h2 id="how-title">Three steps</h2>
-      <ol class="steps">
-        <li><h3>Record</h3><p>One talking-head take, and the screen recordings that prove what you say.</p></li>
-        <li><h3>Ask your agent</h3><p>With the capcut-skills installed, it asks which style to use, proposes an A-roll cut for you to sign off, writes a shot list and an <code>edit.json</code> plan, runs <code>capcutctl build</code>, and stops on a failing <code>gate</code>.</p></li>
-        <li><h3>Open it in CapCut</h3><p>Review, change anything by hand, and export. Clips, masks, keyframes and captions are all still there.</p></li>
-      </ol>
-    </div>
-  </section>
-
-  <section id="why" aria-labelledby="why-title">
-    <div class="wrap">
-      <span class="eyebrow">Why it is different</span>
-      <h2 id="why-title">Built so an agent can't break your project</h2>
-      <div class="why">
-        <div><h3>Native and editable</h3><p>It writes CapCut's own draft files. Clips stay clips, layouts are transforms and masks, captions are text clips. Nothing is flattened into a rendered video.</p></div>
-        <div><h3>Transactional</h3><p>Every write snapshots the project, validates both of CapCut's live documents, syncs the mirror files and rolls back on failure. Every edit command takes <code>--dry-run</code>.</p></div>
-        <div><h3>Gates and X-ray QA</h3><p><code>gate</code> is a ready-to-post check; <code>xray</code> measures every frame and audio sample of an export.</p>
-          <ul class="levels" aria-label="Gate levels"><li><b>FAIL</b>blocks</li><li><b>WARN</b>named in the hand-off</li><li><b>NOTE</b>informational</li></ul></div>
-        <div><h3>Made for agents</h3><p>A machine-readable contract describes every command. The Claude Code skills are checked against it in CI, and your brand stays in your own profile.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="install" aria-labelledby="install-title">
-    <div class="wrap install">
+<section class="plain wrap" id="how">
+  <h2>What the agent did</h2>
+  <p class="lede">Four commands wrote this edit: <code>cut</code>, <code>build</code>, <code>sfx</code> and <code>captions</code>. You see all four here. The outputs are copied from the terminal on 25 December 2026; long parts are left out.</p>
+  <ol class="steps">
+    <li>
       <div>
-        <span class="eyebrow">Install</span>
-        <h2 id="install-title">About five minutes</h2>
-        <p>macOS with CapCut Desktop installed and opened once, plus Homebrew.</p>
-<pre class="code" id="install-code"><button class="copy" type="button" data-copy="install-code">Copy</button><code>brew install node python@3.11 ffmpeg
+        <h3>It read the take and kept the good lines</h3>
+        <p><code>cut</code> writes down what is said and where each line starts and ends. It keeps every line and points at the ones that look alike. The agent decides which ones stay.</p>
+        <p>The same command then cuts the take and starts the project. At each join it looks for a cut word, for dead air, and for words that are said twice. Here it found none.</p>
+      </div>
+      <div>
+        <ol class="sheet">
+          <li class="no"><span>1.3 s</span><q>An agent edited this. No, again. An</q><span></span><em>Cut: a wrong start.</em></li>
+          <li class="yes"><span>6.1 s</span><q>An agent edited this video, and it never opened CapCut.</q></li>
+          <li class="no"><span>11.5 s</span><q>It read my raw take, and did um. It</q><span></span><em>Cut: the line breaks off.</em></li>
+          <li class="yes"><span>15.2 s</span><q>It read my raw take, and kept the good lines.</q></li>
+          <li class="yes"><span>20.0 s</span><q>Then one command built the edit, with the screen above me.</q></li>
+          <li class="no"><span>25.2 s</span><q>If something is missing, the gate says no. If</q><span></span><em>Cut: the next line says it better.</em></li>
+          <li class="yes"><span>29.3 s</span><q>If something is missing, the gate says no, and names the fix.</q></li>
+          <li class="yes"><span>34.9 s</span><q>You do not get a flat video, you get a CapCut project.</q></li>
+          <li class="yes"><span>40.2 s</span><q>Every clip and every caption is still there, for you to change.</q></li>
+        </ol>
+        <p class="from">The nine lines are the output of <code>cut</code>. The crossing out and the notes are ours.</p>
+<pre class="t">$ <b>capcutctl cut raw-take.mp4 <span>--keep</span> 1,3,4,6,7,8 <span>--project</span> demo | grep -E '^kept|^seam'</b>
+kept 6 beats -&gt; 20.67s (source 45.4s)
+seam lint: CLEAN</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3>It wrote a plan, and one command built it</h3>
+        <p>A graphic can be tied to spoken words instead of a time. This one comes when the host says “kept the good lines”. Cut the take again, build again, and it is on those words again.</p>
+        <p>The plan is a small file. A shot list next to it says where each screen recording goes. You can read both, change them and build again.</p>
+      </div>
+      <div>
+<div class="plan">
+<pre tabindex="0" role="region" aria-label="One graphic in edit.json">{ "id": "kept",
+  "template": "keyword-super",
+  "say": "<b>kept the good lines</b>",
+  "params": {
+    "text": "<b>25s cut out</b>",
+    "key": "25s", "slab": true,
+    "center": [486, 1330],
+    "hold": 0.85 } }</pre>
+<img src="media/graphic.webp" width="600" height="500" loading="lazy" alt="The drawn host at the moment of the words good lines. A dark label in front of the host reads: 25s cut out.">
+</div>
+<pre class="t">$ <b>capcutctl build <span>--project</span> demo <span>--edit</span> edit.json | grep -E '^ +(graph|endc)'</b>
+  graphics  0.20 hook <span>(slab-super),</span> 1.96 closed <span>(callout-box),</span> 5.07 kept <span>(keyword-super),</span> 12.31 fix <span>(callout-box),</span> 15.59 layers <span>(slab-super)</span>
+  endcard   19.84 "Open source"</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3>The gate said no, and named the fix</h3>
+        <p>The gate looks for the faults that make a short look unfinished: an opening where nothing moves, dead air, a caption on the face, text under the buttons of the app. A FAIL ends with exit code 1, so a script or an agent stops there.</p>
+        <p>Here the graphics had no sound and the words were not on the screen yet. Each line ends with the command that corrects it.</p>
+      </div>
+      <div>
+<pre class="t">$ <b>capcutctl gate <span>--project</span> demo | grep FAIL</b>
+gate: FAIL · 2 FAILs · 1 warning · 4 notes · "demo" · 20.67s · profile demo
+  <mark>FAIL</mark> <span>graphic-sfx</span>              graphics without a sound: <span>callout-box@1.96s,</span> <span>keyword-super@5.07s,</span> <span>callout-box@12.31s,</span> <span>slab-super@15.59s,</span> endcard@19.84s. Put one there: capcutctl sfx <span>--project</span> demo <span>--file</span> SOUND.wav <span>--cues</span> 1.96,5.07,12.31,15.59,19.84
+  <mark>FAIL</mark> captions                 no captions: capcutctl captions <span>--project</span> demo</pre>
+      </div>
+    </li>
+    <li>
+      <div>
+        <h3>It ran both commands, and the gate let it pass</h3>
+        <p>The agent filled in the sound and the language. One warning is left: there is no music. A warning does not stop the agent, but the agent has to tell you.</p>
+        <p>After an export, <code>check-export</code> looks at the finished file: black or stray frames, a frozen picture, dead air, loudness.</p>
+      </div>
+      <div>
+<pre class="t">$ <b>capcutctl sfx <span>--project</span> demo <span>--file</span> pop.wav <span>--cues</span> 1.96,5.07,12.31,15.59,19.84</b>
+$ <b>capcutctl captions <span>--project</span> demo <span>--lang</span> en</b>
+$ <b>capcutctl gate <span>--project</span> demo | grep -E '^gate|^  warn'</b>
+gate: WARN · 1 warning · 4 notes · "demo" · 20.67s · profile demo
+  warn music                    no music bed</pre>
+      </div>
+    </li>
+  </ol>
+</section>
+
+<section class="plain wrap">
+  <h2>It is careful with your project</h2>
+  <div class="ledger">
+    <div><h3>CapCut stays closed while it writes</h3><p>An open CapCut could save over the edit, so commands that write refuse until you close it. For a long job, <code>stage</code> gives the agent a copy to work on, and you keep CapCut open.</p></div>
+    <div><h3>Every write has a way back</h3><p>It saves a snapshot, writes, and checks the result. If the check fails, it puts the old files back. The demo above has 7 snapshots; <code>restore</code> brings back any of them.</p></div>
+    <div><h3>You can ask first</h3><p>Add <code>--dry-run</code>: it shows what would change, and the project stays as it is.</p></div>
+  </div>
+</section>
+
+<section class="plain wrap" id="not">
+  <h2>What it does not do</h2>
+  <ul class="not">
+    <li><b>It does not run on Windows or Linux.</b> You need a Mac and CapCut Desktop.</li>
+    <li><b>It has no blessing from CapCut.</b> The project format is not documented. A CapCut update can break the tool, so work on a copy until you trust it with your version.</li>
+    <li><b>It does not render without CapCut.</b> <code>export</code> opens CapCut behind the app that you work in, exports there and closes it again. Your Mac must stay unlocked, and the system settings must allow it once.</li>
+    <li><b>It does not promise a good video.</b> The checks find faults that are known. None of them knows if a video is good. Watch it once with sound before you post.</li>
+    <li><b>It does not keep the caption text on your Mac.</b> <code>captions</code> gives it to your signed-in <code>claude</code> or <code>codex</code> tool, which looks for typing errors. <code>CAPCUTCTL_CAPTION_TEXT_CHAIN=off</code> stops that. The film itself stays, unless you ask Gemini for a second opinion with <code class="nb">--gemini</code>: then a small copy goes there through <code>claude</code> and your own Chrome.</li>
+    <li><b>It does not bring CapCut’s sounds, effects or fonts.</b> CapCut downloads those on your own Mac. What is missing is left out and named, or you use your own files. Only for a click, a pop and an impact, capcutctl has sounds of its own.</li>
+    <li><b>It is young.</b> This is version 0.1.1. Commands and their output can still change.</li>
+  </ul>
+</section>
+
+<section class="plain wrap" id="start">
+  <h2>Start</h2>
+  <p class="lede">You need a Mac, CapCut Desktop opened once, and Homebrew.</p>
+  <ol class="start">
+    <li>
+      <div><h3>1. Install it</h3><p><code>mlx-whisper</code> turns speech into text on Apple silicon. Its first run downloads a model of 1.6&nbsp;GB. For an Intel Mac, <a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/SETUP.md">SETUP.md</a> says what to use.</p></div>
+      <div class="copy"><pre>brew install node python@3.11 ffmpeg uv
 git clone https://github.com/RoXsaita/capcut-editor-cli.git
 cd capcut-editor-cli
 npm link
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -e .
-capcutctl preflight   <span class="c"># names the fix for anything missing</span>
-capcutctl projects    <span class="c"># lists your CapCut drafts</span></code></pre>
-        <p>Then install the skills and ask your agent: <em>“Use the capcut-editing skill to edit my face take and screen recording into a short.”</em></p>
-      </div>
-      <div>
-        <h3>Links</h3>
-        <ul class="plain">
-          <li><a href="https://github.com/RoXsaita/capcut-editor-cli">capcut-editor-cli on GitHub</a>: the CLI, README and docs</li>
-          <li><a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/SETUP.md">SETUP.md</a>: a new Mac from zero</li>
-          <li><a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/docs/commands.md">Command reference</a>, generated from the contract</li>
-          <li><a href="https://github.com/RoXsaita/capcut-skills">capcut-skills</a>: the agent skills (editing, CLI rules, motion design)</li>
-          <li><a href="https://github.com/RoXsaita/capcut-editor-cli/issues">Issues</a></li>
-        </ul>
-      </div>
-    </div>
-  </section>
+uv tool install mlx-whisper</pre></div>
+    </li>
+    <li>
+      <div><h3>2. Let it look around</h3><p><code>preflight</code> names each thing that is missing, with its fix. The other three change nothing in your projects. Put the name of one of them where it says “My Edit”. The gate will find a lot: it judges the project as a finished short.</p></div>
+      <div class="copy"><pre>capcutctl preflight
+capcutctl projects
+capcutctl timeline --project "My Edit"
+capcutctl gate --project "My Edit"</pre></div>
+    </li>
+    <li>
+      <div><h3>3. Give it to your agent</h3><p>Any coding agent with a terminal can use it. The skills tell the agent how to make an edit. For graphics and captions, it needs two more installs; <a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/SETUP.md">SETUP.md</a> names them.</p></div>
+      <div class="copy"><pre>Edit a vertical short with capcutctl.
+Read capcut-editing/SKILL.md in https://github.com/RoXsaita/capcut-skills first.
+My take is ~/Movies/face.mp4, in English: use --lang en for cut and captions.
+My screen recording is ~/Movies/screen.mov.
+Work in a new project. Show me the cut before you build.
+Stop when the gate fails, and tell me every warning.</pre></div>
+    </li>
+  </ol>
+</section>
 </main>
 
 <footer>
   <div class="wrap">
-    <p><strong>capcutctl</strong> is MIT licensed and unofficial: it is not affiliated with, endorsed by, or sponsored by ByteDance, CapCut, or Lemon Inc. CapCut and its project format belong to their owners.</p>
-    <p>Example videos and stills © Suheil Abu Aittah, shown to illustrate what the tool produces; they are not covered by the MIT license.</p>
+    <a href="https://suheilai.com" aria-label="suheilai.com"><img src="media/suheilai-logo-white.svg" alt="" width="52" height="52"></a>
+    <p><b>Made by @suheilai</b><a href="https://suheilai.com">suheilai.com</a> and <a href="https://www.instagram.com/suheilai">Instagram</a></p>
+    <p class="legal">The code is under the <a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/LICENSE">MIT license</a>. Read the <a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/docs/guide.md">guide</a>, the <a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/docs/commands.md">list of commands</a> or the <a href="https://github.com/RoXsaita/capcut-editor-cli/blob/main/docs/cli-contract.json">contract for agents</a> (JSON). This project is unofficial: it is not made, supported or approved by ByteDance, CapCut or Lemon Inc. This page has no trackers and loads nothing from other sites.</p>
   </div>
 </footer>
 
 <script>
-  document.querySelectorAll('[data-copy]').forEach(function (button) {
-    button.addEventListener('click', function () {
-      var code = document.getElementById(button.dataset.copy).querySelector('code');
-      var text = code.innerText.replace(/\s+#.*$/gm, '');
-      var done = function (label) { button.textContent = label; setTimeout(function () { button.textContent = 'Copy'; }, 1600); };
-      if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { done('Copied'); }, function () { done('Select and copy'); });
-      else done('Select and copy');
-    });
+(() => {
+  const $ = s => document.querySelector(s), film = $('#film'), seek = $('#seek'), play = $('#play'), time = $('#time');
+  const clips = [[0.0, 3.6, 6.1], [3.6, 6.467, 15.233], [6.467, 9.667, 20.033], [9.667, 13.6, 29.3], [13.6, 17.167, 34.9], [17.167, 20.667, 40.233]], RAW = 45.467, END = 20.667, share = END / RAW * 100;
+  const rows = [...$('#say').children].map(li => ({ li, a: +li.dataset.a, words: [...li.children].map(w => ({ w, a: +w.dataset.a, b: +w.dataset.b })) }));
+  const rawHead = $('[data-raw]'), editHead = $('[data-edit]'), leads = [$('#lead'), $('#lead2')];
+  const reel = $('#reel'), hold = $('#hold'), now = $('#now');
+  const shots = [[0.0, 'AI scene with captions'], [1.8, 'Two faces, one is an AI twin'], [3.4, '3D drawing of a coffee machine'], [6.0, 'An AI room behind the speaker'], [8.667, 'Graphics over a real screen'], [10.367, 'Game recording, full frame'], [12.367, 'Split screen with a website'], [13.667, 'Cards that come with the words']];
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let held = calm.matches, still = calm.matches, asked = false, seen = false, shown = -1;
+  // The film at the top: the line below it says what you see.
+  const name = () => { const n = shots.findLast(x => reel.currentTime >= x[0] - .01)[1]; if (now.textContent !== n) now.textContent = n; if (!reel.paused) requestAnimationFrame(name); };
+  const word = () => { hold.textContent = reel.paused ? 'Play' : 'Pause'; };
+  reel.addEventListener('play', () => { word(); name(); }); reel.addEventListener('pause', word);
+  hold.addEventListener('click', () => { still = !reel.paused; asked = false; if (still) return reel.pause(); film.pause(); reel.play().catch(word); });
+  const draw = t => {
+    const c = clips.findLast(x => t >= x[0]) || clips[0], raw = c[2] + Math.min(t, c[1]) - c[0];
+    rawHead.style.left = raw / RAW * 100 + '%'; editHead.style.left = t / END * 100 + '%';
+    for (const l of leads) { l.setAttribute('x1', raw); l.setAttribute('x2', t); }
+    const r = rows.findLast(x => t >= x.a) || rows[0];
+    for (const x of rows) x.li.classList.toggle('on', x === r);
+    for (const x of r.words) x.w.classList.toggle('now', t >= x.a && t < x.b);
+    if (document.activeElement !== seek || !film.paused) seek.value = t;
+    const s = Math.floor(t); if (s !== shown) { shown = s; time.textContent = `${s} of ${Math.floor(END)} s`; seek.setAttribute('aria-valuetext', `${s} ${s === 1 ? 'second' : 'seconds'}: ${r.li.textContent.trim()}`); }
+  };
+  const tick = () => { draw(film.currentTime); if (!film.paused) requestAnimationFrame(tick); };
+  const label = () => { play.textContent = film.paused ? 'Play' : 'Pause'; };
+  const go = t => { film.currentTime = Math.max(0, Math.min(END - .05, t)); draw(film.currentTime); };
+  film.addEventListener('play', () => { label(); requestAnimationFrame(tick); });
+  film.addEventListener('pause', label);
+  film.addEventListener('seeked', () => draw(film.currentTime));
+  play.addEventListener('click', () => { held = !film.paused; if (held) return film.pause(); asked = true; reel.pause(); film.play(); });
+  seek.addEventListener('input', () => { held = true; film.pause(); go(+seek.value); });
+  seek.addEventListener('keydown', e => {
+    const d = { ArrowRight: .5, ArrowUp: .5, ArrowLeft: -.5, ArrowDown: -.5 }[e.key]; if (!d) return;
+    e.preventDefault(); held = true; film.pause(); go(film.currentTime + d); seek.value = film.currentTime;
   });
+  $('#lanes').addEventListener('pointerdown', e => { const b = $('.rail').getBoundingClientRect(), x = (e.clientX - b.left) / b.width; if (x >= 0 && x <= 1) go(x * END); });
+  $('#strip').addEventListener('pointerdown', e => {
+    const b = $('#strip').getBoundingClientRect(), s = (e.clientX - b.left) / b.width * RAW, c = clips.find(x => s >= x[2] && s <= x[2] + x[1] - x[0]);
+    if (c) go(c[0] + s - c[2]);
+  });
+  // One film at a time, and only in view: the one at the top goes first. Neither starts again after the reader stops it.
+  const part = new Map(), run = () => {
+    const own = Math.max(part.get(film), part.get($('#lanes'))) >= .35, top = part.get(reel) >= (own ? .35 : .15);
+    if (!own) asked = false;
+    if (!top || asked) reel.pause(); else if (!still && reel.paused) reel.play().catch(word);
+    if (!own || top && !still && !asked) film.pause();
+    else if (!held && film.paused) { if (!seen) film.currentTime = 0; seen = true; film.play().catch(label); }
+  };
+  const eye = new IntersectionObserver(list => { for (const e of list) part.set(e.target, e.intersectionRatio); run(); }, { threshold: [.15, .35] });
+  for (const e of [reel, film, $('#lanes')]) eye.observe(e);
+  draw(5.9); label(); word();
+  for (const box of document.querySelectorAll('.copy')) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Copy'; b.setAttribute('aria-live', 'polite');
+    b.addEventListener('click', async () => { try { await navigator.clipboard.writeText(box.querySelector('pre').textContent); b.textContent = 'Copied'; } catch { b.textContent = 'Select the text'; } setTimeout(() => { b.textContent = 'Copy'; }, 1800); });
+    box.append(b);
+  }
+})();
 </script>
 </body>
 </html>
