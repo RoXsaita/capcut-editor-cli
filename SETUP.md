@@ -12,10 +12,13 @@ Requirements: **macOS**, **Node.js 20+**, **Python 3.11+**, **ffmpeg**
 builds its small Swift helpers itself, on first use), and **CapCut** installed and
 launched at least once.
 
-After installing, `capcutctl preflight` checks every one of those and tells you what
-is missing — run it before anything else. It reports the exact Python interpreter
-`cut`, `qa` and `find` will use, and checks the declared NumPy and Pillow imports.
-Optional transcription engines are checked when you run `cut`.
+After the installation, run `capcutctl preflight` before anything else. It checks Node, Python,
+ffmpeg, the artwork, the free disk space and CapCut's projects folder, and it names a fix for each
+thing that is missing. It also shows the exact Python interpreter that `cut`, `qa` and `find` use,
+and what failed in the last 7 days.
+
+A row with "(optional)" does not make it say "NOT ready". But some commands need that part: `cut` needs
+speech to text, `captions` needs it too, and `mograph` and `build` need a browser for the graphics.
 
 ---
 
@@ -41,13 +44,17 @@ No npm runtime dependencies. Node 20+, Python 3.11+ and ffmpeg are the requireme
 
 ```bash
 brew install node ffmpeg      # Node 20+ plus ffmpeg/ffprobe
-brew install python@3.11      # or newer; 3.11 is the floor
+brew install python@3.11 uv   # Python 3.11 is the floor; uv installs speech to text
 cd ~/src/capcut-editor-cli
 npm link                      # puts capcutctl on your PATH
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -e .  # declared NumPy and Pillow versions
-capcutctl preflight           # deps, Python runtime, artwork, SFX palette, drafts folder
+uv tool install mlx-whisper   # speech to text for `cut`, on Apple silicon
+capcutctl preflight           # looks at your Mac and names each fix
 ```
+
+For a scheduled job there is `capcutctl preflight --brief`. It prints nothing when nothing needs
+action, else at most 5 lines, and then it exits 1.
 
 ### Motion graphics browser (mograph)
 
@@ -96,13 +103,16 @@ capcutctl preflight            # now reports ".venv" as the source
 A missing or too-old Python is a named error (`PYTHON_NOT_FOUND`, `PYTHON_TOO_OLD`,
 `PYTHON_MISSING_DEPENDENCY`) carrying the install command — not an import traceback.
 
-Transcription for `cut` is deliberately **not** installed by default, because both
-options pull large wheels and download model weights on first use:
+Transcription for `cut` is **not** part of `pip install -e .`, because both options pull
+large wheels and download model weights on first use (1.6 GB for the default model):
 
 ```bash
 uv tool install mlx-whisper          # the fast path on Apple silicon, and the default --model
 .venv/bin/python -m pip install -e '.[whisper]'   # portable fallback; use --model small (or another plain name)
 ```
+
+`capcutctl` finds the program where `uv` puts it (`~/.local/bin`), also when that folder is not on
+your PATH. With only the fallback, for example on an Intel Mac, use `cut --model small`.
 
 Caption generation (`captions` without `--cues`) needs one speech-recognition module, and
 it must be importable by the interpreter `capcutctl` resolves (the one `preflight` names),
@@ -116,6 +126,8 @@ A `uv tool install mlx-whisper` alone puts the module in its own tool environmen
 serves `cut` but not `captions`. Without an ASR module `captions` refuses up front with
 `PYTHON_MISSING_DEPENDENCY`, and `preflight` shows a non-blocking **Caption generation**
 row; `captions --cues FILE` places prepared cues and needs none of it.
+
+`captions` takes the language that `cut` heard. In a project without a `cut`, name it: `captions --lang en`.
 
 `preflight` also reports the profile's room plate (`brand.background.plate`) and, when set,
 its background pipeline as non-blocking rows. An unset plate only means the room is left as
@@ -189,9 +201,10 @@ are local *by nature*.
   **left out and named** in the command's output, never written as a dead reference.
   `capcutctl preflight` reports the ratio.
 
-  To use your own sounds instead of downloading his, put an `sfx.json` in your user dir
-  (`~/.config/capcutctl/`, or wherever `CAPCUTCTL_PRESET_DIR` points) — each preset falls
-  back to the bundled one when absent.
+  To use a sound of your own, name the file: `capcutctl sfx --project NAME --file SOUND.wav --cues TIMES`.
+  For a palette of your own, copy `presets/sfx.json` to your user dir (`~/.config/capcutctl/`, or
+  wherever `CAPCUTCTL_PRESET_DIR` points) and change the copy. Keep every part of it: your file
+  replaces the bundled one, the two are not merged.
 
 * **Your profile.** `capcutctl profile init` writes `~/.config/capcutctl/profile.json`:
   your colours, font, brand rules and per-video-type styles. It merges over the shipped,

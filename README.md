@@ -1,136 +1,175 @@
 # capcutctl
 
-[![CI](https://github.com/RoXsaita/capcut-editor-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/RoXsaita/capcut-editor-cli/actions/workflows/ci.yml)
-[![GitHub release](https://img.shields.io/github/v/release/RoXsaita/capcut-editor-cli)](https://github.com/RoXsaita/capcut-editor-cli/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+**An agent makes the edit. You open it in CapCut.**
 
-**Your AI agent edits real CapCut projects, and they stay editable.**
+`capcutctl` is a command line tool for the Mac. Your coding agent uses it to cut the raw take,
+place the screen recordings, add graphics and captions, and check the result. What you get is a
+normal CapCut project, not a flat video.
 
-Hand a coding agent (Claude Code, Codex, any agent with a shell) a raw talking-head take and a
-screen recording. Through `capcutctl` it cuts the A-roll, lays out the shots, adds captions,
-motion graphics and sound, checks the result, and hands you back a **native CapCut project**.
-Every clip, mask, keyframe and caption is still there to change by hand.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="site/media/demo-still.webp">
+  <img src="site/media/demo.webp" width="1200" alt="Left: a strip of a 45.4 second raw take, with the parts that were cut crossed out. Lines lead the six good parts down to a 20.7 second edit with screen recordings, graphics, caption words and sounds on their own tracks. A red line runs through both. Right: the finished vertical video, where a drawn host speaks under a terminal.">
+</picture>
 
-macOS · CapCut Desktop · Node 20+ · MIT · unofficial, not affiliated with ByteDance or CapCut
+**The host is drawn. The edit is real:** 94 clips on 9 tracks, made with `capcutctl` while CapCut stayed
+closed. The moving picture comes from `capcutctl preview`, not from CapCut. The preview does not draw
+CapCut's own text, so the captions stand on the left in large type. On
+[the page](https://roxsaita.github.io/capcut-editor-cli/) you can stop the same edit and step through it.
 
-<p align="center">
-  <img src="site/media/before-after.gif" width="540" alt="Left: the raw talking-head take, a man speaking to camera in a plain room. Right: the same words in the finished short, with the face in the lower half, three icons labelled Prompt, Skill and Agent landing one per word above it, and word-by-word Arabic captions.">
-</p>
-<p align="center"><sub>The same 4 seconds. Left: the raw take. Right: the finished short an agent built from it with capcutctl.</sub></p>
+Free and open source (MIT). macOS only. Unofficial: not made by CapCut or ByteDance.
 
-<!-- Sections below are additive and self-contained so a rebase can resolve them one at a time. -->
+Go to the [start](#start), to [what it does not do](#what-it-does-not-do), to the [commands](#commands) or to the
+[guide](docs/guide.md).
 
-## What the agent runs
+## What the agent did
 
-Real output from the same project, replayed. Nothing here is mocked: each clip is the command's
-own text, with passing gate checks collapsed into one line.
+Four commands wrote the edit in the picture: `cut`, `build`, `sfx` and `captions`. You see all four here, with
+their real output from 25 December 2026. Long parts are left out.
 
-**`build` turns a cut into an edit, and it is still a CapCut project.** The timeline right
-after the A-roll cut, then after the build: proof shots, split and full-frame scenes, graphics,
-sound, music and 113 caption clips, each on its own native track.
+**It read the take and kept the good lines.** `cut` writes down what is said and where each line starts. It
+keeps every line; the agent decides which ones stay. The same command then cuts the take and starts the
+project. At each join it looks for a cut word, for dead air, and for words that are said twice.
 
-<p align="center"><img src="site/media/cli-timeline.gif" width="820" alt="Terminal: capcutctl timeline on the project after the A-roll cut shows a single content track of face clips. After the build, the same command shows tracks for proof, content, split and full-frame scenes, graphics, sound effects, motion graphics, music and captions."></p>
+```console
+$ capcutctl cut raw-take.mp4 --lang en | grep KEEP | cut -c1-4,40-105
+  0   An agent edited this. No, again. An
+  1   An agent edited this video, and it never opened CapCut.
+  2   It read my raw take, and did um. It
+  3   It read my raw take, and kept the good lines.
+  4   Then one command built the edit, with the screen above me.
+  5   If something is missing, the gate says no. If
+  6   If something is missing, the gate says no, and names the fix.
+  7   You do not get a flat video, you get a CapCut project.
+  8   Every clip and every caption is still there, for you to change.
+$ capcutctl cut raw-take.mp4 --keep 1,3,4,6,7,8 --project demo | grep -E '^kept|^seam'
+kept 6 beats -> 20.67s (source 45.4s)
+seam lint: CLEAN
+```
 
-**`gate` refuses to call it done.** On the cut alone it fails, and every FAIL names what is
-missing (the hook, the proof, captions, the ending) and how to fix it. Exit 1 stops the agent.
+**It wrote a plan, and one command built it.** A graphic can be tied to spoken words instead of a
+time. Cut the take again, build again, and the graphic is on its words again.
 
-<p align="center"><img src="site/media/cli-gate.gif" width="820" alt="Terminal: capcutctl gate prints gate: FAIL with FAIL lines for hook, proof, first-picture, max-static, captions and ending, warn lines for opening density, graphic cadence, a parked tail and no music, and exit 1."></p>
+```console
+$ grep 'good lines' edit.json
+    { "id": "kept", "template": "keyword-super", "say": "kept the good lines",
+$ capcutctl build --project demo --edit edit.json | grep -E '^ +(graph|endc)' | fold -sw 92
+  graphics  0.20 hook (slab-super), 1.96 closed (callout-box), 5.07 kept (keyword-super),
+12.31 fix (callout-box), 15.59 layers (slab-super)
+  endcard   19.84 "Open source"
+```
 
-**`xray` measures the real export, every frame and every sample.** On the posted short it
-passes loudness (−14.3 LUFS), freezes and flashes, and flags a −0.6 dBTP true peak and three
-short black runs to check frame by frame. Its sheets show the exact frames, numbered.
+**The gate said no, and named the fix.** `gate` looks for the faults that make a short look unfinished: an
+opening where nothing moves, dead air, a caption on the face, text under the buttons of the app. A FAIL ends
+with exit code&nbsp;1.
 
-<p align="center"><img src="site/media/cli-xray.gif" width="820" alt="Terminal: capcutctl xray scan on the posted export lists pass verdicts for the frame ledger, white flash, glitches, stutter, freezes, loudness, clipping and silence, FAIL for black frames and true peak, and look for audio clicks. It ends on a sheet of twelve exact frames from the short, each labelled with its frame number and time."></p>
+```console
+$ capcutctl gate --project demo | grep FAIL | fold -sw 92
+gate: FAIL · 2 FAILs · 1 warning · 4 notes · "demo" · 20.67s · profile demo
+  FAIL graphic-sfx              graphics without a sound: callout-box@1.96s,
+keyword-super@5.07s, callout-box@12.31s, slab-super@15.59s, endcard@19.84s. Put one there:
+capcutctl sfx --project demo --file SOUND.wav --cues 1.96,5.07,12.31,15.59,19.84
+  FAIL captions                 no captions: capcutctl captions --project demo
+```
 
-## See it on a real video
+**It ran both commands, and the gate let it pass.** The agent filled in the sound and the language. One warning
+is left. A warning does not stop the agent, but the agent has to tell you.
 
-This short was edited end to end by Claude Code agents with `capcutctl` and the
-[capcut-skills](https://github.com/RoXsaita/capcut-skills), then posted. It is in Levantine Arabic;
-the captions are the ones the edit shipped with.
+```console
+$ capcutctl sfx --project demo --file pop.wav --cues 1.96,5.07,12.31,15.59,19.84
+$ capcutctl captions --project demo --lang en
+$ capcutctl gate --project demo | grep -E '^gate|^  warn'
+gate: WARN · 1 warning · 4 notes · "demo" · 20.67s · profile demo
+  warn music                    no music bed
+```
 
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=ZZ6nCUMYYPE"><img src="https://img.youtube.com/vi/ZZ6nCUMYYPE/hqdefault.jpg" width="360" alt="Watch “Prompt vs skill vs agent” on YouTube"></a><br>
-  <sub><b>▶ Prompt vs skill vs agent</b> · <a href="https://www.youtube.com/watch?v=ZZ6nCUMYYPE">YouTube</a> · <a href="https://www.instagram.com/reel/DeuTTy2n1i3/">Instagram</a> · posted 2026-10-20</sub>
-</p>
+After an export, `check-export` looks at the finished file: black or stray frames, a frozen picture, dead
+air, loudness.
 
-| | Before | After |
-|---|---|---|
-| Footage | one 157.7 s face take (two attempts, retakes inside) + screen recordings | a 57.7 s 1080×1920 short |
-| Talking head | 40 spoken beats, repeated lines, dead air | the last clean take of each line, cut on acoustic boundaries (`capcutctl cut`) |
-| Picture | a person talking to camera | split screens, full-frame scenes with a circle PiP, proof shots from the real session |
-| Text | none | 113 editable word-by-word caption clips |
-| Checks | none | `doctor` 0 errors; the draft `gate` passed with warnings and no FAIL; the export measures −14.3 LUFS |
-| In CapCut | | still a native project: open it and move, retime or delete anything |
+## Start
 
-### More from the same edit
-
-| Three openings, one edit | A scene on a word | Proof from the real session |
-|---|---|---|
-| <img src="site/media/hook-variants.gif" width="300" alt="Three versions of the same short side by side, labelled Hook A, Hook B and Hook C, each with a different opening line and graphic over the same speaker."> | <img src="site/media/scene-skill.gif" width="200" alt="A chapter card reading Skill, then a full-frame scene where a blue page titled SKILL.md writes itself, with the speaker in a small circle."> | <img src="site/media/proof-split.gif" width="200" alt="Split screen: the agent's session shows Launching skill capcut-cli and Read aroll.md, then the aroll.md reference page with a paragraph highlighted, over the speaker."> |
-| Hook A is the main post. Hooks [B](https://www.instagram.com/reel/DeuTcbxiGGj/) and [C](https://www.instagram.com/reel/DeuTlEKlAJt/) went out as Instagram trial reels. [`capcutctl variant`](docs/guide.md#hook-variants-for-trial-reels) makes such a duplicate from a signed-off edit in one command. | Motion graphics are rendered with alpha and placed on the spoken word, so a recut moves them with the word. See [docs/mograph.md](docs/mograph.md). | The screen recording plays at 1× in a split, punched in so the text reads on a phone. |
-
-## Why it is different
-
-- **The project stays editable.** `capcutctl` writes CapCut's own draft files. Clips remain
-  clips, layouts are transforms and masks, captions are text clips, and audio changes are
-  timeline edits. Nothing is flattened into a rendered video, so you can finish the edit by hand.
-- **Every edit is a transaction.** Each write snapshots the project, applies the change to both
-  of CapCut's live documents, validates media, ids, timing and overlaps, syncs the mirror
-  files, and rolls back if the result does not pass. Every edit command takes `--dry-run`.
-  With `stage`, an agent edits a copy while CapCut stays open.
-- **It checks its own work.** `gate` is a ready-to-post check with three levels: **FAIL**
-  blocks, **WARN** must be named in the hand-off, **NOTE** is informational. It covers the
-  hook, proof on screen, dead stretches, crowding and platform safe zones. `xray` measures every
-  frame and audio sample of an export (black and frozen frames, flashes, dead air, loudness,
-  true peak), and `check-export` is the last check before posting.
-- **It is built for agents.** A machine-readable [contract](docs/cli-contract.json) describes
-  every command and option. The companion skills are checked against it in each pull request here: a
-  new command that they do not name, and a command or option that they use and that goes away, stop
-  before the merge. Your brand lives in your own profile, outside both repositories.
-
-## How it works
-
-1. **Record.** One talking-head take and the screen recordings that prove what you say.
-2. **Ask your agent.** With the [capcut-skills](https://github.com/RoXsaita/capcut-skills)
-   installed, the agent asks which style to use, proposes an A-roll cut for you to sign off,
-   writes a shot list and an `edit.json` plan, runs `capcutctl build`, and stops on a
-   failing `gate`.
-3. **Open it in CapCut.** Review, tweak anything by hand, and export.
-
-## Quick start (about 5 minutes)
-
-You need macOS with CapCut Desktop installed and opened once, plus Homebrew.
+You need a Mac, CapCut Desktop opened once, and [Homebrew](https://brew.sh).
 
 ```bash
-brew install node python@3.11 ffmpeg
-
+brew install node python@3.11 ffmpeg uv
 git clone https://github.com/RoXsaita/capcut-editor-cli.git
 cd capcut-editor-cli
-npm link                                   # puts capcutctl on your PATH
+npm link                                 # puts capcutctl on your PATH
 python3.11 -m venv .venv
-.venv/bin/python -m pip install -e .       # NumPy and Pillow for qa, find and preview
-
-capcutctl preflight                        # checks every dependency and names the fix
-capcutctl projects                         # lists your CapCut drafts
+.venv/bin/python -m pip install -e .     # NumPy and Pillow
+uv tool install mlx-whisper              # turns speech into text (Apple silicon)
 ```
 
-Try a safe, read-only look at one of your projects, then a dry run that writes nothing:
+The first `cut` downloads its speech model once (1.6 GB). These commands change nothing in your projects:
 
 ```bash
-capcutctl doctor   --project "My Edit"
-capcutctl timeline --project "My Edit"
-capcutctl layout split-screen --project "My Edit" --at 12.5 --track 2 --dry-run
+capcutctl preflight                      # looks at your Mac and names each fix
+capcutctl projects                       # lists your projects
+capcutctl timeline --project "My Edit"   # put the name of one of them here
+capcutctl gate --project "My Edit"
 ```
 
-To let an agent do the whole edit, install the skills
-([steps](https://github.com/RoXsaita/capcut-skills/blob/main/CONTRIBUTING.md#install)) and ask
-it, for example: *"Use the capcut-editing skill to edit `~/Movies/face.mp4` and
-`~/Movies/screen.mov` into a short."* It will ask about style before the first write.
+Then give it to your agent. Any coding agent with a terminal can use it:
 
-Motion graphics need Playwright's Chromium, and transcription for `cut` is a separate install.
-[SETUP.md](SETUP.md) covers both, plus the companion skills and what will not work on a new Mac.
+```text
+Edit a vertical short with capcutctl.
+Read capcut-editing/SKILL.md in https://github.com/RoXsaita/capcut-skills first.
+My take is ~/Movies/face.mp4, in English: use --lang en for cut and captions.
+My screen recording is ~/Movies/screen.mov.
+Work in a new project. Show me the cut before you build.
+Stop when the gate fails, and tell me every warning.
+```
+
+Graphics and captions need one more install each. [SETUP.md](SETUP.md) has both, and what to
+use on an Intel Mac.
+
+### For agents
+
+- [`docs/cli-contract.json`](docs/cli-contract.json) describes every command and option. `capcutctl contract` prints the same.
+- [capcut-skills](https://github.com/RoXsaita/capcut-skills) has the procedure. Start with `capcut-editing/SKILL.md`.
+- `capcutctl NAME --help` explains one command. Most errors start with a code in capitals, such as
+  `CAPCUT_RUNNING`, and say what to do. The [exit code](docs/commands.md#exit-codes) says if you must change
+  something, wait, or only read the rows of a check.
+- `captions` takes the language that `cut` heard. In a project without a `cut`, name it: `--lang en`.
+
+## What it does not do
+
+- **It does not run on Windows or Linux.** You need a Mac and CapCut Desktop.
+- **It has no blessing from CapCut.** The project format is not documented. A CapCut update can break
+  the tool, so work on a copy until you trust it with your version.
+- **It does not render without CapCut.** `export` opens CapCut behind the app that you work in, exports there
+  and closes it again. Your Mac must stay unlocked, and the system settings must allow it once.
+- **It does not promise a good video.** The checks find faults that are known. None of them knows if a
+  video is good. Watch it once with sound before you post.
+- **It does not keep the caption text on your Mac.** `captions` gives it to your signed-in `claude` or `codex`
+  tool, which looks for typing errors. `CAPCUTCTL_CAPTION_TEXT_CHAIN=off` stops that. The film itself stays,
+  unless you ask Gemini for a second opinion with `--gemini`: then a small copy goes there through `claude` and
+  your own Chrome.
+- **It does not bring CapCut's sounds, effects or fonts.** CapCut downloads those on your own Mac. What
+  is missing is left out and named, or you use your own files. Only for a click, a pop and an impact,
+  `capcutctl` has sounds of its own.
+- **It is young.** This is v0.1.1. Commands and their output can still change.
+
+## How it treats your project
+
+### Editing model
+
+CapCut keeps two live copies of a project. `capcutctl` makes the same change in both. Before each write
+it saves a snapshot, and after it, it checks the result. If the check fails, it puts the old files back.
+Commands that write refuse while CapCut is open; `stage` gives the agent a copy, so you can keep CapCut
+open during a long job. `--dry-run` shows what would change, and the project stays as it is. All eight steps
+are in the [guide](docs/guide.md#editing-model).
+
+### Presets and machine-local resources
+
+The artwork for the layouts is in `assets/`. The sounds and effects of CapCut are not: CapCut downloads them
+on your Mac. Logos are not included. Your colours, fonts and rules live in your own profile
+(`capcutctl profile init`), outside this repository. Details are in the
+[guide](docs/guide.md#presets-and-machine-local-resources).
 
 ## Commands
+
+<details>
+<summary>Every command, by stage</summary>
 
 <!-- COMMANDS:BEGIN generated by scripts/render-docs.mjs from docs/cli-contract.json; do not edit by hand -->
 
@@ -155,91 +194,28 @@ Every command with its purpose, an example and every option: [docs/commands.md](
 
 <!-- COMMANDS:END -->
 
-`capcutctl help` lists every command on one line, `capcutctl NAME --help` explains one of them, and
-`capcutctl contract` prints the same surface as JSON. After changing a command, refresh the contract and these docs:
+</details>
 
-```bash
-capcutctl contract > docs/cli-contract.json
-node scripts/render-docs.mjs
-```
+`capcutctl help` lists every command, one line each. After you change a command, write the contract and these
+docs again: `capcutctl contract > docs/cli-contract.json && node scripts/render-docs.mjs`.
 
-## The toolkit
+## More
 
-| Piece | What it does |
-|---|---|
-| `capcutctl` (this repo) | Reads and writes CapCut drafts transactionally: cut, layout, graphics, captions, sound, gate, QA. |
-| [capcut-skills](https://github.com/RoXsaita/capcut-skills) | The agent's instructions: `capcut-editing` (the whole procedure, start here), `capcut-cli` (the rules that the commands enforce), `capcut-motion` (motion design with taste). They are checked against this CLI's contract, here and there. |
-| rl2 (the recorder, not public yet) | Records the screen with an interaction trace: cursor path and clicks. `capcutctl cursor` turns that telemetry into editable cursor halos and click ripples, and `find --moments` uses it to locate what happened when. |
+- [Guide](docs/guide.md): each workflow, from the cut to the export.
+- [SETUP.md](SETUP.md): a new Mac from zero, with the skills, and what will not work on yours.
+- [Motion graphics](docs/mograph.md), [captions](docs/native-captions.md), [the ending](docs/ending.md),
+  [screen motion](docs/screen-motion.md).
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to test and send a change. Bugs go to the
+  [issue list](https://github.com/RoXsaita/capcut-editor-cli/issues), the release steps are in
+  [docs/PRE-PUBLISH.md](docs/PRE-PUBLISH.md).
 
-## Documentation
+## License
 
-- [Guide](docs/guide.md): build and gate, motion graphics, captions, stage and swap,
-  `doctor --fix`, hook variants, common workflows, A-roll and visual QA, the native export
-  bridge.
-- [Command reference](docs/commands.md): every command, an example and every option,
-  generated from [the contract](docs/cli-contract.json).
-- [SETUP.md](SETUP.md): a new Mac from zero, with the skills.
-- [Motion graphics](docs/mograph.md), [the follow ending](docs/ending.md),
-  [native captions](docs/native-captions.md), [screen motion](docs/screen-motion.md).
-- [Release process](docs/PRE-PUBLISH.md).
+MIT, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The headline font on the page is Changa, under the
+[SIL Open Font License](tools/caption_engine/fonts/OFL-Changa.txt).
 
-### Editing model
+This project is unofficial. It is not affiliated with, endorsed by, or sponsored by ByteDance, CapCut or
+Lemon Inc. CapCut, its effects, fonts, sounds and project format belong to their owners. Your use of it with
+CapCut stays subject to CapCut's terms and to the laws that apply to you.
 
-CapCut keeps a root draft and an active timeline as separate authoritative documents.
-`capcutctl` applies the same operation to both rather than copying one over the other, and every
-committed transaction snapshots, validates, syncs `draft_info.json` with its backup and
-temporary mirrors, and restores the snapshot if the post-write check fails. The eight steps, and
-why media must stay full-frame and durable, are in the
-[guide](docs/guide.md#editing-model).
-
-### Presets and machine-local resources
-
-Layout artwork ships in `assets/`. CapCut effect and sound ids do not: CapCut creates them when
-you download those resources on your Mac, so a missing one is reported, never faked. Logos are
-not bundled. Your brand, styles and preferences live in your own profile
-(`capcutctl profile init`), outside the repository. Details:
-[guide → Presets and machine-local resources](docs/guide.md#presets-and-machine-local-resources).
-
-## Status
-
-The current release is **v0.1.1**, an early public release used on real CapCut projects, with
-300+ automated tests around transactions, rollback, media provenance, layouts, A-roll and clean
-installation.
-
-CapCut's draft format is undocumented and may change. Work on a copy of an important project
-until you trust the workflow on your CapCut version. Transactions reduce the risk; they cannot
-make an unofficial file format stable.
-
-## Development
-
-Development commands assume a Git clone. Install the quality tools as described in
-[CONTRIBUTING.md](CONTRIBUTING.md).
-
-```bash
-./scripts/check.sh --strict
-```
-
-That runs JavaScript syntax checks, the Node test suite, Python self-tests and compilation, the
-check of the agent skills, Ruff, Vulture, ShellCheck, and on a Mac a type check of the Swift programs. Tests use
-temporary synthetic projects and do not edit your CapCut library. CI runs on Node.js 20 and 24
-with Python 3.11. The advisory AI reviewer is documented in
-[`.github/AUTOMATION.md`](.github/AUTOMATION.md).
-
-The landing page is [`site/`](site/index.html): one static HTML file and its media, no build step.
-
-## Contributing
-
-Forks and focused pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
-keep each PR to one job, and include the smallest test that proves a non-trivial change.
-Report bugs in the [issue tracker](https://github.com/RoXsaita/capcut-editor-cli/issues).
-
-## License and disclaimer
-
-MIT licensed. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-This project is unofficial and is not affiliated with, endorsed by, or sponsored by ByteDance,
-CapCut, or Lemon Inc. It reads and writes local CapCut project files. CapCut, its effects,
-fonts, sounds, and project format belong to their respective owners. Use of this software with
-CapCut remains subject to CapCut's terms and to the laws that apply to you.
-
-The example videos and stills are © Suheil Abu Aittah and are included to show what the tool produces; they are not covered by the MIT license.
+Made by [@suheilai](https://suheilai.com), also on [Instagram](https://www.instagram.com/suheilai).
