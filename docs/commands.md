@@ -178,7 +178,7 @@ Every option each command accepts, from `capcutctl contract`.
 - `diff`: `--against` `--allow` `--project` `--snapshot`
 - `doctor`: `--dry-run` `--fix` `--force-running` `--json` `--no-backup` `--project` `--root`
 - `endcard`: `--at` `--dry-run` `--hold` `--no-sfx` `--project` `--scale` `--text`
-- `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--profile` `--project`
+- `ending`: `--dry-run` `--frame` `--no-sfx` `--out` `--plate` `--profile` `--project`
 - `evals`: `--cases` `--json` `--record`
 - `export`: `--as-is` `--gemini` `--grid` `--no-gate` `--no-review` `--no-rulebook` `--out` `--overwrite` `--pause` `--profile` `--project` `--review-copy` `--review-model` `--rulebook` `--script` `--style` `--times` `--wait` `--xray`
 - `export-grid`: `--media` `--out` `--times`

@@ -313,6 +313,7 @@
         "--frame",
         "--no-sfx",
         "--out",
+        "--plate",
         "--profile",
         "--project"
       ],

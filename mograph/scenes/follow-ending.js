@@ -1,7 +1,7 @@
 /*
  * follow-ending — the captured final frame collapses into an avatar, surrounded by a countdown dial and a follow confirmation.
  * params: { imageData: PNG/JPEG base64 data URI, faceX?: 540, faceY?: 920, faceScale?: 0.46, pill?: 'Next up', headline?: 'Follow', sub?: '', badge?: '2' ('' hides the badge), noSfx?: false }
- * plateData?: PNG/JPEG base64 data URI. With it the card stands in that room: flat slabs, a stamped headline, no glow.
+ * plateData?: PNG/JPEG base64 data URI. With it the card stands on that picture: flat slabs, a stamped headline, no glow.
  * logoData?: PNG/JPEG base64 data URI. With a plate, the logo stands on a paper tile before the sub line.
  * beats: 6 (3.0 s at 120 BPM)
  * handoff: captured frame → follow card
@@ -235,8 +235,7 @@ SCENE.define({
     const load = async name => {
       const uri = p[name];
       if (typeof uri !== 'string'
-        || !/^data:image\/(?:png|jpeg);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(uri)
-        || uri.endsWith(',')) {
+        || !/^data:image\/(?:png|jpeg);base64,./.test(uri)) {
         throw new Error(`SCENE_PARAM: follow-ending ${name} must be a PNG/JPEG base64 data URI`);
       }
       const picture = new Image(); picture.src = uri;

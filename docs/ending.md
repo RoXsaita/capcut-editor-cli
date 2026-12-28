@@ -8,8 +8,8 @@ renderer and procedural sound engine; there is no Remotion studio or Python audi
 ```bash
 capcutctl ending --project "My Edit" --dry-run
 capcutctl ending --project "My Edit"
-# Review just the ending, without changing a CapCut project:
-capcutctl ending --frame last-frame.png --out ending-preview.mp4
+# Just the ending as a file, for a review or for a film that is built from voice lines:
+capcutctl ending --frame last-frame.png --plate wall.png --out ending-preview.mp4
 ```
 
 ## In the pipeline
@@ -42,13 +42,21 @@ PNG transparency composites over the profile's ink color.
 Face coordinates refer to the resulting 1080×1920 canvas, in pixels. Check a preview when
 using a different crop. `ending` does not export or capture a CapCut project.
 
-## Your own room
+## The background
 
-Set `ending.plate` to a PNG or JPEG of your background (relative to your profile folder). The card then
-stands in that room: solid blocks in your `ink`, `brand` and `paper` colours, a stamped headline and no
-glow. Without it, nothing changes.
+A plate is the picture that the card stands on, a PNG or JPEG. With one, the card is built of solid blocks in
+your `ink`, `brand` and `paper` colours, with a stamped headline and no glow. Without one, it is the plain
+glowing card. The nearest of these counts:
 
-With a room, `ending.logo` (PNG or JPEG, transparent works best) puts your logo on a tile before the `sub` line.
+- `--plate FILE` on the command line; the path starts in the current folder;
+- `"ending": { "plate": "FILE" }` in `edit.json`; the path starts beside `edit.json`;
+- `ending.plate` in the profile, one picture for every video; the path starts beside your `profile.json`.
+
+If every video should bring a picture of its own, made from its topic or its footage, write `"plate": true` in
+your profile. A video that names none then stops with `ENDING_PLATE`, and `build` stops before it renders
+anything. The report's `plate` says which picture was used.
+
+With a plate, `ending.logo` (PNG or JPEG, transparent works best) puts your logo on a tile before the `sub` line.
 
 ## Private profile
 
@@ -75,7 +83,7 @@ Run `capcutctl profile where` to find your user file (normally
 A badge is a number such as the next part; `badge: ""` hides it (and its sound).
 `frame` is only used for `--out` previews; a relative profile path resolves beside the
 profile layer that defines it. `--frame` resolves from the command's working directory.
-PNG and JPEG are accepted, up to 20 MB. Use `--profile FILE` for per-video copy/position
+PNG and JPEG are accepted, a frame up to 20 MB. Use `--profile FILE` for per-video copy/position
 overrides; that file merges over your user profile. `sub: null` uses `brand.handle`, then
 `brand.name`, then an empty line. Arabic phrases remain joined and can replace every copy
 field. Empty required labels, multiline or excessive copy, invalid coordinates, and text

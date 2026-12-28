@@ -833,7 +833,8 @@ export function plateStatus() {
 
 function plateWarning(status, spans) {
   return `no room plate (${status?.reason || 'unresolved'}): ${spans} span(s) over black — `
-    + 'set brand.background.plate in your profile, then capcutctl layout background';
+    + 'put this video\'s own background under them, a full-frame clip on a lower track, '
+    + 'or set brand.background.plate in your profile, then capcutctl layout background';
 }
 
 /** The warnings layout ops returned in an applySpec result, once each (every mirror repeats them). */

@@ -16,7 +16,7 @@ const fail = (code, message) => { throw new CapcutError(message, { code, exitCod
 const expandHome = value => String(value).replace(/^~(?=$|\/)/, os.homedir());
 const SCENE = 'follow-ending';
 const DURATION = 3;
-const COPY = ['pill', 'headline', 'sub', 'badge', 'faceX', 'faceY', 'faceScale'];
+const COPY = ['pill', 'headline', 'sub', 'badge', 'faceX', 'faceY', 'faceScale', 'plate'];
 
 const sorted = list => [...list].sort((a, b) => a.time_offset - b.time_offset);
 
@@ -92,16 +92,51 @@ export function captureLastFrame(doc, projectDir, { fps = 30, width = 1080, heig
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** Profile paths are relative to the layer that defines them; explicit --frame is relative to cwd. */
-export function endingInput({ frame, profileFile = null, noSfx = false, copy = {}, captured = null } = {}) {
+const uri = (bytes, what) => {
+  const type = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png'
+    : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'jpeg' : null;
+  if (!type) fail('ENDING_FRAME', `ending ${what} must be a PNG or JPEG image.`);
+  return `data:image/${type};base64,${bytes.toString('base64')}`;
+};
+
+/** The ending of one video: the profile's, field by field under what the video says itself (edit.json `ending`, `--plate`). */
+function endingConfig(profile, copy = {}, plate = null) {
+  if (profile.ending != null && (typeof profile.ending !== 'object' || Array.isArray(profile.ending))) fail('ENDING_PROFILE', 'profile ending must be an object.');
+  return { ...(profile.ending || {}), ...Object.fromEntries(COPY.filter(k => copy[k] !== undefined).map(k => [k, copy[k]])),
+    ...(plate ? { plate: path.resolve(expandHome(plate)) } : {}) };
+}
+
+/**
+ * The pictures the card stands on, and their data for the scene. `build` asks for them before it renders anything.
+ * ending.plate: the background picture; the card then stands in that room. `true` in the profile: every video
+ * brings its own, there is no standard one. ending.logo: the logo, on a tile before the sub line. It needs the room.
+ */
+export function endingPictures(profile, copy, plate) {
+  const config = endingConfig(profile, copy, plate), files = {}, data = {};
+  if (config.plate === true || (config.plate === undefined && config.logo !== undefined)) {
+    fail('ENDING_PLATE', `the follow ending has no background picture (${config.plate === true ? 'profile ending.plate is true: every video brings its own' : 'ending.logo stands on one'}). `
+      + 'Make a sharp PNG or JPEG from what this video is about or shows, then pass --plate FILE, or write "ending": { "plate": "FILE" } in edit.json (the path starts beside edit.json).');
+  }
+  for (const key of ['plate', 'logo']) {
+    if (config[key] === undefined) continue;
+    if (typeof config[key] !== 'string' || !config[key].trim()) fail('ENDING_PROFILE', `ending.${key} must be a PNG or JPEG path.`);
+    files[key] = besideProfile(config[key]);
+    try { data[`${key}Data`] = uri(fs.readFileSync(files[key]), key); } catch (error) {
+      if (error.code === 'ENDING_FRAME') throw error;
+      fail('ENDING_FRAME', `could not read ending ${key} ${files[key]}: ${error.message}`);
+    }
+  }
+  return { files, data };
+}
+
+/** Profile paths are relative to the layer that defines them; explicit --frame and --plate are relative to cwd. */
+export function endingInput({ frame, plate, profileFile = null, noSfx = false, copy = {}, captured = null } = {}) {
   const profile = loadProfile({ file: profileFile });
   if (profile.canvas.width !== 1080 || profile.canvas.height !== 1920
       || !Number.isFinite(profile.canvas.fps) || profile.canvas.fps <= 0) {
     fail('ENDING_CANVAS', 'follow ending needs a 1080×1920 canvas and a positive fps.');
   }
-  if (profile.ending != null && (typeof profile.ending !== 'object' || Array.isArray(profile.ending))) fail('ENDING_PROFILE', 'profile ending must be an object.');
-  // Per-video copy (edit.json `ending`) overrides the profile, field by field.
-  const config = { ...(profile.ending || {}), ...Object.fromEntries(COPY.filter(k => copy[k] !== undefined).map(k => [k, copy[k]])) };
+  const config = endingConfig(profile, copy, plate);
   let base = process.cwd(), file, data;
   if (frame) captured = null;
   if (!frame && !captured) {
@@ -122,26 +157,9 @@ export function endingInput({ frame, profileFile = null, noSfx = false, copy = {
     if (error.code === 'ENDING_FRAME') throw error;
     fail('ENDING_FRAME', `could not read ending frame ${file}: ${error.message}`);
   }
-  const uri = (bytes, what) => {
-    const type = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? 'png'
-      : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'jpeg' : null;
-    if (!type) fail('ENDING_FRAME', `ending ${what} must be a PNG or JPEG image.`);
-    return `data:image/${type};base64,${bytes.toString('base64')}`;
-  };
-  // ending.plate: the creator's own background picture. The follow card then stands in that room.
-  // ending.logo: their logo, on a tile before the sub line. It needs the room.
-  const picture = key => {
-    if (config[key] === undefined) return {};
-    if (typeof config[key] !== 'string' || !config[key].trim()) fail('ENDING_PROFILE', `ending.${key} must be a PNG or JPEG path.`);
-    const pictureFile = besideProfile(config[key]);
-    try { return { [`${key}Data`]: uri(fs.readFileSync(pictureFile), key) }; } catch (error) {
-      if (error.code === 'ENDING_FRAME') throw error;
-      fail('ENDING_FRAME', `could not read ending ${key} ${pictureFile}: ${error.message}`);
-    }
-  };
-  if (config.logo !== undefined && config.plate === undefined) fail('ENDING_PROFILE', 'ending.logo needs ending.plate.');
+  const pictures = endingPictures(profile, copy, plate);
   const params = {
-    imageData: uri(data, 'frame'), ...picture('plate'), ...picture('logo'),
+    imageData: uri(data, 'frame'), ...pictures.data,
     faceX: config.faceX ?? 540, faceY: config.faceY ?? 920, faceScale: config.faceScale ?? 0.46,
     pill: config.pill ?? 'Next up', headline: config.headline ?? 'Follow',
     sub: config.sub ?? profile.brand?.handle ?? profile.brand?.name ?? '', badge: config.badge ?? '2', noSfx,
@@ -161,7 +179,7 @@ export function endingInput({ frame, profileFile = null, noSfx = false, copy = {
     bpm: 120, grain: 0, vignette: 0, blur: { samples: 1, shutter: 0 },
     palette: { ...profile.tokens.scene.palette, ...profile.tokens.color },
   });
-  return { frame: file, params, profile: renderProfile };
+  return { frame: file, plate: pictures.files.plate, params, profile: renderProfile };
 }
 
 /** Removing our own previous ending before measuring prevents each invocation extending the video again. */
@@ -196,7 +214,7 @@ export async function runEnding(projectDir, options = {}) {
     doc = (loaded.groups.find(g => g.name.startsWith('timeline:')) || loaded.groups[0]).doc;
     if (!options.frame) captured = captureLastFrame(doc, projectDir, { fps: doc.fps || 30 });
   }
-  const { frame, params, profile } = endingInput({ ...options, captured });
+  const { frame, plate, params, profile } = endingInput({ ...options, captured });
   const fingerprint = sceneFingerprint(SCENE, params, profile);
   let placement = null, file, format;
   if (projectDir) {
@@ -215,7 +233,7 @@ export async function runEnding(projectDir, options = {}) {
   }
   const probed = await probeScene({ scene: SCENE, params, profile });
   if (probed.unsafe.length) fail('SCENE_SAFE_ZONE', `ending text intersects platform UI: ${probed.unsafe[0].text}. Shorten your profile copy.`);
-  const report = { dryRun: Boolean(options.dryRun), frame,
+  const report = { dryRun: Boolean(options.dryRun), frame, ...(plate ? { plate } : {}),
     ...(captured ? { captured: { from: captured.file, at: captured.at, clip: captured.clip, approximate: captured.approximate, onTop: captured.onTop } } : {}),
     file, fingerprint, duration: DURATION,
     at: placement?.at ?? 0, end: (placement?.at ?? 0) + DURATION, meta: probed.meta, importVerified: false };
