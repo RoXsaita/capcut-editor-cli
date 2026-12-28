@@ -40,7 +40,7 @@ import { quietMix } from './loudness.mjs';
 import { gateReport, writeGateRecord, foldBuildStages, noteRestoredMeta } from './gate.mjs';
 
 export const EDIT_PLAN_VERSION = 1;
-const ENDING_KEYS = new Set(['frame', 'noSfx', 'pill', 'headline', 'sub', 'badge', 'faceX', 'faceY', 'faceScale']);
+const ENDING_KEYS = new Set(['frame', 'plate', 'noSfx', 'pill', 'headline', 'sub', 'badge', 'faceX', 'faceY', 'faceScale']);
 const r3 = n => Math.round(n * 1000) / 1000;
 
 const fail = (code, message, details) => { throw new CapcutError(message, { code, exitCode: 2, details }); };
@@ -93,7 +93,7 @@ export function normalizePlan(raw, { baseDir = process.cwd() } = {}) {
     if (typeof ending !== 'object' || Array.isArray(ending)) fail('PLAN_INVALID', 'ending must be true, false or an object');
     const bad = Object.keys(ending).filter(k => !ENDING_KEYS.has(k));
     if (bad.length) fail('PLAN_INVALID', `unknown ending keys: ${bad.join(', ')}`);
-    ending = { ...ending, ...(ending.frame ? { frame: abs(ending.frame) } : {}) };
+    ending = { ...ending, ...Object.fromEntries(['frame', 'plate'].filter(key => typeof ending[key] === 'string' && ending[key]).map(key => [key, abs(ending[key])])) };
   }
   // Deliberate pauses (timeline seconds) the seam-silence and speech-gap gates allow.
   if (raw.pauses !== undefined && (!Array.isArray(raw.pauses)
@@ -311,6 +311,8 @@ function writeSidecars(graphics) {
  */
 async function preflight(projectDir, plan, doc, profile, wordsOps, dryRun) {
   const found = {};
+  // Without its pictures the ending would stop the build only after every graphic is rendered.
+  if (plan.ending ?? profile.ending?.auto) (await import('./ending.mjs')).endingPictures(profile, plan.ending || {});
   if (plan.sound.music) {
     const { musicPreflight } = await import('./music.mjs');
     const m = typeof plan.sound.music === 'object' ? plan.sound.music : {};
@@ -372,8 +374,9 @@ export async function runBuild(projectDir, plan, { dryRun = false, force = false
     if (unknown) fail('PLAN_INVALID', `unknown scene "${unknown.scene}" (see capcutctl mograph scenes)`);
     for (const id of new Set(plan.scenes.map(x => x.scene))) templateHashes[`scene:${id}`] = sceneFingerprint(id, {}, profile);
   }
-  // A logo file's bytes are part of its graphic: new bytes under the same path rebuild it.
-  const assets = plan.graphics.map(g => [g.id, mograph.assetStamps(g.params)]).filter(([, stamps]) => stamps.length);
+  // A logo file's bytes are part of its graphic, and the ending's pictures of the ending: new bytes under the same path rebuild it.
+  const assets = [...plan.graphics.map(g => [g.id, g.params]), ['ending', plan.ending]]
+    .map(([id, params]) => [id, mograph.assetStamps(params)]).filter(([, stamps]) => stamps.length);
   const hash = planHash(plan, profile, doc, wordsFile, templateHashes, projectDir, assets);
   const stateFile = path.join(projectDir, BUILD_STATE_RELATIVE);
   const state = fs.existsSync(stateFile) ? readJson(stateFile) : {};

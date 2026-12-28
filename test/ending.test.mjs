@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { captureLastFrame, endingInput, planEnding, runEnding } from '../src/ending.mjs';
+import { captureLastFrame, endingInput, endingPictures, planEnding, runEnding } from '../src/ending.mjs';
 import { applySpec, contentEndUs, doctor, principalEndUs, readJson, stableJson } from '../src/core.mjs';
 import { endingCard } from '../src/gate.mjs';
 import { SCENE_DIR, sceneInput, sceneFingerprint } from '../src/mograph-scene.mjs';
@@ -61,8 +61,20 @@ test('ending.logo stands in the room beside the sub line, and never without a ro
   const i = input(t);
   assert.equal('logoData' in input(t, { plate: i.frame }).params, false);
   assert.ok(input(t, { plate: i.frame, logo: i.frame }).params.logoData.startsWith('data:image/png;base64,'));
-  assert.throws(() => input(t, { logo: i.frame }), e => e.code === 'ENDING_PROFILE');
+  assert.throws(() => input(t, { logo: i.frame }), e => e.code === 'ENDING_PLATE');
   assert.throws(() => input(t, { plate: i.frame, logo: '/missing.png' }), e => e.code === 'ENDING_FRAME');
+});
+
+test('ending.plate true: every video brings its own picture, and one that forgets it stops with what to give', t => {
+  assert.throws(() => input(t, { plate: true }), e => e.code === 'ENDING_PLATE' && /--plate FILE/.test(e.message) && /edit\.json/.test(e.message));
+  const i = input(t), wall = path.join(i.dir, 'wall.png'); fs.writeFileSync(wall, PNG);
+  fs.writeFileSync(i.profileFile, JSON.stringify({ version: 1, ending: { frame: 'frame.png', plate: true, logo: i.frame } }));
+  for (const own of [{ copy: { plate: wall } }, { plate: wall }, { plate: wall, copy: { plate: '/another.png' } }]) {
+    const got = endingInput({ profileFile: i.profileFile, ...own });
+    assert.equal(got.plate, wall); assert.ok(got.params.plateData && got.params.logoData);
+  }
+  assert.equal(endingInput({ profileFile: i.profileFile, plate: path.relative(process.cwd(), wall) }).plate, wall, '--plate starts in the folder of the command');
+  assert.deepEqual(endingPictures({}, {}), { files: {}, data: {} }, 'a profile that asks for no picture gets the plain card');
 });
 
 test('ending refuses unsupported input/config before writing', t => {
@@ -228,7 +240,8 @@ test('the captured frame is the last displayed source frame, placed with the cli
 test('edit.json ending: validated, copy overrides the profile per video', t => {
   assert.throws(() => normalizePlan({ version: 1, ending: 'yes' }), e => e.code === 'PLAN_INVALID');
   assert.throws(() => normalizePlan({ version: 1, ending: { colour: 'red' } }), e => e.code === 'PLAN_INVALID');
-  assert.equal(normalizePlan({ version: 1, ending: { frame: 'f.png' } }, { baseDir: '/x' }).ending.frame, '/x/f.png');
+  assert.deepEqual(normalizePlan({ version: 1, ending: { frame: 'f.png', plate: 'stage/wall.png', pill: 'x' } }, { baseDir: '/x' }).ending,
+    { frame: '/x/f.png', plate: '/x/stage/wall.png', pill: 'x' });
   assert.equal(normalizePlan({ version: 1 }).ending, null);
   const i = input(t, { pill: 'Weekly', badge: '2' });
   const per = endingInput({ profileFile: i.profileFile, copy: { pill: 'Part two', badge: '' } });
@@ -269,7 +282,22 @@ test('build appends the ending on the edit\'s own last frame, keeps the endcard 
   // A relink keeps the material id; the new file still invalidates the no-op hash.
   assert.equal((await runBuild(dir, normalizePlan(base), { forceRunning: true })).upToDate, true);
   fs.utimesSync(working(dir).materials.videos[0].path, new Date(), new Date(Date.now() + 5000));
-  assert.notEqual((await runBuild(dir, normalizePlan(base), { forceRunning: true, dryRun: true })).upToDate, true);
+  assert.notEqual((await runBuild(dir, normalizePlan(base), { forceRunning: true })).upToDate, true);   // no dry run: that one never says upToDate
+  // The video's own background, and a build without one stops before it renders or changes anything.
+  const wall = path.join(path.dirname(dir), 'wall.png'), beside = { baseDir: path.dirname(dir) }; fs.writeFileSync(wall, PNG);
+  fs.writeFileSync(profile, JSON.stringify({ version: 1, ending: { auto: true, pill: 'Weekly', headline: 'Follow', sub: '', badge: '', plate: true } }));
+  const before = fs.readFileSync(path.join(dir, 'draft_info.json'));
+  await assert.rejects(runBuild(dir, normalizePlan(base), { forceRunning: true }), e => e.code === 'ENDING_PLATE' && !e.details?.rolledBack);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'draft_info.json')), before);
+  const own = normalizePlan({ ...base, ending: { plate: 'wall.png' } }, beside), room = await runBuild(dir, own, { forceRunning: true });
+  assert.equal(room.stages.ending.plate, wall);
+  const corner = spawnSync('ffmpeg', ['-loglevel', 'error', '-ss', '2.5', '-i', room.stages.ending.file, '-frames:v', '1', '-vf', 'crop=20:20:0:0,scale=1:1',
+    '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']).stdout;
+  const plate = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', wall, '-vf', 'crop=1:1:0:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']).stdout;
+  assert.ok([...corner].every((v, i) => Math.abs(v - plate[i]) < 60), `the card stands on the picture: ${[...corner]} of ${[...plate]}`);
+  assert.equal((await runBuild(dir, own, { forceRunning: true })).upToDate, true);
+  fs.appendFileSync(wall, 'x');
+  assert.notEqual((await runBuild(dir, own, { forceRunning: true })).upToDate, true, 'a new picture under the same name is a new ending');
   await runBuild(dir, normalizePlan({ ...base, ending: false }), { forceRunning: true });
   assert.equal(enders().length, 0);
   assert.equal(contentEndUs(working(dir), dir), 8_000_000);

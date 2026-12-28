@@ -361,11 +361,14 @@ Usage:
                                 --asset aliases --logo; gradient is text-only; image variants remain experimental
                                 --dry-run validates without writing; creates editable layers, not an MP4
   capcutctl endcard             --project NAME_OR_PATH [--text Follow] [--at S] [--hold S] [--scale S] [--no-sfx]
-  capcutctl ending              --project NAME_OR_PATH [--frame FILE.png|FILE.jpg] [--profile FILE] [--no-sfx] [--dry-run]
+  capcutctl ending              --project NAME_OR_PATH [--frame FILE.png|FILE.jpg] [--plate FILE.png|FILE.jpg]
+                                [--profile FILE] [--no-sfx] [--dry-run]
                                 — append a deterministic 3-second avatar/dial/follow animation with sound.
-                                  Opens on the edit's own last frame (or --frame); copy and face position
-                                  come from profile ending; reruns replace it. build runs it when ending.auto.
-  capcutctl ending              --out PATH.mov|PATH.mp4 [--frame FILE.png|FILE.jpg] [--profile FILE] [--no-sfx] [--dry-run]
+                                  Opens on the edit's own last frame (or --frame), then stands on --plate, a
+                                  background picture of this video; copy and face position come from profile
+                                  ending; reruns replace it. build runs it when ending.auto.
+  capcutctl ending              --out PATH.mov|PATH.mp4 [--frame FILE.png|FILE.jpg] [--plate FILE.png|FILE.jpg]
+                                [--profile FILE] [--no-sfx] [--dry-run]
                                 — render the ending alone for review; no CapCut project needed.
   capcutctl zoom                --project NAME_OR_PATH --at S[,S...] | --auto | --stress
                                 [--min-length 2.5] [--to 1.15] [--hold 1.6] [--track N] [--plan]
@@ -1358,7 +1361,7 @@ export async function main(argv, dependencies = {}) {
     const endingDir = args.project ? resolveProject(args.project, root) : null;
     if (isStageDir(endingDir)) args.forceRunning = true;
     return print(await runEnding(endingDir, {
-      frame: args.frame, profileFile: args.profile, out: args.out, noSfx: Boolean(args.noSfx),
+      frame: args.frame, plate: args.plate, profileFile: args.profile, out: args.out, noSfx: Boolean(args.noSfx),
       dryRun: Boolean(args.dryRun), forceRunning: Boolean(args.forceRunning), backup: !args.noBackup,
     }), true);
   }

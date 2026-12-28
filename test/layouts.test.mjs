@@ -1428,7 +1428,7 @@ test('the gate fails a screen card with nothing under it and passes it over the 
     opLayoutScreen(doc, { selector: { id: 'RECORDING' }, pipSelector: { id: 'SUBJECT' }, __seed: 'CARD' }, { projectDir: f.project });
     const check = gateReport(doc, { projectDir: f.project }).checks.find(c => c.id === 'card-background');
     assert.equal(check.ok, plate, check.message);
-    if (!plate) assert.match(check.message, /0–5s \(screen card\).*brand\.background\.plate/);
+    if (!plate) assert.match(check.message, /0–5s \(screen card\).*this video's own background.*brand\.background\.plate/);
   }, { plate });
 });
 

@@ -660,9 +660,10 @@ export function gateReport(doc, { projectDir = null, profile = loadProfile(), pa
   const bare = cardsOverBlack(doc, projectDir).filter(c => c.t < end);
   add('card-background', 'FAIL', !bare.length, bare.length
     ? `${bare.length} card(s)/circle(s) over black at ${bare.slice(0, 4).map(c => `${c.t}–${c.end}s (${c.kind})`).join(', ')}: `
-      + 'nothing under them but the canvas — set brand.background.plate in your profile, then capcutctl layout background '
+      + 'nothing under them but the canvas — put this video\'s own background under them, a full-frame clip on a lower track, '
+      + 'or set brand.background.plate in your profile, then capcutctl layout background '
       + '--project NAME (circles) or --at SECONDS (a card)'
-    : 'every card and circle has the room plate under it');
+    : 'every card and circle has a background under it');
   const blank = blankMoments(doc, end), flash = blank.some(b => b.end - b.t < 0.5);
   // A short gap is a black flash; a longer one may be wanted (a title on black), so it is only named.
   add('blank-picture', flash ? 'FAIL' : 'WARN', !blank.length, blank.length

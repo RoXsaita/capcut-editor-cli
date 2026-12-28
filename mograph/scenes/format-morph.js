@@ -150,8 +150,7 @@ SCENE.define({
     let image = null;
     if (p.imageData !== undefined) {
       if (typeof p.imageData !== 'string'
-        || !/^data:image\/(?:png|jpeg);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(p.imageData)
-        || p.imageData.endsWith(',')) {
+        || !/^data:image\/(?:png|jpeg);base64,./.test(p.imageData)) {
         throw new Error('SCENE_PARAM: format-morph imageData must be a PNG/JPEG base64 data URI');
       }
       image = new Image();

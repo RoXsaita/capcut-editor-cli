@@ -322,6 +322,14 @@ test('format-morph carries a decoded data image through clipped overlay viewport
   }
 });
 
+test('a scene takes a big picture (above 3 MB it was "Maximum call stack size exceeded")', async t => {
+  const b = await sharedBrowser();
+  if (b.skip) return t.skip(b.skip);
+  const [head, small] = CASES['follow-ending'].params.imageData.split(','), big = `${head},${Buffer.concat([Buffer.from(small, 'base64'), Buffer.alloc(12 << 20)]).toString('base64')}`;
+  await probeScene({ scene: 'follow-ending', params: { ...CASES['follow-ending'].params, imageData: big, plateData: big }, profile });
+  await probeScene({ scene: 'format-morph', params: { ...CASES['format-morph'].params, presentation: 'overlay', imageData: big }, profile });
+});
+
 test('a "footage" word-slam ends as a transparent hole (an alpha transition)', async t => {
   const b = await sharedBrowser();
   if (b.skip) return t.skip(b.skip);

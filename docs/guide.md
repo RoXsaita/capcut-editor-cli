@@ -192,8 +192,8 @@ capcutctl ending --project "My Edit" --dry-run
 capcutctl ending --frame last-frame.png --out ending-preview.mp4
 ```
 
-Copy and face position come from your private profile's `ending` section (or `edit.json`
-`ending` per video); colors and fonts come from its tokens. Reruns replace the command's own
+Copy, face position and background picture come from your private profile's `ending` section (or
+`edit.json` `ending` per video); colors and fonts come from its tokens. Reruns replace the command's own
 ending. Your image and identity are never bundled in the repository. See
 [the ending setup](ending.md).
 The older native `motion` recipes remain available but experimental; see
