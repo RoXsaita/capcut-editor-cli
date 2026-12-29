@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -22,6 +23,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import frame_qa  # noqa: E402
+from ffmpeg_sum import plus  # noqa: E402
 
 
 def segment(segment_id, start, duration, material="VIDEO", desc=""):
@@ -47,7 +49,7 @@ def ffmpeg(*args):
 def recording(path, seconds):
     """A recording with a new picture only where something changes: picture i stands for seconds[i]. Its red is 0, 50 … 200, and again."""
     numbers = [*range(len(seconds)), len(seconds) - 1]                          # the last one again, so that it stands too
-    starts = "+".join(["0", *(f"gte(N\\,{n})*{duration}" for n, duration in enumerate(seconds, 1))])
+    starts = plus(["0", *(f"gte(N\\,{n})*{duration}" for n, duration in enumerate(seconds, 1))])
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "32x32", "-i", "-",
                     "-vf", f"settb=1/90000,setpts=({starts})/TB", "-enc_time_base", "1/90000", "-fps_mode", "passthrough",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)],
@@ -322,8 +324,12 @@ class FrameAccuracyTests(unittest.TestCase):
             Image.new("RGB", (540, 960), (0, 90, 0)).save(file)
             before = Path(file).read_bytes()
             self.assertEqual(frame_qa.draw_captions(tmp, doc, 0.999, file), [])
-            plain = SimpleNamespace(returncode=8, stderr="No such filter: 'ass'")
-            with patch.object(frame_qa, "_run_command", return_value=plain), self.assertRaisesRegex(SystemExit, "libass"):
+            run = frame_qa._run_command
+
+            def without_the_filter(args, **options):        # the real ffmpeg, asked for a filter that it does not have
+                return run([re.sub("^ass=", "no_ass=", arg) for arg in args], **options)
+
+            with patch.object(frame_qa, "_run_command", without_the_filter), self.assertRaisesRegex(SystemExit, "libass.*ffmpeg-full"):
                 frame_qa.draw_captions(tmp, doc, 1.0, file)
             self.assertEqual(Path(file).read_bytes(), before)
             self.assertEqual(frame_qa.draw_captions(tmp, doc, 1.0, file), ["التطبيق"])
