@@ -44,6 +44,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
+from ffmpeg_sum import plus
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 from swift_helper import read_text
 
@@ -1023,12 +1024,14 @@ def draw_captions(proj, tl, t, path):
             # Encoding -1: the first letter gives the direction, so that a Latin word stands left of the Arabic before it.
             "Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BorderStyle, Outline, Alignment, Encoding",
             "Style: w,Arial,94,&H00FFFFFF,&H00000000,1,4,5,-1", "[Events]", "Format: Start, End, Style, Text", *lines]), encoding="utf-8")
+        # `filename=` by name: without it an ffmpeg that has no such filter complains about the option, not the filter.
         result = _run_command(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", os.path.abspath(path),
-                               "-vf", "ass=words.ass:fontsdir=.", "-frames:v", "1", "-update", "1", "drawn.png"],
+                               "-vf", "ass=filename=words.ass:fontsdir=.", "-frames:v", "1", "-update", "1", "drawn.png"],
                               cwd=tmp, check=False, capture_output=True, text=True)
         if result.returncode:
             raise FrameExtractionError("the captions are not drawn: this ffmpeg has no `ass` filter (libass). "
-                                       "On a Mac: brew reinstall ffmpeg" if "No such filter" in result.stderr
+                                       "On a Mac: brew install ffmpeg-full, then put \"$(brew --prefix ffmpeg-full)/bin\" first "
+                                       "on PATH" if "No such filter" in result.stderr
                                        else f"the captions are not drawn: {result.stderr.strip()}")
         shutil.copyfile(os.path.join(tmp, "drawn.png"), path)
     return words
@@ -1894,7 +1897,7 @@ def _decode_stretch(path, starts, size, alpha):
     """{start: image} for pictures that stand near each other in a file, through one ffmpeg."""
     global _PREVIEW_HWACCEL
     near, every = _PTS_SLACK / 4, frame_times(path)[0]
-    choose = "+".join(f"between(t\\,{start - near:.6f}\\,{start + near:.6f})" for start in starts)
+    choose = plus(f"between(t\\,{start - near:.6f}\\,{start + near:.6f})" for start in starts)
     count = sum(bisect_right(every, start + near) - bisect_left(every, start - near) for start in starts)      # two can start at one time
     mode, channels = ("RGBA", 4) if alpha else ("RGB", 3)
     frame_bytes = size[0] * size[1] * channels
@@ -2018,7 +2021,7 @@ def _volume_keys(segment, strict=True):
 def _volume_expr(keys, source_start):
     """ffmpeg `volume` for piecewise-linear keys, with t in seconds from `source_start`.
 
-    A flat sum of clipped ramps rather than nested ifs, so a long duck stays one level deep.
+    A sum of clipped ramps rather than nested ifs, so a long duck stays shallow.
     """
     if len({value for _, value in keys}) == 1:
         return f"volume={keys[0][1]:.9g}"
@@ -2028,8 +2031,8 @@ def _volume_expr(keys, source_start):
         if vb == va:
             continue
         ramp = f"gte(t,{ta:.9f})" if tb <= ta else f"clip((t{-ta:+.9f})/{tb - ta:.9f},0,1)"
-        terms.append(f"{vb - va:+.9g}*{ramp}")
-    return f"volume='{''.join(terms)}':eval=frame"
+        terms.append(f"{vb - va:.9g}*{ramp}")
+    return f"volume='{plus(terms)}':eval=frame"
 
 
 def _audio_filters(segment, materials, speed, offset=0.0, strict=True):
@@ -2312,7 +2315,7 @@ def _selftest():
                 {"time_offset": 3_000_000, "values": [0.125], "curveType": "Line"}]}]}
     check("volume keys become a ramp in slice time, before atempo",
           _audio_filters(duck, {}, 1.0, 0.5) == [
-              "volume='0.5-0.375*clip((t+0.500000000)/1.000000000,0,1)':eval=frame"])
+              "volume='(0.5+-0.375*clip((t+0.500000000)/1.000000000,0,1))':eval=frame"])
     flat = copy.deepcopy(duck)
     flat["common_keyframes"][0]["keyframe_list"][1]["values"] = [0.5]
     check("equal volume keys are a constant gain", _audio_filters(flat, {}, 1.0) == ["volume=0.5"])

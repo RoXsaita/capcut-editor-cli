@@ -51,7 +51,8 @@ function mac(t, { screen = {}, film = 'film', render = RENDER, more = {} } = {})
   fs.symlinkSync(path.join(all, `${film}.mp4`), at('film.mp4'));
   fs.writeFileSync(at('export.sh'), render);
   fs.writeFileSync(at('log'), '');
-  const env = { HOME: lab, LAB: lab, PATH: `${at('bin')}:${stubs}:/bin`, CAPCUTCTL_STATE_DIR: state, XDG_CONFIG_HOME: at('none'), TMPDIR: at('tmp'), NODE_OPTIONS: MAC, ...more };
+  // The stub, also in a checkout that has its own .venv.
+  const env = { HOME: lab, LAB: lab, PATH: `${at('bin')}:${stubs}:/bin`, CAPCUTCTL_PYTHON: 'python3', CAPCUTCTL_STATE_DIR: state, XDG_CONFIG_HOME: at('none'), TMPDIR: at('tmp'), NODE_OPTIONS: MAC, ...more };
   const m = {
     at, project, folder: fs.realpathSync.native(project), out: at('out', 'final.mp4'), lock: at('state', 'export.lock'), owner: at('state', 'opened-capcut.json'),
     log: () => fs.readFileSync(at('log'), 'utf8').trim().split('\n').filter(Boolean),

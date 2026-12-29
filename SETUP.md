@@ -53,6 +53,10 @@ uv tool install mlx-whisper   # speech to text for `cut`, on Apple silicon
 capcutctl preflight           # looks at your Mac and names each fix
 ```
 
+Homebrew's plain `ffmpeg` no longer has the caption filter (libass). Everything works with it, except that a
+`preview` of a film with captions stops and says so. For those, `brew install ffmpeg-full` and put
+`"$(brew --prefix ffmpeg-full)/bin"` first on your `PATH`.
+
 For a scheduled job there is `capcutctl preflight --brief`. It prints nothing when nothing needs
 action, else at most 5 lines, and then it exits 1.
 

@@ -37,6 +37,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
+from ffmpeg_sum import plus
 from PIL import Image, ImageDraw, ImageFont
 
 LEDGER_VERSION = 1
@@ -307,9 +308,9 @@ def extract(video, ledger, frames, out_dir, crop=None, width=None, force_decode=
     span = t_of(ledger, frames[-1]) - t_of(ledger, frames[0])
     if span < 20 and not force_decode:
         start = max(0.0, t_of(ledger, frames[0]) + ledger["pts0"] * ledger["_tb"] - 3.0)
-        sel = "+".join(f"eq(pts\\,{p})" for p in want)
+        sel = plus(f"eq(pts\\,{p})" for p in want)
         attempts.append(("seek", ["-copyts", "-ss", f"{start:.6f}"], sel))
-    sel_n = "+".join(f"eq(n\\,{n})" for n in frames)
+    sel_n = plus(f"eq(n\\,{n})" for n in frames)
     attempts.append(("decode", ["-copyts"], sel_n))
     last = ""
     for method, pre, sel in attempts:
