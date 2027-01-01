@@ -137,6 +137,8 @@ folder. A chart in a folder `room/` counts as a face too, also with another `nam
 
 - **A picture has no sound in the film.** `build` sets its volume to 0. What you want to hear stands in
   `lines`, `sounds` or `music`.
+- **Every sound plays from whole frame to whole frame.** CapCut stretches a sound that does not fit. So `build` puts a
+  copy of it into the project, with silence before and behind it. Your own files stay as they are.
 - **A picture keeps its own shape.** A landscape picture on the main track leaves black bars, and neither
   `build` nor the gate says so. Look at the frames (`capcutctl qa`). `"scale": 3.17` lets a 1920x1080
   picture fill a 1080x1920 canvas.

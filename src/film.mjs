@@ -12,6 +12,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   BUILD_STATE_RELATIVE, CapcutError, LOCAL_MEDIA_DIR, allSegments, applySpec, assertCapcutClosed, cloneOrCopy, isStageDir, loadWorkingDoc,
@@ -267,16 +268,24 @@ function readFilm({ film: raw, abs }, { fps = 30, canvas_config: { width: W = 10
     hole(marks.end);
   }
 
+  /** A sound that starts or ends inside a frame gets `frames`, the whole frames around it: see onWholeFrames. */
+  const framed = sound => {
+    const from = sound.at * fps, to = Math.min(from + (sound.seconds - (sound.src ?? 0)) * fps, marks.end);
+    const fits = [from, to].every(frame => !(Math.abs(frame - Math.round(frame)) > 1e-4));    // 3 µs: a project counts in whole µs
+    return fits ? sound : { ...sound, frames: [Math.floor(from + 1e-3), next(to)] };
+  };
+  for (const line of voice.filter(line => line.sound)) line.frames = framed({ ...line.sound, at: line.at }).frames;
+
   // ---- sound: the loudest moment of a sound lands on its time
   const sounds = rows('sounds').map(({ row, where }) => {
     const sound = fileOf(where, row.file, hear), at = frameAt(`${where} at`, row.at);
     if (at >= marks.end) misplaced(where, `is at ${say(at)}, but the film ends at ${say(marks.end)}`);
     const peak = Number.isFinite(row.peak) ? row.peak : fault(where, 'needs "peak": how loud it gets, in dB (-18 is quiet, -6 is loud)');
     const start = at / fps - (sound?.loudest ?? 0);
-    return { ...sound, at: r6(Math.max(0, start)), src: r6(Math.max(0, -start)), volume: sound && peak !== null ? volume(where, peak, sound.top) : null };
+    return framed({ ...sound, at: r6(Math.max(0, start)), src: r6(Math.max(0, -start)), volume: sound && peak !== null ? volume(where, peak, sound.top) : null });
   }).sort((a, b) => a.at - b.at);
   const bed = raw.music === undefined ? null : object('music', raw.music, 'music');
-  const music = bed && { ...fileOf('music', bed.file, hear), at: 0, volume: volume('music', number('music gain', bed.gain, 0)) };
+  const music = bed && framed({ ...fileOf('music', bed.file, hear), at: 0, volume: volume('music', number('music gain', bed.gain, 0)) });
   if (music?.seconds < (marks.end - 1) / fps) warnings.push(`the music ends at ${music.seconds.toFixed(2)} s, but the film ends at ${say(marks.end)}`);
 
   // ---- captions: the cues of `captions --cues`, and their times can count from a line
@@ -412,9 +421,9 @@ function compileFilm(film, doc, { last, looks, theirs, frame, lastRound, project
     { op: 'segment.patch', selector: { id }, set: { render_index: depth[track] * 10, clip: { scale: { x: scale, y: scale }, transform: { x, y } } } });
     if (camera.length > 1) operations.push({ op: 'keyframe.scale', id, __seed: id, path: camera, ease: false });
   }
-  const place = (track, key, { path: file, at, src = 0, seconds, volume }, more) => operations.push({ op: 'sfx.place', __seed: seed(key), track, file, volume, ...more,
-    cues: [{ at, src, dur: Math.min(seconds - src, film.end / 1e6 - at) }] });
-  for (const { id, sound, at, volume } of film.voice) place('Voice', `voice:${id}`, { ...sound, at, volume }, { desc: `voice: ${id}` });
+  const place = (track, key, { path: file, at, src = 0, seconds, volume, frames }, more) => operations.push({ op: 'sfx.place', __seed: seed(key), track, file, volume, ...more,
+    cues: [{ at, src, dur: Math.min(seconds - src, film.end / 1e6 - at) }], __frames: frames });
+  for (const { id, sound, at, volume, frames } of film.voice) place('Voice', `voice:${id}`, { ...sound, at, volume, frames }, { desc: `voice: ${id}` });
   if (film.music) place('Music', 'music', film.music, { desc: `music: ${path.basename(film.music.path)}`, fadeOut: film.music.seconds > film.end / 1e6 ? FADE_S : 0 });
   for (const sound of film.sounds) place('Sound', `sound:${path.basename(sound.path)}`, sound, { fadeOut: FADE_S });
   if (film.cues) operations.push({ op: 'captions', __seed: seed('captions'), cues: film.cues, ...(film.language ? { language: film.language } : {}) });
@@ -441,6 +450,27 @@ function overlayCopies(projectDir, clips) {
     }
     return [file, copy];
   }));
+}
+
+/**
+ * CapCut starts and ends every sound on a whole frame. When it opens a project, it moves both times up to the next frame and then
+ * stretches the sound over its new length: a click gets soft and comes up to a frame late, and a sound that runs stops too early,
+ * with a click. Measured on the same film, exported before and after this. So a sound that does not fit plays from a copy in
+ * `folder`, with silence before and behind it up to whole frames. Its own end fades in the copy, where the clip ends on silence.
+ */
+function onWholeFrames(operations, fps, folder) {
+  const samples = seconds => Math.max(0, Math.round(seconds * 48000)), time = frame => Math.round((frame * 1e6) / fps) / 1e6;
+  for (const [i, op] of operations.entries()) {
+    if (!op.__frames) continue;
+    const [first, last] = op.__frames, [{ at, src, dur }] = op.cues, all = Math.ceil(((last - first) * 48000) / fps), fade = Math.min(op.fadeOut || 0, dur);
+    const copy = path.join(folder, String(i), `${path.parse(op.file).name}.wav`);                     // the clip in CapCut keeps its name
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', op.file, '-map', '0:a:0', '-af', ['aresample=48000', `atrim=start_sample=${samples(src)}:end_sample=${samples(src + dur)}`,
+      'asetpts=PTS-STARTPTS', ...(fade ? [`afade=t=out:st=${(dur - fade).toFixed(6)}:d=${fade.toFixed(6)}`] : []), `adelay=${samples(at - first / fps)}S:all=1`, `apad=whole_len=${all}`,
+      `atrim=end_sample=${all}`].join(), '-c:a', 'pcm_s24le', copy], { stdio: ['ignore', 'ignore', 'pipe'] });
+    Object.assign(op, { desc: op.desc || `sfx:file:${path.basename(op.file)}`, file: copy, fadeOut: 0, cues: [{ at: time(first), src: 0, dur: time(last) - time(first) }] });
+    delete op.__frames;
+  }
 }
 
 /** Read the plan, and write the film and its record in one transaction. The same shape of result as `runBuild`; a dry run has no gate. */
@@ -470,21 +500,25 @@ export function buildFilm(projectDir, plan, { dryRun = false, force = false, for
   const { operations, round } = compileFilm(film, doc, { last, looks, theirs, frame, lastRound: state.film?.round || 0, projectDir });
   const copies = dryRun ? new Map() : overlayCopies(projectDir, film.clips);
   for (const op of operations.filter(({ media }) => copies.has(media))) Object.assign(op, { __sourceMedia: op.media, media: copies.get(op.media) });
-  applySpec(projectDir, { version: 1, name: 'build-film', operations }, { dryRun, forceRunning, backup, label: 'build-film',
-    check: now => {
-      if (stableJson(now.map(group => group.doc)) === was) return;
-      throw new CapcutError('The project changed while build read the files of the plan. Nothing was written: run the same command again.',
-        { code: 'PROJECT_CHANGED', exitCode: 2 });
-    },
-    // In the same write: a film without its record would be the work of a person for each later build.
-    extraWrites: ({ working }) => {
-      const next = looksOf(shownDoc(working));
-      for (const { segment } of theirs) delete next[segment.id];
-      const lost = lostEdits(last, looks, next, frame);
-      if (lost.length) warnings.push(`changed since the last build, but the plan places these clips again as it says: ${lost.slice(0, 8).join('; ')}${
-        lost.length > 8 ? `; and ${lost.length - 8} more` : ''}. To keep a change, write it into the plan`);
-      return [{ file: stateFile, data: recordOf({ version: 1, hash, at: new Date().toISOString(), skipped: [], film: { round, clips: next } }) }];
-    } });
+  const sounds = fs.mkdtempSync(path.join(os.tmpdir(), 'capcutctl-sounds-'));
+  try {
+    if (!dryRun) onWholeFrames(operations, doc.fps || 30, sounds);
+    applySpec(projectDir, { version: 1, name: 'build-film', operations }, { dryRun, forceRunning, backup, label: 'build-film',
+      check: now => {
+        if (stableJson(now.map(group => group.doc)) === was) return;
+        throw new CapcutError('The project changed while build read the files of the plan. Nothing was written: run the same command again.',
+          { code: 'PROJECT_CHANGED', exitCode: 2 });
+      },
+      // In the same write: a film without its record would be the work of a person for each later build.
+      extraWrites: ({ working }) => {
+        const next = looksOf(shownDoc(working));
+        for (const { segment } of theirs) delete next[segment.id];
+        const lost = lostEdits(last, looks, next, frame);
+        if (lost.length) warnings.push(`changed since the last build, but the plan places these clips again as it says: ${lost.slice(0, 8).join('; ')}${
+          lost.length > 8 ? `; and ${lost.length - 8} more` : ''}. To keep a change, write it into the plan`);
+        return [{ file: stateFile, data: recordOf({ version: 1, hash, at: new Date().toISOString(), skipped: [], film: { round, clips: next } }) }];
+      } });
+  } finally { fs.rmSync(sounds, { recursive: true, force: true }); }
   if (dryRun) return result;
   const gate = judge(loadWorkingDoc(projectDir).doc);
   if (record) writeGateRecord(projectDir, gate);

@@ -24,6 +24,8 @@ export const CLIPPED_WITHIN_DB = 22;
 // The loud parts of real speech sit at -34 dB or more, room noise at -59 or less (221 projects, Dec 2026).
 const NO_SPEECH_DB = -45;
 const BIN_S = 0.01, EDGE_BINS = 3, CONTEXT_S = 2, RATE = 16000;
+/** A step without any sound, and how many of them one frame holds. */
+const NOTHING_DB = -95, FRAME_BINS = 4;
 const S = us => (us || 0) / 1e6;
 const r2 = n => Math.round(n * 100) / 100;
 
@@ -146,6 +148,10 @@ export function lastVoice(doc, { projectDir = null, stop = Infinity, levelsFor =
   const heard = levels?.db.slice(0, Math.round((cut - levels.start) / BIN_S));
   if (!heard?.length) return { end: r2(endOf(last)), clipped: null, open: false };
   const speech = speechLevel(heard), fileStops = heard.length >= levels.db.length;
+  // `build` fills the last frame of a line with silence (film.mjs, onWholeFrames). That silence says nothing about the word: look at the
+  // 20 ms before it. More silence than one frame is the voice's own.
+  const filled = heard.length - 1 - heard.findLastIndex(db => db > NOTHING_DB), ends = filled > 0 && filled <= FRAME_BINS;
+  const edge = ends ? heard.slice(-filled - 2, -filled) : heard.slice(-EDGE_BINS);
   return { end: r2(endOf(last)), clipped: belowSpeech(levels, cut, { side: 'out' }) < CLIPPED_WITHIN_DB,
-    open: fileStops && speech != null && speech - Math.max(...heard.slice(-EDGE_BINS)) < CLIPPED_WITHIN_DB };
+    open: fileStops && speech != null && speech - Math.max(...edge) < CLIPPED_WITHIN_DB };
 }
