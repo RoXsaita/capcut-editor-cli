@@ -66,6 +66,12 @@ test('lastVoice reads the end of the last voice clip in its own file', () => {
   assert.deepEqual(lastVoice(doc, { levelsFor: sound([9, 9.2]) }), { end: 6, clipped: false, open: false }, 'quiet right after the cut');
   const stops = (file, from, to) => sound()(file, from, Math.min(to, 9));
   assert.deepEqual(lastVoice(doc, { levelsFor: stops }), { end: 6, clipped: false, open: true }, 'the file stops there, still loud');
+  // `build` fills a line with silence up to its last frame: the voice ends before that, loud or not.
+  const filled = (from, ...quiet) => (file, a, b) => {
+    const levels = stops(file, a, b);
+    return { ...levels, db: levels.db.map((v, i) => { const t = levels.start + i / 100; return t > from - 1e-6 ? -100 : quiet.some(([x, y]) => t > x - 1e-6 && t < y - 1e-6) ? -60 : v; }) };
+  };
+  assert.deepEqual([filled(8.97), filled(8.96), filled(8.97, [8.95, 8.97]), filled(8.94)].map(levelsFor => lastVoice(doc, { levelsFor }).open), [true, true, false, false]);
   assert.deepEqual(lastVoice(doc, { levelsFor: () => null }), { end: 6, clipped: null, open: false });
   assert.equal(lastVoice(doc, { stop: 3, levelsFor: sound() }).end, 3, 'a clip that starts at the ender is not the voice');
   assert.equal(lastVoice({ materials: {}, tracks: [] }), null);

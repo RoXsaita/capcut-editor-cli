@@ -100,6 +100,19 @@ function shown(segment, frame) {
     return a.values[0] + (b.values[0] - a.values[0]) * (t - a.time_offset) / (b.time_offset - a.time_offset);
   });
 }
+/** A sound file as numbers, every channel after the other, and the second at which its loudest 5 ms start. */
+function heard(file, channels = 1) {
+  const raw = execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', file, '-ar', '48000', '-f', 'f32le', '-'], { maxBuffer: 1 << 28 });
+  const wave = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)), long = 240 * channels;
+  let most = 0, loudest = 0;
+  for (let i = 0; i + long <= wave.length; i += channels) {
+    if (Math.abs(wave[i + channels - 1]) < 0.4 && i) continue;                  // it starts on a loud sample
+    const energy = wave.subarray(i, i + long).reduce((sum, v) => sum + v * v, 0);
+    if (energy > most + 1e-6) { most = energy; loudest = i / channels / 48000; }
+  }
+  return { wave, loudest };
+}
+const fileOf = (doc, segment) => doc.materials.audios.find(({ id }) => id === segment.material_id).path;
 const near = (got, want, by, why) => assert.ok(got.every((v, i) => Math.abs(v - want[i]) < by), `${why}: ${got} is not ${want}`);
 
 film('a film stands on its voice lines, and a longer line moves everything after it', async () => {
@@ -127,13 +140,14 @@ film('a film stands on its voice lines, and a longer line moves everything after
   assert.deepEqual(spans(onTracks(doc, /^Cards$/)), [[us(48), us(68)]]);
   // The loudest moment of the pop is 0.11 s inside its file. At frame 0 the file must start inside.
   const pops = onTracks(doc, /^Sound/).sort((a, b) => a.target_timerange.start - b.target_timerange.start);
-  assert.deepEqual(pops.map(s => s.target_timerange.start - s.source_timerange.start), [-110000, us(48) - 110000, us(49) - 110000]);
+  near(pops.map(s => s.target_timerange.start / 1e6 + heard(fileOf(doc, s), 2).loudest), [0, 48 / 30, 49 / 30], 3e-5, 'the loudest moment lands on its time');
+  assert.deepEqual([...new Set(pops.map(s => s.desc))], ['sfx:file:pop.wav']);
   assert.deepEqual(doc.tracks.filter(track => /^Sound/.test(track.name)).map(track => track.segments.length), [2, 1], 'sounds that overlap lie on two tracks');
   near(pops.map(s => s.volume), [-12, -12, -20].map(dB => 10 ** (dB / 20) / 0.5), 1e-4, 'a sound gets as loud as the plan says');
   near([onTracks(doc, /^Voice/)[1].volume, onTracks(doc, /^Music/)[0].volume], [10 ** (1 / 20), 10 ** (-6 / 20)], 1e-6, 'gain');
   assert.deepEqual(spans(onTracks(doc, /^Music/)), [[0, us(144)]], 'the song ends with the film');
   const fade = ({ extra_material_refs: refs }) => doc.materials.audio_fades.find(({ id }) => refs.includes(id))?.fade_out_duration;
-  assert.deepEqual([/^Voice/, /^Sound/, /^Music/].map(name => [...new Set(onTracks(doc, name).map(fade))]), [[undefined], [60000], [60000]], 'a sound and the cut song end on a fade');
+  assert.deepEqual([/^Voice/, /^Sound/, /^Music/].map(name => [...new Set(onTracks(doc, name).map(fade))]), [[undefined], [undefined], [60000]], 'the cut song ends on a fade, and the pops fade in their own files');
   const words = () => onTracks(doc, /^captions/).map(({ material_id: id }) => JSON.parse(doc.materials.texts.find(text => text.id === id).content).text);
   assert.deepEqual([spans(onTracks(doc, /^captions/)), words()], [[[0, us(15)], [us(90), us(105)]], ['100%', 'two words']]);
   assert.deepEqual(errorsOf(project), []);
@@ -147,6 +161,31 @@ film('a film stands on its voice lines, and a longer line moves everything after
   assert.deepEqual(spans(onTracks(doc, /^content$/)), [[0, us(43)], [us(43), us(129)], [us(129), us(159)]]);
   assert.deepEqual([spans(onTracks(doc, /^captions/)), words()], [[[0, us(15)], [us(105), us(120)]], ['١٠٠٪', 'two words']], 'the language of the plan wins');
   assert.deepEqual(errorsOf(project), []);
+});
+
+// 1 Jan 2027: a motor stopped 65 ms too early with a click, and clicks came soft and late. CapCut had moved and stretched them.
+film('a sound that does not fit whole frames plays from a copy that does, and its own file stays as it is', async () => {
+  const { at, plan, project, build } = fixture((plan, at) => { wav(at('s2.wav'), 0.815); plan.sounds.length = 1; });
+  const files = ['h1.wav', 's2.wav', 'pop.wav'], bytes = () => files.map(file => fs.readFileSync(at(file)).toString('base64')), was = bytes();
+  await build();
+  const doc = docOf(project), sounds = onTracks(doc, /^(Voice|Sound|Music)/);
+  for (const time of spans(sounds).flat()) assert.ok(Math.abs(time - us(Math.round(time / FRAME))) <= 1, `${time} is no whole frame`);
+  assert.deepEqual(bytes(), was);
+  const copyOf = name => fileOf(doc, sounds.find(({ desc }) => desc.endsWith(name)));
+  /** Silence, then the samples of the file up to its fade, then silence up to the last frame. */
+  const holds = (name, file, { channels = 1, before, all, fade = 0 }) => {
+    const copy = heard(copyOf(name)).wave, own = heard(at(file)).wave, start = before * channels, loud = own.length - fade * channels;
+    assert.equal(copy.length, all * channels, `${file}: whole frames`);
+    assert.ok([...copy.subarray(0, start), ...copy.subarray(start + own.length)].every(v => v === 0), `${file}: silence around it`);
+    assert.ok(own.subarray(0, loud).every((v, i) => Math.abs(v - copy[start + i]) < 1e-5), `${file}: its own samples`);
+  };
+  holds('s2', 's2.wav', { before: 0, all: 25 * 1600 });                           // 24.45 frames
+  holds('pop.wav', 'pop.wav', { channels: 2, before: 1120, all: 10 * 1600, fade: 2880 });   // from frame 44.7 to 53.7
+  assert.equal(fs.readFileSync(copyOf('h1')).toString('base64'), was[0], 'a file that fits is used as it is');
+  plan.captions.cues[0].text = 'hi';
+  await build();
+  assert.deepEqual(onTracks(docOf(project), /^(Voice|Sound|Music)/).map(segment => path.basename(fileOf(docOf(project), segment))),
+    sounds.map(segment => path.basename(fileOf(doc, segment))), 'the next build makes the same copies again');
 });
 
 film('the camera pushes, punches on its frame, and shakes every picture that may shake', async () => {
@@ -308,7 +347,8 @@ film('a change by hand on a clip of the plan goes back with a warning that names
       range.start = next(range.start);
       range.duration = end - range.start;
     }
-    assert.equal(spans(sounds).filter(([start], i) => start !== before[i][0]).length, 2);
+    near(spans(sounds).flat(), before.flat(), 2, 'every sound stands on whole frames, so CapCut moves none');
+    clip(doc, /^Sound/).target_timerange.start += 20000;                           // it did move those of an older version, by less than a frame
     for (const picture of onTracks(doc, /^(content|Cards)$/)) {                    // and every picture gets what it had not
       doc.materials.speeds.push({ id: `SPEED-${picture.id}`, type: 'speed', speed: 1 });
       (picture.extra_material_refs ||= []).push(`SPEED-${picture.id}`);
@@ -335,7 +375,7 @@ film('a change by hand on a clip of the plan goes back with a warning that names
   plan.captions.cues[0].text = 'hello';
   const goesBack = clips => [`changed since the last build, but the plan places these clips again as it says: ${clips}. To keep a change, write it into the plan`];
   assert.deepEqual((await build({ dryRun: true })).warnings, goesBack('face: face at 0.00 s (keys); scene: scene at 1.43 s (effects); graphics: card at 1.60 s (start); '
-    + 'music: song.wav at 0.00 s (volume); sfx:file:pop.wav at 1.52 s (deleted); "hi" at 0.00 s (style); "two words" at 3.00 s (text)'));
+    + 'music: song.wav at 0.00 s (volume); sfx:file:pop.wav at 1.50 s (deleted); "hi" at 0.00 s (style); "two words" at 3.00 s (text)'));
   // What the plan says too does not go back.
   plan.music.gain = -20;
   plan.picture[3].from = 's1+6f';
