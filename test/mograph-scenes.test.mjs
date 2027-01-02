@@ -4,7 +4,9 @@
 // cleanly when Playwright/Chromium cannot launch; everything else always runs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -12,7 +14,7 @@ import { applySpec, readJson } from '../src/core.mjs';
 import { normalizePlan } from '../src/build.mjs';
 import { gateReport, graphicEvents } from '../src/gate.mjs';
 import { encodeFrames, launch, loadPlaywright } from '../src/mograph.mjs';
-import { SCENE_DIR, listScenes, probeScene, renderScene, sceneInput } from '../src/mograph-scene.mjs';
+import { SCENE_DIR, listScenes, probeScene, renderScene, sceneEncoderArgs, sceneInput } from '../src/mograph-scene.mjs';
 import { loadProfile } from '../src/profile.mjs';
 import { CUE_KINDS, synthesize } from '../mograph/scenes/sound.mjs';
 import { buildProject } from './helpers/polish-project.mjs';
@@ -376,6 +378,22 @@ test('a drawing that breaks off ends its ffmpeg too: nothing keeps the command a
   await assert.rejects(renderScene({ scene: 'ignition', params: CASES.ignition.params, out: path.join(fs.mkdtempSync('/tmp/scene-'), 'x'), profile, workers: 1, samples: 1,
     onProgress: () => { throw new Error('the page is gone'); } }), /the page is gone/);
   assert.equal(await programs(), before);
+});
+
+test('an mp4 scene keeps its colours in CapCut: BT.709 in the pixels and on the label', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scene-709-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const colour = [200, 40, 20], out = path.join(dir, 'colour.mp4');
+  const png = spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '64x64', '-i', 'pipe:0',
+    '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'], { input: Buffer.alloc(64 * 64 * 3, Buffer.from(colour)) }).stdout;
+  await encodeFrames(sceneEncoderArgs('mp4', 30, out), out, 'SCENE_ENCODE', (async function* () { yield png; yield png; })());
+  const label = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=color_space,color_range', '-of', 'csv=p=0', out],
+    { encoding: 'utf8' }).stdout.trim();
+  assert.equal(label, 'tv,bt709');
+  // Read as CapCut reads every file, whatever its label says.
+  const seen = spawnSync('ffmpeg', ['-loglevel', 'error', '-i', out, '-frames:v', '1', '-vf', 'scale=in_color_matrix=bt709:in_range=tv,format=rgb24,crop=1:1:32:32',
+    '-f', 'rawvideo', 'pipe:1']).stdout;
+  assert.ok([...seen].every((v, i) => Math.abs(v - colour[i]) <= 4), `${[...seen]} for ${colour}`);
 });
 
 test('bad params and unknown scenes fail by name', async t => {
