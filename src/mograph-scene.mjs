@@ -135,13 +135,16 @@ export async function probeScene({ scene, params = {}, profile = loadProfile(), 
   } finally { await browser.close(); }
 }
 
-function encoderArgs(format, fps, out) {
+export function sceneEncoderArgs(format, fps, out) {
   const input = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', '-'];
   if (format === 'prores') {
     // Premultiplied: CapCut reads ProRes alpha that way (alpha.mjs).
     return [...input, '-vf', PREMULTIPLY_FILTER, ...PRORES_ALPHA_ARGS, out];
   }
-  return [...input, '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-profile:v', 'high', out];
+  // BT.709 in the pixels and on the label. ffmpeg alone writes BT.601 without a label, CapCut reads
+  // BT.709, and a wall changed its colour at the cut to an ending made with `--out FILE.mp4`.
+  return [...input, '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18',
+    '-profile:v', 'high', '-color_range', 'tv', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', out];
 }
 
 /**
@@ -190,7 +193,7 @@ export async function renderScene({ scene, params = {}, out, format = 'prores', 
             if (onProgress) onProgress(done, total);
           }
         };
-        await encodeFrames(encoderArgs(format, meta.fps, seg), seg, 'SCENE_ENCODE', frames());
+        await encodeFrames(sceneEncoderArgs(format, meta.fps, seg), seg, 'SCENE_ENCODE', frames());
         return seg;
       } finally { await browser.close(); }
     }));
